@@ -1,0 +1,200 @@
+using RiskRRT, MotionPlanning, Plots, LinearAlgebra, ColorSchemes, JLD2, Random
+include("utils.jl")
+
+#Fix seed 
+Random.seed!(23);
+
+# Parameters
+const dimension = 2
+count = 30
+rrtchoice = false
+save = false
+scenario = false
+big = false
+risk = true
+skipsamples = false
+randpeople = false
+
+if !randpeople
+    personposition = [2 3 6 4]
+    lp = length(personposition)
+    personarray = [[6.0, 4.8], [6.0, 2.0], [4.0, 4.5], [6.0, 1.5], [7.9, 1.8], [1.0, 1.0]]
+    xp = MVector(zeros(SVector{dimension,Float64}, lp)...)
+else
+    lp = 10
+    xp = MVector(zeros(SVector{dimension,Float64}, lp)...)
+end
+
+if scenario
+
+    if big
+        stanza = AxisAlignedBox(-10.0 * ones(dimension), 15.0 * ones(dimension))
+    else
+        stanza = AxisAlignedBox(zeros(dimension), [8.5 5.0])
+    end
+
+    x0 = @SVector[1.0, 4.0]
+    xf = @SVector[8.0, 2.0]
+    obstacles = StateSpaceObstacle.([AxisAlignedBox([2.5 2.0], [3.0 5.0]); AxisAlignedBox([3.5 0.0], [4.5 3.0]); AxisAlignedBox([5.0 2.5], [6.75 4.75]); AxisAlignedBox([5.0 0.0], [8.0 1.5])])
+
+
+    if !randpeople
+        for (i, e) in enumerate(personposition)
+            xp[i] = SVector(personarray[e]...)
+        end
+        if lp == 1
+            xp = xp[1]
+        end
+    end
+else
+    stanza = Ball(zeros(dimension), 10.0)
+    x0 = @SVector[-3.0, -3.0]
+    xf = 3.0 * @SVector ones(dimension)
+    obstacles = [StateSpaceObstacle(Ball(zeros(dimension), 1.0))]
+
+    xp = @SVector[3.0, 0.0]
+    lp = 1
+end
+
+goalset = GoalState(xf)
+statespace = BoundedStateSpace(stanza)
+
+collisioncheck = DiscreteCollisionChecker(obstacles)
+
+if randpeople
+    for i in 1:lp
+        xp[i] = rand_free_state(collisioncheck, statespace)
+    end
+end
+
+if risk
+
+    scaling = 1e-1
+    if lp == 1
+        sigma = [1.0 0.0; 0.0 1.0] * scaling * rand(collect(5:10))
+    else
+        scalo = scaling .* rand(collect(1:9), lp)
+        sigma = fill(Matrix(I(dimension)), lp) .* scalo
+    end
+    bound = 1.0
+    geometricproblem = RiskSteering(dimension, xp, sigma, bound)
+    steering = 0.1
+    bias = 0.1
+else
+    bound = 0.5
+    geometricproblem = GeometricSteering(dimension, bound)
+    bias = 0.1
+    steering = 1
+end
+
+P = MPProblem(statespace, geometricproblem, x0, goalset, collisioncheck)
+
+##
+if rrtchoice
+    constradius(x) = 0.5
+    rrtstar!(P, max_sample_count=count, r=constradius, goal_bias=bias, steering_eps=steering)
+else
+    rrt!(P, max_sample_count=count, goal_bias=bias, steering_eps=steering, stopifgoal=skipsamples)
+end
+
+
+## check
+
+costsproblem = getindex.(P.solution.metadata[:node_info].main, :cost_to_come)
+costsedge = getindex.([P.solution.metadata[:node_info][is] for (j, is) in P.solution.metadata[:graph].d], :cost_to_come)
+costsedge[isnan.(costsedge)] .= 0
+
+edgecolors, problemcolor = getcolorscheme(P, ColorSchemes.dense) #isoluminant_cm_70_c39_n256 densoe devon imola nuuk
+
+l = @layout [a{0.9w} b]
+cmap = cgrad(ColorSchemes.dense)
+
+p2 = heatmap(rand(2, 2), clims=(0, maximum(costsproblem)), framestyle=:none, c=cmap, cbar=true, lims=(-1, -0.5))
+
+p1 = plot(P,
+    show_graph=true,
+    size=(900, 700),
+    ratio=:equal,
+    graph_color=edgecolors,
+    obstacle_color=:black,
+    graph_alpha=0.9,
+    graph_markersize=0.2,
+    solution_markersize=4,
+    solution_linewidth=2,
+    graph_edge_waypoints=2,
+    annotations_text=getannotations(P.solution))
+
+
+if typeof(geometricproblem.cost) <: Risk
+    lp != 1 && for i in 1:lp
+        shape = makeellipse(xp[i], sigma[i], 30)
+        circ = Shape(shape[1, :], shape[2, :])
+        plot!(circ, color=:lightsalmon, alpha=0.3, primary=false)
+        scatter!([xp[i][1]], [xp[i][2]], markesize=2.0, color=:lightsalmon, primary=false)
+    end# also define cbar
+
+    lp == 1 && begin
+        shape = makeellipse(xp, sigma, 30)
+        circ = Shape(shape[1, :], shape[2, :])
+        plot!(circ, color=:lightsalmon, alpha=0.1, primary=false)
+        scatter!([xp[1]], [xp[2]], markesize=2.0, color=:lightsalmon, primary=false)
+    end
+end
+
+p3 = plot(p1, p2, layout=l)
+
+##
+
+if save
+    patharray = []
+    namearray = []
+    if P.solution.metadata[:solved]
+        push!(patharray, "success")
+    else
+        push!(patharray, "fail")
+    end
+    if typeof(geometricproblem.cost) <: Risk
+        push!(patharray, "risk")
+    else
+        push!(patharray, "euclid")
+    end
+    if rrtchoice
+        push!(patharray, "rrtstar")
+    else
+        push!(patharray, "rrt")
+    end
+    if scenario
+        if big
+            push!(patharray, "bigroom")
+        else
+            push!(patharray, "room")
+        end
+    else
+        push!(patharray, "simple")
+    end
+    people = "$(lp)people"
+    push!(namearray, people)
+    if skipsamples
+        push!(namearray, "skip")
+    else
+        push!(namearray, "saveall")
+    end
+
+    push!(namearray, "$(count)samples")
+    if risk
+        push!(namearray, "$(steering)riskbound")
+    end
+    push!(namearray, "$(bound)euclbound")
+    name = join(namearray, "_")
+    datapath = "./data"
+
+    for (i, e) in enumerate(patharray)
+        datapath = joinpath(datapath, e)
+    end
+
+    mkpath(datapath)
+    savefig(p3, datapath * "/" * name * ".pdf")
+    save_object(datapath * "/" * name * ".jld2", P)
+
+end
+display(p3)

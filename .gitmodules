@@ -1,0 +1,10 @@
+[submodule "DifferentialDynamicsModels"]
+	path = DifferentialDynamicsModels
+	url = https://github.com/PaioPaio/DifferentialDynamicsModels.jl
+[submodule "MotionPlanning"]
+	path = MotionPlanning
+	url = https://github.com/PaioPaio/MotionPlanning.jl
+	branch = myfix_1.9
+[submodule "RiskRRT"]
+	path = RiskRRT
+	url = https://github.com/IIT-SoftBots/RiskRRT
