@@ -6,10 +6,10 @@ Random.seed!(23);
 
 # Parameters
 const dimension = 2
-count = 30
-rrtchoice = false
+count = 1000
+rrtchoice = true
 save = false
-scenario = false
+scenario = true
 big = false
 risk = true
 skipsamples = false

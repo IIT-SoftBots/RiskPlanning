@@ -1,7 +1,6 @@
 [deps]
 ColorSchemes = "35d6a980-a343-548e-a6ea-1d62b119f2f4"
 DifferentialDynamicsModels = "cb52cc87-d0c7-5933-bad1-08679d8b4c67"
-GLMakie = "e9467ef8-e4e7-5192-8a1a-b1aee30e663a"
 JLD2 = "033835bb-8acc-5ee8-8aae-3f567f8a3819"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 MotionPlanning = "6e740455-ae3d-48e3-b795-7322020575d6"
