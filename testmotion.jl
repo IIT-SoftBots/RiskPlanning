@@ -1,19 +1,19 @@
 using RiskRRT, MotionPlanning, Plots, LinearAlgebra, ColorSchemes, JLD2, Random
-include("utils.jl")
+includet("utils.jl")
 
 #Fix seed 
-Random.seed!(23);
+Random.seed!(53);
 
 # Parameters
 const dimension = 2
-count = 30
-rrtchoice = false
+samples = 3000
+rrtchoice = true
 save = false
-scenario = false
+scenario = true
 big = false
 risk = true
-skipsamples = false
-randpeople = false
+skipsamples = true
+randpeople = true
 
 if !randpeople
     personposition = [2 3 6 4]
@@ -58,7 +58,6 @@ end
 
 goalset = GoalState(xf)
 statespace = BoundedStateSpace(stanza)
-
 collisioncheck = DiscreteCollisionChecker(obstacles)
 
 if randpeople
@@ -76,8 +75,8 @@ if risk
         scalo = scaling .* rand(collect(1:9), lp)
         sigma = fill(Matrix(I(dimension)), lp) .* scalo
     end
-    bound = 1.0
-    geometricproblem = RiskSteering(dimension, xp, sigma, bound)
+    bound = 1
+    geometricproblem = RDSteering(xp, sigma, bound)
     steering = 0.1
     bias = 0.1
 else
@@ -92,9 +91,9 @@ P = MPProblem(statespace, geometricproblem, x0, goalset, collisioncheck)
 ##
 if rrtchoice
     constradius(x) = 0.5
-    rrtstar!(P, max_sample_count=count, r=constradius, goal_bias=bias, steering_eps=steering)
+    rrtstar!(P, max_sample_count=samples, r=constradius, goal_bias=bias, steering_eps=steering)
 else
-    rrt!(P, max_sample_count=count, goal_bias=bias, steering_eps=steering, stopifgoal=skipsamples)
+    rrt!(P, max_sample_count=samples, goal_bias=bias, steering_eps=steering, stopifgoal=skipsamples)
 end
 
 
@@ -125,7 +124,7 @@ p1 = plot(P,
     annotations_text=getannotations(P.solution))
 
 
-if typeof(geometricproblem.cost) <: Risk
+if typeof(geometricproblem.cost) <: RDensity
     lp != 1 && for i in 1:lp
         shape = makeellipse(xp[i], sigma[i], 30)
         circ = Shape(shape[1, :], shape[2, :])
@@ -153,7 +152,7 @@ if save
     else
         push!(patharray, "fail")
     end
-    if typeof(geometricproblem.cost) <: Risk
+    if typeof(geometricproblem.cost) <: RDensity
         push!(patharray, "risk")
     else
         push!(patharray, "euclid")
@@ -180,7 +179,7 @@ if save
         push!(namearray, "saveall")
     end
 
-    push!(namearray, "$(count)samples")
+    push!(namearray, "$(samples)samples")
     if risk
         push!(namearray, "$(steering)riskbound")
     end
