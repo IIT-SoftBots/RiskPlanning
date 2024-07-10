@@ -10,6 +10,7 @@ samples = 3000
 rrtchoice = true
 save = false
 scenario = true
+scenario = true
 big = false
 risk = true
 skipsamples = true
