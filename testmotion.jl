@@ -1,18 +1,18 @@
-using RiskRRT, MotionPlanning, Plots, LinearAlgebra, ColorSchemes, JLD2, Random
+using RiskRRT, MotionPlanning, Plots, LinearAlgebra, ColorSchemes, JLD2, Random 
 includet("utils.jl")
 
 #Fix seed 
 Random.seed!(53);
 
 # Parameters
-const dimension = 2
-samples = 3000
+const dim = 2
+samples = 100
 rrtchoice = true
 save = false
 scenario = true
 scenario = true
 big = false
-risk = true
+riskchoice = 2
 skipsamples = true
 randpeople = true
 
@@ -20,18 +20,18 @@ if !randpeople
     personposition = [2 3 6 4]
     lp = length(personposition)
     personarray = [[6.0, 4.8], [6.0, 2.0], [4.0, 4.5], [6.0, 1.5], [7.9, 1.8], [1.0, 1.0]]
-    xp = MVector(zeros(SVector{dimension,Float64}, lp)...)
+    xp = MVector(zeros(SVector{dim,Float64}, lp)...)
 else
     lp = 10
-    xp = MVector(zeros(SVector{dimension,Float64}, lp)...)
+    xp = MVector(zeros(SVector{dim,Float64}, lp)...)
 end
 
 if scenario
 
     if big
-        stanza = AxisAlignedBox(-10.0 * ones(dimension), 15.0 * ones(dimension))
+        stanza = AxisAlignedBox(-10.0 * ones(dim), 15.0 * ones(dim))
     else
-        stanza = AxisAlignedBox(zeros(dimension), [8.5 5.0])
+        stanza = AxisAlignedBox(zeros(dim), [8.5 5.0])
     end
 
     x0 = @SVector[1.0, 4.0]
@@ -48,10 +48,10 @@ if scenario
         end
     end
 else
-    stanza = Ball(zeros(dimension), 10.0)
+    stanza = Ball(zeros(dim), 10.0)
     x0 = @SVector[-3.0, -3.0]
-    xf = 3.0 * @SVector ones(dimension)
-    obstacles = [StateSpaceObstacle(Ball(zeros(dimension), 1.0))]
+    xf = 3.0 * @SVector ones(dim)
+    obstacles = [StateSpaceObstacle(Ball(zeros(dim), 1.0))]
 
     xp = @SVector[3.0, 0.0]
     lp = 1
@@ -67,22 +67,39 @@ if randpeople
     end
 end
 
-if risk
-
-    scaling = 1e-1
+if riskchoice == 1 # RiskDensity
+    scaling = 5e-2
     if lp == 1
-        sigma = [1.0 0.0; 0.0 1.0] * scaling * rand(collect(5:10))
+        Q = randn(dim, dim)
+        sigma = Q*Q' * scaling * rand(collect(5:10))
     else
-        scalo = scaling .* rand(collect(1:9), lp)
-        sigma = fill(Matrix(I(dimension)), lp) .* scalo
+        sigma = MVector(map(x->SMatrix{dim,dim}(x*x'* scaling .* rand(collect(1:9))), [randn(dim,dim) for _ in 1:lp])...)
     end
     bound = 1
     geometricproblem = RDSteering(xp, sigma, bound)
     steering = 0.1
     bias = 0.1
-else
+elseif riskchoice == 2 # Probability with RiskDensity
+    scaling = 5e-2
+    if lp == 1
+        Q = randn(dim, dim)
+        sigma = Q*Q' * scaling * rand(collect(5:10))
+        radiuses = rand(Float64).*0.1
+    else
+        sigma = MVector(map(x->SMatrix{dim,dim}(x*x'* scaling .* rand(collect(1:9))), [randn(dim,dim) for _ in 1:lp])...)
+        radiuses = @MVector rand(Float64,lp)
+        radiuses .*= 0.5
+    end
+    bound = 1
+    geometricproblem = RDProbSteering(xp, sigma,radiuses,bound)
+    steering = 0.1
+    bias = 0.1
+elseif riskchoice == 3 # Risk = Probabability x Severity
+
+elseif riskchoice == 4 # Probability with something else
+else    # Geometric
     bound = 0.5
-    geometricproblem = GeometricSteering(dimension, bound)
+    geometricproblem = GeometricSteering(dim, bound)
     bias = 0.1
     steering = 1
 end
@@ -91,12 +108,11 @@ P = MPProblem(statespace, geometricproblem, x0, goalset, collisioncheck)
 
 ##
 if rrtchoice
-    constradius(x) = 0.5
+    constradius(x) = 0.5    
     rrtstar!(P, max_sample_count=samples, r=constradius, goal_bias=bias, steering_eps=steering)
 else
     rrt!(P, max_sample_count=samples, goal_bias=bias, steering_eps=steering, stopifgoal=skipsamples)
 end
-
 
 ## check
 
@@ -154,7 +170,7 @@ if save
         push!(patharray, "fail")
     end
     if typeof(geometricproblem.cost) <: RDensity
-        push!(patharray, "risk")
+        push!(patharray, "riskchoice")
     else
         push!(patharray, "euclid")
     end
@@ -181,7 +197,7 @@ if save
     end
 
     push!(namearray, "$(samples)samples")
-    if risk
+    if riskchoice
         push!(namearray, "$(steering)riskbound")
     end
     push!(namearray, "$(bound)euclbound")
