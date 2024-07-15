@@ -6,13 +6,12 @@ Random.seed!(53);
 
 # Parameters
 const dim = 2
-samples = 100
+samples = 2000
 rrtchoice = true
 save = false
 scenario = true
-scenario = true
 big = false
-riskchoice = 2
+riskchoice = 1
 skipsamples = true
 randpeople = true
 
@@ -39,12 +38,20 @@ if scenario
     obstacles = StateSpaceObstacle.([AxisAlignedBox([2.5 2.0], [3.0 5.0]); AxisAlignedBox([3.5 0.0], [4.5 3.0]); AxisAlignedBox([5.0 2.5], [6.75 4.75]); AxisAlignedBox([5.0 0.0], [8.0 1.5])])
 
 
+    goalset = GoalState(xf)
+    statespace = BoundedStateSpace(stanza)
+    collisioncheck = DiscreteCollisionChecker(obstacles)
+
     if !randpeople
         for (i, e) in enumerate(personposition)
             xp[i] = SVector(personarray[e]...)
         end
         if lp == 1
             xp = xp[1]
+        end
+    else
+        for i ∈ 1:lp
+            xp[i] = rand_free_state(collisioncheck, statespace)
         end
     end
 else
@@ -55,16 +62,10 @@ else
 
     xp = @SVector[3.0, 0.0]
     lp = 1
-end
 
-goalset = GoalState(xf)
-statespace = BoundedStateSpace(stanza)
-collisioncheck = DiscreteCollisionChecker(obstacles)
-
-if randpeople
-    for i in 1:lp
-        xp[i] = rand_free_state(collisioncheck, statespace)
-    end
+    goalset = GoalState(xf)
+    statespace = BoundedStateSpace(stanza)
+    collisioncheck = DiscreteCollisionChecker(obstacles)
 end
 
 if riskchoice == 1 # RiskDensity
@@ -90,10 +91,10 @@ elseif riskchoice == 2 # Probability with RiskDensity
         radiuses = @MVector rand(Float64,lp)
         radiuses .*= 0.5
     end
-    bound = 1
+    bound = 0.3
     geometricproblem = RDProbSteering(xp, sigma,radiuses,bound)
-    steering = 0.1
-    bias = 0.1
+    steering = 0.2
+    bias = 0.05
 elseif riskchoice == 3 # Risk = Probabability x Severity
 
 elseif riskchoice == 4 # Probability with something else
@@ -108,8 +109,8 @@ P = MPProblem(statespace, geometricproblem, x0, goalset, collisioncheck)
 
 ##
 if rrtchoice
-    constradius(x) = 0.5    
-    rrtstar!(P, max_sample_count=samples, r=constradius, goal_bias=bias, steering_eps=steering)
+    constradius(x) = 0.2   
+    @descend    rrtstar!(P, max_sample_count=samples, r=constradius, goal_bias=bias, steering_eps=steering)
 else
     rrt!(P, max_sample_count=samples, goal_bias=bias, steering_eps=steering, stopifgoal=skipsamples)
 end
@@ -169,10 +170,12 @@ if save
     else
         push!(patharray, "fail")
     end
-    if typeof(geometricproblem.cost) <: RDensity
-        push!(patharray, "riskchoice")
-    else
-        push!(patharray, "euclid")
+    if riskchoice==1
+        push!(namearray, "RD_$(steering)riskbound")
+    elseif riskchoice==2
+        push!(namearray, "Prob_$(steering)riskbound")
+    elseif riskchoice==3
+        push!(namearray, "Risk_$(steering)riskbound")
     end
     if rrtchoice
         push!(patharray, "rrtstar")
@@ -197,10 +200,8 @@ if save
     end
 
     push!(namearray, "$(samples)samples")
-    if riskchoice
-        push!(namearray, "$(steering)riskbound")
-    end
     push!(namearray, "$(bound)euclbound")
+    push!(namearray, "$(bias)goalbias")
     name = join(namearray, "_")
     datapath = "./data"
 
