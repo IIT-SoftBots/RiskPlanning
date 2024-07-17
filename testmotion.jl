@@ -7,11 +7,11 @@ Random.seed!(53);
 # Parameters
 const dim = 2
 samples = 2000
-rrtchoice = true
+rrtchoice = false
 save = false
 scenario = true
 big = false
-riskchoice = 1
+riskchoice = 2
 skipsamples = true
 randpeople = true
 
@@ -21,7 +21,7 @@ if !randpeople
     personarray = [[6.0, 4.8], [6.0, 2.0], [4.0, 4.5], [6.0, 1.5], [7.9, 1.8], [1.0, 1.0]]
     xp = MVector(zeros(SVector{dim,Float64}, lp)...)
 else
-    lp = 10
+    lp = 4
     xp = MVector(zeros(SVector{dim,Float64}, lp)...)
 end
 
@@ -110,7 +110,7 @@ P = MPProblem(statespace, geometricproblem, x0, goalset, collisioncheck)
 ##
 if rrtchoice
     constradius(x) = 0.2   
-    @descend    rrtstar!(P, max_sample_count=samples, r=constradius, goal_bias=bias, steering_eps=steering)
+    rrtstar!(P, max_sample_count=samples, r=constradius, goal_bias=bias, steering_eps=steering)
 else
     rrt!(P, max_sample_count=samples, goal_bias=bias, steering_eps=steering, stopifgoal=skipsamples)
 end
@@ -142,14 +142,16 @@ p1 = plot(P,
     annotations_text=getannotations(P.solution))
 
 
-if typeof(geometricproblem.cost) <: RDensity
+if typeof(geometricproblem.cost) <: RiskRRT.RiskCosts
     lp != 1 && for i in 1:lp
         shape = makeellipse(xp[i], sigma[i], 30)
+        shape2 = makeellipse(xp[i], I(2).*radiuses[i], 30)
         circ = Shape(shape[1, :], shape[2, :])
+        person = Shape(shape2[1, :], shape2[2, :])
+        plot!(person, color=:blue, alpha=0.6, primary=false)
         plot!(circ, color=:lightsalmon, alpha=0.3, primary=false)
         scatter!([xp[i][1]], [xp[i][2]], markesize=2.0, color=:lightsalmon, primary=false)
     end# also define cbar
-
     lp == 1 && begin
         shape = makeellipse(xp, sigma, 30)
         circ = Shape(shape[1, :], shape[2, :])
