@@ -1,19 +1,15 @@
-using RiskRRT, MotionPlanning, Plots, LinearAlgebra, ColorSchemes, JLD2, Random 
+using RiskRRT, MotionPlanning, LinearAlgebra, ColorSchemes, JLD2, Random
+using Makie
+#using Plots
+
 includet("utils.jl")
-
-#Fix seed 
-Random.seed!(53);
-
-# Parameters
-const dim = 2
-samples = 2000
-rrtchoice = true
+includet("parameters.jl")
+includet("makierecipes.jl")
 save = false
-scenario = true
-big = false
-riskchoice = 1
-skipsamples = true
-randpeople = true
+#Fix seed 
+Random.seed!(rngseed);
+
+##
 
 if !randpeople
     personposition = [2 3 6 4]
@@ -72,9 +68,9 @@ if riskchoice == 1 # RiskDensity
     scaling = 5e-2
     if lp == 1
         Q = randn(dim, dim)
-        sigma = Q*Q' * scaling * rand(collect(5:10))
+        sigma = Q * Q' * scaling * rand(collect(5:10))
     else
-        sigma = MVector(map(x->SMatrix{dim,dim}(x*x'* scaling .* rand(collect(1:9))), [randn(dim,dim) for _ in 1:lp])...)
+        sigma = MVector(map(x -> SMatrix{dim,dim}(x * x' * scaling .* rand(collect(1:9))), [randn(dim, dim) for _ in 1:lp])...)
     end
     bound = 1
     geometricproblem = RDSteering(xp, sigma, bound)
@@ -84,15 +80,15 @@ elseif riskchoice == 2 # Probability with RiskDensity
     scaling = 5e-2
     if lp == 1
         Q = randn(dim, dim)
-        sigma = Q*Q' * scaling * rand(collect(5:10))
-        radiuses = rand(Float64).*0.1
+        sigma = Q * Q' * scaling * rand(collect(5:10))
+        radiuses = rand(Float64) .* 0.1
     else
-        sigma = MVector(map(x->SMatrix{dim,dim}(x*x'* scaling .* rand(collect(1:9))), [randn(dim,dim) for _ in 1:lp])...)
-        radiuses = @MVector rand(Float64,lp)
+        sigma = MVector(map(x -> SMatrix{dim,dim}(x * x' * scaling .* rand(collect(1:9))), [randn(dim, dim) for _ in 1:lp])...)
+        radiuses = @MVector rand(Float64, lp)
         radiuses .*= 0.5
     end
     bound = 0.3
-    geometricproblem = RDProbSteering(xp, sigma,radiuses,bound)
+    geometricproblem = RDProbSteering(xp, sigma, radiuses, bound)
     steering = 0.2
     bias = 0.05
 elseif riskchoice == 3 # Risk = Probabability x Severity
@@ -109,8 +105,8 @@ P = MPProblem(statespace, geometricproblem, x0, goalset, collisioncheck)
 
 ##
 if rrtchoice
-    constradius(x) = 0.2   
-    @descend    rrtstar!(P, max_sample_count=samples, r=constradius, goal_bias=bias, steering_eps=steering)
+    constradius(x) = 0.2
+    rrtstar!(P, max_sample_count=samples, r=constradius, goal_bias=bias, steering_eps=steering)
 else
     rrt!(P, max_sample_count=samples, goal_bias=bias, steering_eps=steering, stopifgoal=skipsamples)
 end
@@ -123,12 +119,12 @@ costsedge[isnan.(costsedge)] .= 0
 
 edgecolors, problemcolor = getcolorscheme(P, ColorSchemes.dense) #isoluminant_cm_70_c39_n256 densoe devon imola nuuk
 
-l = @layout [a{0.9w} b]
-cmap = cgrad(ColorSchemes.dense)
+#l = @layout [a{0.9w} b]
+#cmap = cgrad(ColorSchemes.dense)
 
-p2 = heatmap(rand(2, 2), clims=(0, maximum(costsproblem)), framestyle=:none, c=cmap, cbar=true, lims=(-1, -0.5))
+#p2 = heatmap(rand(2, 2), clims=(0, maximum(costsproblem)), framestyle=:none, c=cmap, cbar=true, lims=(-1, -0.5))
 
-p1 = plot(P,
+fig, ax, p1 = plot(P,
     show_graph=true,
     size=(900, 700),
     ratio=:equal,
@@ -141,6 +137,7 @@ p1 = plot(P,
     graph_edge_waypoints=2,
     annotations_text=getannotations(P.solution))
 
+##
 
 if typeof(geometricproblem.cost) <: RDensity
     lp != 1 && for i in 1:lp
@@ -156,6 +153,8 @@ if typeof(geometricproblem.cost) <: RDensity
         plot!(circ, color=:lightsalmon, alpha=0.1, primary=false)
         scatter!([xp[1]], [xp[2]], markesize=2.0, color=:lightsalmon, primary=false)
     end
+elseif typeof(geometricproblem.cost) <: RDProb
+elseif typeof(geometricproblem.cost) <: RDRisk
 end
 
 p3 = plot(p1, p2, layout=l)
@@ -170,12 +169,16 @@ if save
     else
         push!(patharray, "fail")
     end
-    if riskchoice==1
-        push!(namearray, "RD_$(steering)riskbound")
-    elseif riskchoice==2
-        push!(namearray, "Prob_$(steering)riskbound")
-    elseif riskchoice==3
-        push!(namearray, "Risk_$(steering)riskbound")
+    if any(riskchoice .== [1, 2, 3, 4])
+        if riskchoice == 1
+            push!(patharray, "RiskDensity")
+        elseif riskchoice == 2
+            push!(patharray, "Probability")
+        elseif riskchoice == 3
+            push!(patharray, "Risk")
+        end
+    else
+        push!(patharray, "Geometric")
     end
     if rrtchoice
         push!(patharray, "rrtstar")
@@ -191,26 +194,30 @@ if save
     else
         push!(patharray, "simple")
     end
-    people = "$(lp)people"
-    push!(namearray, people)
+    push!(namearray, "$(lp)people")
     if skipsamples
         push!(namearray, "skip")
     else
         push!(namearray, "saveall")
     end
-
     push!(namearray, "$(samples)samples")
     push!(namearray, "$(bound)euclbound")
     push!(namearray, "$(bias)goalbias")
+    if any(riskchoice .== [1, 2, 3, 4])
+        push!(namearray, "_$(steering)riskbound")
+    end
     name = join(namearray, "_")
     datapath = "./data"
+    imagepath = "./images"
 
     for (i, e) in enumerate(patharray)
         datapath = joinpath(datapath, e)
+        imagepath = joinpath(imagepath, e)
     end
 
     mkpath(datapath)
-    savefig(p3, datapath * "/" * name * ".pdf")
+    mkpath(imagepath)
+    savefig(p3, imagepath * "/" * name * ".pdf")
     save_object(datapath * "/" * name * ".jld2", P)
 
 end
