@@ -17,7 +17,7 @@ if !randpeople
     personarray = [[6.0, 4.8], [6.0, 2.0], [4.0, 4.5], [6.0, 1.5], [7.9, 1.8], [1.0, 1.0]]
     xp = MVector(zeros(SVector{dim,Float64}, lp)...)
 else
-    lp = 10
+    lp = 4
     xp = MVector(zeros(SVector{dim,Float64}, lp)...)
 end
 
@@ -139,14 +139,16 @@ fig, ax, p1 = plot(P,
 
 ##
 
-if typeof(geometricproblem.cost) <: RDensity
+if typeof(geometricproblem.cost) <: RiskRRT.RiskCosts
     lp != 1 && for i in 1:lp
         shape = makeellipse(xp[i], sigma[i], 30)
+        shape2 = makeellipse(xp[i], I(2) .* radiuses[i], 30)
         circ = Shape(shape[1, :], shape[2, :])
+        person = Shape(shape2[1, :], shape2[2, :])
+        plot!(person, color=:blue, alpha=0.6, primary=false)
         plot!(circ, color=:lightsalmon, alpha=0.3, primary=false)
         scatter!([xp[i][1]], [xp[i][2]], markesize=2.0, color=:lightsalmon, primary=false)
     end# also define cbar
-
     lp == 1 && begin
         shape = makeellipse(xp, sigma, 30)
         circ = Shape(shape[1, :], shape[2, :])
