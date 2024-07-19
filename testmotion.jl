@@ -1,10 +1,10 @@
 using RiskRRT, MotionPlanning, LinearAlgebra, ColorSchemes, JLD2, Random
-using Makie
-#using Plots
+#using Makie
+using Plots
 
 includet("utils.jl")
 includet("parameters.jl")
-includet("makierecipes.jl")
+#includet("makierecipes.jl")
 save = false
 #Fix seed 
 Random.seed!(rngseed);
@@ -72,10 +72,11 @@ if riskchoice == 1 # RiskDensity
     else
         sigma = MVector(map(x -> SMatrix{dim,dim}(x * x' * scaling .* rand(collect(1:9))), [randn(dim, dim) for _ in 1:lp])...)
     end
-    bound = 1
-    geometricproblem = RDSteering(xp, sigma, bound)
+    euclideanbound = 1
+    geometricproblem = RDSteering(xp, sigma, euclideanbound)
     steering = 0.1
     bias = 0.1
+    metricname = "Risk Density"
 elseif riskchoice == 2 # Probability with RiskDensity
     scaling = 5e-2
     if lp == 1
@@ -84,21 +85,39 @@ elseif riskchoice == 2 # Probability with RiskDensity
         radiuses = rand(Float64) .* 0.1
     else
         sigma = MVector(map(x -> SMatrix{dim,dim}(x * x' * scaling .* rand(collect(1:9))), [randn(dim, dim) for _ in 1:lp])...)
-        radiuses = @MVector rand(Float64, lp)
-        radiuses .*= 0.5
+        radiuses = @SVector rand(Float64, lp)
+        radiuses .*= 0.3
     end
-    bound = 0.3
-    geometricproblem = RDProbSteering(xp, sigma, radiuses, bound)
+    euclideanbound = 0.3
+    geometricproblem = RDProbSteering(xp, sigma, radiuses, euclideanbound)
     steering = 0.2
     bias = 0.05
+    metricname = "Probability"
 elseif riskchoice == 3 # Risk = Probabability x Severity
-
+    scaling = 5e-2
+    if lp == 1
+        Q = randn(dim, dim)
+        sigma = Q * Q' * scaling * rand(collect(5:10))
+        radiuses = rand(Float64) .* 0.1
+        severity = rand(Float64) .* 0.1
+    else
+        sigma = MVector(map(x -> SMatrix{dim,dim}(x * x' * scaling .* rand(collect(1:9))), [randn(dim, dim) for _ in 1:lp])...)
+        radiuses = @MVector rand(Float64, lp)
+        radiuses .*= 0.3
+        severity = @MVector rand(Float64, lp)
+    end
+    euclideanbound = 0.3
+    geometricproblem = RDRiskSteering(xp, sigma, radiuses, severity, euclideanbound)
+    steering = 0.2
+    bias = 0.05
+    metricname = "Risk"
 elseif riskchoice == 4 # Probability with something else
 else    # Geometric
-    bound = 0.5
-    geometricproblem = GeometricSteering(dim, bound)
+    euclideanbound = 0.5
+    geometricproblem = GeometricSteering(dim, euclideanbound)
     bias = 0.1
     steering = 1
+    metricname = "Length"
 end
 
 P = MPProblem(statespace, geometricproblem, x0, goalset, collisioncheck)
@@ -111,22 +130,34 @@ else
     rrt!(P, max_sample_count=samples, goal_bias=bias, steering_eps=steering, stopifgoal=skipsamples)
 end
 
-## check
+## Plots 
+## Ovviamente scelto la libreria di plotting sbagliata, sarebbe stato meglio Makie
+costcolorscheme = ColorSchemes.dense
+severitycolorscheme = reverse(ColorSchemes.RdYlGn)
+
 
 costsproblem = getindex.(P.solution.metadata[:node_info].main, :cost_to_come)
 costsedge = getindex.([P.solution.metadata[:node_info][is] for (j, is) in P.solution.metadata[:graph].d], :cost_to_come)
 costsedge[isnan.(costsedge)] .= 0
 
-edgecolors, problemcolor = getcolorscheme(P, ColorSchemes.dense) #isoluminant_cm_70_c39_n256 densoe devon imola nuuk
+edgecolors, problemcolor = getcolorscheme(P, costcolorscheme) #isoluminant_cm_70_c39_n256 densoe devon imola nuuk
 
-#l = @layout [a{0.9w} b]
-#cmap = cgrad(ColorSchemes.dense)
+if typeof(geometricproblem.cost) <: RDRisk
+    #l = @layout [a{0.93w} b; c{0.07h}]
+    l = @layout [c{0.03w} a{0.94w} b{0.03w}]
+    cmapseverity = cgrad(severitycolorscheme)
+    p3 = heatmap(rand(2, 2), size=(900, 700), clims=(minimum(severity), maximum(severity)), framestyle=:none, c=cmapseverity, cbar=true, colorbar_title="Severity", colorbar=:left, colorbar_title_location=:left, colorbar_title_position=:left, lims=(-1, -0.5))
+else
+    l = @layout [a{0.93w} b]
+end
 
-#p2 = heatmap(rand(2, 2), clims=(0, maximum(costsproblem)), framestyle=:none, c=cmap, cbar=true, lims=(-1, -0.5))
+cmap = cgrad(ColorSchemes.dense)
 
-fig, ax, p1 = plot(P,
+p2 = heatmap(rand(2, 2), size=(900, 700), clims=(0, maximum(costsproblem)), framestyle=:none, c=cmap, cbar=true, colorbar_title=metricname, lims=(-1, -0.5))
+
+p1 = plot(P,
     show_graph=true,
-    size=(900, 700),
+    #size=(900, 700),
     ratio=:equal,
     graph_color=edgecolors,
     obstacle_color=:black,
@@ -137,15 +168,12 @@ fig, ax, p1 = plot(P,
     graph_edge_waypoints=2,
     annotations_text=getannotations(P.solution))
 
-##
 
-if typeof(geometricproblem.cost) <: RiskRRT.RiskCosts
+
+if typeof(geometricproblem.cost) <: RDensity
     lp != 1 && for i in 1:lp
         shape = makeellipse(xp[i], sigma[i], 30)
-        shape2 = makeellipse(xp[i], I(2) .* radiuses[i], 30)
         circ = Shape(shape[1, :], shape[2, :])
-        person = Shape(shape2[1, :], shape2[2, :])
-        plot!(person, color=:blue, alpha=0.6, primary=false)
         plot!(circ, color=:lightsalmon, alpha=0.3, primary=false)
         scatter!([xp[i][1]], [xp[i][2]], markesize=2.0, color=:lightsalmon, primary=false)
     end# also define cbar
@@ -156,11 +184,50 @@ if typeof(geometricproblem.cost) <: RiskRRT.RiskCosts
         scatter!([xp[1]], [xp[2]], markesize=2.0, color=:lightsalmon, primary=false)
     end
 elseif typeof(geometricproblem.cost) <: RDProb
+    lp != 1 && for i in 1:lp
+        shape = makeellipse(xp[i], sigma[i], 30)
+        shape2 = makeellipse(xp[i], I(dim) .* radiuses[i], 30)
+        circ = Shape(shape[1, :], shape[2, :])
+        person = Shape(shape2[1, :], shape2[2, :])
+        plot!(circ, color=:lightsalmon, alpha=0.3, primary=false)
+        plot!(person, color=:blue, alpha=0.6, primary=false)
+        scatter!([xp[i][1]], [xp[i][2]], markesize=2.0, color=:lightsalmon, primary=false)
+    end# also define cbar
+    lp == 1 && begin
+        shape = makeellipse(xp, sigma, 30)
+        shape2 = makeellipse(xp, I(dim) * radiuses, 30)
+        circ = Shape(shape[1, :], shape[2, :])
+        person = Shape(shape2[1, :], shape2[2, :])
+        plot!(person, color=:blue, alpha=0.6, primary=false)
+        plot!(circ, color=:lightsalmon, alpha=0.1, primary=false)
+        scatter!([xp[1]], [xp[2]], markesize=2.0, color=:lightsalmon, primary=false)
+    end
 elseif typeof(geometricproblem.cost) <: RDRisk
+    sevcolors = getcolor(severity, severitycolorscheme)
+    lp != 1 && for i in 1:lp
+        shape = makeellipse(xp[i], sigma[i], 30)
+        shape2 = makeellipse(xp[i], I(dim) .* radiuses[i], 30)
+        circ = Shape(shape[1, :], shape[2, :])
+        person = Shape(shape2[1, :], shape2[2, :])
+        plot!(circ, color=sevcolors[i], alpha=0.3, primary=false)
+        plot!(person, color=:lightsalmon, alpha=0.8, primary=false)
+        scatter!([xp[i][1]], [xp[i][2]], markesize=2.0, color=:lightsalmon, primary=false)
+    end# also define cbar
+    lp == 1 && begin
+        shape = makeellipse(xp, sigma, 30)
+        shape2 = makeellipse(xp, I(dim) * radiuses, 30)
+        circ = Shape(shape[1, :], shape[2, :])
+        person = Shape(shape2[1, :], shape2[2, :])
+        plot!(person, color=:blue, alpha=0.6, primary=false)
+        plot!(circ, color=:lightsalmon, alpha=0.1, primary=false)
+        scatter!([xp[1]], [xp[2]], markesize=2.0, color=:lightsalmon, primary=false)
+    end
 end
-
-p3 = plot(p1, p2, layout=l)
-
+if typeof(geometricproblem.cost) <: RDRisk
+    p4 = plot(p3, p1, p2, layout=l)
+else
+    p4 = plot(p1, p2, layout=l)
+end
 ##
 
 if save
@@ -203,7 +270,7 @@ if save
         push!(namearray, "saveall")
     end
     push!(namearray, "$(samples)samples")
-    push!(namearray, "$(bound)euclbound")
+    push!(namearray, "$(euclideanbound)euclbound")
     push!(namearray, "$(bias)goalbias")
     if any(riskchoice .== [1, 2, 3, 4])
         push!(namearray, "_$(steering)riskbound")
@@ -219,8 +286,9 @@ if save
 
     mkpath(datapath)
     mkpath(imagepath)
-    savefig(p3, imagepath * "/" * name * ".pdf")
+    savefig(p4, imagepath * "/" * name * ".pdf")
+    savefig(p4, imagepath * "/" * name * ".svg")
     save_object(datapath * "/" * name * ".jld2", P)
 
 end
-display(p3)
+display(p4)

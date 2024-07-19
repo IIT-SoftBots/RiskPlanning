@@ -1,5 +1,6 @@
 ## Set up the problem
 
+## TODO
 
 
 ## Parse the solution
@@ -52,6 +53,15 @@ function getcolorscheme(P::MPProblem, colorchoice::ColorScheme)
 
 end
 #getcolorscheme(problem::MPProblem, colorscheme::ColorScheme) = getcolorscheme(problem.solution, colorscheme)
+
+function getcolor(arraytocolor::AbstractVector, colorscheme::ColorScheme)
+
+    mincost = minimum(arraytocolor)
+    maxcost = maximum(arraytocolor)
+    normalizedcosts = (arraytocolor .- mincost) ./ (maxcost - mincost)
+
+    get(colorscheme, normalizedcosts)
+end
 
 ## Plots 
 

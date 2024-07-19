@@ -1,10 +1,10 @@
 # Parameters
 const dim = 2
-samples = 2000
+samples = 5000
 rrtchoice = true
 scenario = true
 big = false
-riskchoice = 1
+riskchoice = 3
 skipsamples = true
 randpeople = true
-rngseed = 53
+rngseed = 532
