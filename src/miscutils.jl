@@ -1,0 +1,41 @@
+## Set up the problem
+
+## TODO
+
+
+## Parse the solution
+
+getcostall(solution::MPSolution) = getindex.(solution.metadata[:node_info].main, :cost_to_come)
+getcostall(problem::MPProblem) = getcostall(problem.solution)
+
+function getannotations(solution::MPSolution, size::Int=40)
+    #text.(trunc.(getindex.(solution.metadata[:node_info].main, :cost_to_come), digits=4), pointsize=size, color=:black)
+    string.(trunc.(getindex.(solution.metadata[:node_info].main, :cost_to_come), digits=4))
+end
+
+## Helper function to print the graph
+
+function printgraph(pp::MPSolution)
+    for i in eachindex(pp.metadata[:node_info])
+        println(pp.metadata[:node_info][i])
+    end
+end
+printgraph(pp::MPProblem) = printgraph(pp.solution)
+
+# function from solution
+function getpathpoints(P::MPProblem)
+    return unique(P.graph[P.solution.metadata[:solution_nodes]])
+end
+
+function pathfunction(s,points)
+    @assert (s >= 0.0) && (s <= 1.0)
+    l = length(points)-1
+    del = 1.0 / l;
+    indx = floor(Int,s/del) #julia is one-based
+    return indx==(l) ? points[end] : straightline(points[indx+1],points[indx+2],s-del*indx)
+end
+pathfunction(s,P::MPProblem) = pathfunction(s,getpathpoints(P))
+
+function straightline(x0::T, xf::T, s::N) where {N,T}
+    return x0 * (1.0 - s) + xf * s
+end

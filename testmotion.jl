@@ -1,126 +1,27 @@
-using RiskRRT, MotionPlanning, LinearAlgebra, ColorSchemes, JLD2, Random
+using LinearAlgebra, ColorSchemes, JLD2
+using Random, Distributions
+using RiskRRT, MotionPlanning
+using ThreadsX
 #using Makie
 using Plots
 
-includet("utils.jl")
-includet("parameters.jl")
-#includet("makierecipes.jl")
+includet.("./src/" .* readdir("src"))
 save = false
 #Fix seed 
 Random.seed!(rngseed);
 
 ##
 
-if !randpeople
-    personposition = [2 3 6 4]
-    lp = length(personposition)
-    personarray = [[6.0, 4.8], [6.0, 2.0], [4.0, 4.5], [6.0, 1.5], [7.9, 1.8], [1.0, 1.0]]
-    xp = MVector(zeros(SVector{dim,Float64}, lp)...)
-else
-    lp = 4
-    xp = MVector(zeros(SVector{dim,Float64}, lp)...)
-end
+stanza = AxisAlignedBox(zeros(dim), [8.5 5.0])
+x0 = @SVector[1.0, 4.0]
+xf = @SVector[8.0, 2.0]
+obstacles = StateSpaceObstacle.([AxisAlignedBox([2.5 2.0], [3.0 5.0]); AxisAlignedBox([3.5 0.0], [4.5 3.0]); AxisAlignedBox([5.0 2.5], [6.75 4.75]); AxisAlignedBox([5.0 0.0], [8.0 1.5])])
+lp = 5
+maxstep= 0.5
+parameters = (lp,maxstep)
+maxstep = 0.3
 
-if scenario
-
-    if big
-        stanza = AxisAlignedBox(-10.0 * ones(dim), 15.0 * ones(dim))
-    else
-        stanza = AxisAlignedBox(zeros(dim), [8.5 5.0])
-    end
-
-    x0 = @SVector[1.0, 4.0]
-    xf = @SVector[8.0, 2.0]
-    obstacles = StateSpaceObstacle.([AxisAlignedBox([2.5 2.0], [3.0 5.0]); AxisAlignedBox([3.5 0.0], [4.5 3.0]); AxisAlignedBox([5.0 2.5], [6.75 4.75]); AxisAlignedBox([5.0 0.0], [8.0 1.5])])
-
-
-    goalset = GoalState(xf)
-    statespace = BoundedStateSpace(stanza)
-    collisioncheck = DiscreteCollisionChecker(obstacles)
-
-    if !randpeople
-        for (i, e) in enumerate(personposition)
-            xp[i] = SVector(personarray[e]...)
-        end
-        if lp == 1
-            xp = xp[1]
-        end
-    else
-        for i ∈ 1:lp
-            xp[i] = rand_free_state(collisioncheck, statespace)
-        end
-    end
-else
-    stanza = Ball(zeros(dim), 10.0)
-    x0 = @SVector[-3.0, -3.0]
-    xf = 3.0 * @SVector ones(dim)
-    obstacles = [StateSpaceObstacle(Ball(zeros(dim), 1.0))]
-
-    xp = @SVector[3.0, 0.0]
-    lp = 1
-
-    goalset = GoalState(xf)
-    statespace = BoundedStateSpace(stanza)
-    collisioncheck = DiscreteCollisionChecker(obstacles)
-end
-
-if riskchoice == 1 # RiskDensity
-    scaling = 5e-2
-    if lp == 1
-        Q = randn(dim, dim)
-        sigma = Q * Q' * scaling * rand(collect(5:10))
-    else
-        sigma = MVector(map(x -> SMatrix{dim,dim}(x * x' * scaling .* rand(collect(1:9))), [randn(dim, dim) for _ in 1:lp])...)
-    end
-    euclideanbound = 1
-    geometricproblem = RDSteering(xp, sigma, euclideanbound)
-    steering = 0.1
-    bias = 0.1
-    metricname = "Risk Density"
-elseif riskchoice == 2 # Probability with RiskDensity
-    scaling = 5e-2
-    if lp == 1
-        Q = randn(dim, dim)
-        sigma = Q * Q' * scaling * rand(collect(5:10))
-        radiuses = rand(Float64) .* 0.1
-    else
-        sigma = MVector(map(x -> SMatrix{dim,dim}(x * x' * scaling .* rand(collect(1:9))), [randn(dim, dim) for _ in 1:lp])...)
-        radiuses = @SVector rand(Float64, lp)
-        radiuses .*= 0.3
-    end
-    euclideanbound = 0.3
-    geometricproblem = RDProbSteering(xp, sigma, radiuses, euclideanbound)
-    steering = 0.2
-    bias = 0.05
-    metricname = "Probability"
-elseif riskchoice == 3 # Risk = Probabability x Severity
-    scaling = 5e-2
-    if lp == 1
-        Q = randn(dim, dim)
-        sigma = Q * Q' * scaling * rand(collect(5:10))
-        radiuses = rand(Float64) .* 0.1
-        severity = rand(Float64) .* 0.1
-    else
-        sigma = MVector(map(x -> SMatrix{dim,dim}(x * x' * scaling .* rand(collect(1:9))), [randn(dim, dim) for _ in 1:lp])...)
-        radiuses = @MVector rand(Float64, lp)
-        radiuses .*= 0.3
-        severity = @MVector rand(Float64, lp)
-    end
-    euclideanbound = 0.3
-    geometricproblem = RDRiskSteering(xp, sigma, radiuses, severity, euclideanbound)
-    steering = 0.2
-    bias = 0.05
-    metricname = "Risk"
-elseif riskchoice == 4 # Probability with something else
-else    # Geometric
-    euclideanbound = 0.5
-    geometricproblem = GeometricSteering(dim, euclideanbound)
-    bias = 0.1
-    steering = 1
-    metricname = "Length"
-end
-
-P = MPProblem(statespace, geometricproblem, x0, goalset, collisioncheck)
+P, steering, bias = initializeproblem(x0,xf,stanza,obstacles,parameters,maxstep)
 
 ##
 if rrtchoice
@@ -140,13 +41,25 @@ costsproblem = getindex.(P.solution.metadata[:node_info].main, :cost_to_come)
 costsedge = getindex.([P.solution.metadata[:node_info][is] for (j, is) in P.solution.metadata[:graph].d], :cost_to_come)
 costsedge[isnan.(costsedge)] .= 0
 
+typeofcost = typeof(P.bvp.cost)
+
+if typeofcost <: RDProb 
+    metricname = "Probability"
+elseif typeofcost <: RDRisk
+    metricname = "Risk"
+elseif typeofcost <: Geometric
+    metricname = "Length"
+else
+    metricname = "Risk Density"
+end
+
 edgecolors, problemcolor = getcolorscheme(P, costcolorscheme) #isoluminant_cm_70_c39_n256 densoe devon imola nuuk
 
-if typeof(geometricproblem.cost) <: RDRisk
+if typeofcost <: RDRisk
     #l = @layout [a{0.93w} b; c{0.07h}]
     l = @layout [c{0.03w} a{0.94w} b{0.03w}]
     cmapseverity = cgrad(severitycolorscheme)
-    p3 = heatmap(rand(2, 2), size=(900, 700), clims=(minimum(severity), maximum(severity)), framestyle=:none, c=cmapseverity, cbar=true, colorbar_title="Severity", colorbar=:left, colorbar_title_location=:left, colorbar_title_position=:left, lims=(-1, -0.5))
+    p3 = heatmap(rand(2, 2), size=(900, 700), clims=(minimum(sev), maximum(sev)), framestyle=:none, c=cmapseverity, cbar=true, colorbar_title="Severity", colorbar=:left, colorbar_title_location=:left, colorbar_title_position=:left, lims=(-1, -0.5))
 else
     l = @layout [a{0.93w} b]
 end
@@ -169,61 +82,63 @@ p1 = plot(P,
     annotations_text=getannotations(P.solution))
 
 
-
-if typeof(geometricproblem.cost) <: RDensity
+if typeofcost <: RDensity
+    (;xp, Σ) = P.bvp.cost
     lp != 1 && for i in 1:lp
-        shape = makeellipse(xp[i], sigma[i], 30)
-        circ = Shape(shape[1, :], shape[2, :])
+        shape1 = makeellipse(xp[i], Σ[i], 30)
+        circ = Shape(shape1[1, :], shape1[2, :])
         plot!(circ, color=:lightsalmon, alpha=0.3, primary=false)
         scatter!([xp[i][1]], [xp[i][2]], markesize=2.0, color=:lightsalmon, primary=false)
     end# also define cbar
     lp == 1 && begin
-        shape = makeellipse(xp, sigma, 30)
-        circ = Shape(shape[1, :], shape[2, :])
+        shape1 = makeellipse(xp, Σ, 30)
+        circ = Shape(shape1[1, :], shape1[2, :])
         plot!(circ, color=:lightsalmon, alpha=0.1, primary=false)
         scatter!([xp[1]], [xp[2]], markesize=2.0, color=:lightsalmon, primary=false)
     end
-elseif typeof(geometricproblem.cost) <: RDProb
+elseif typeofcost <: RDProb
+    (;xp, Σ, r) = P.bvp.cost
     lp != 1 && for i in 1:lp
-        shape = makeellipse(xp[i], sigma[i], 30)
-        shape2 = makeellipse(xp[i], I(dim) .* radiuses[i], 30)
-        circ = Shape(shape[1, :], shape[2, :])
+        shape1 = makeellipse(xp[i], Σ[i], 30)
+        shape2 = makeellipse(xp[i], I(dim) .* r[i], 30)
+        circ = Shape(shape1[1, :], shape1[2, :])
         person = Shape(shape2[1, :], shape2[2, :])
         plot!(circ, color=:lightsalmon, alpha=0.3, primary=false)
         plot!(person, color=:blue, alpha=0.6, primary=false)
         scatter!([xp[i][1]], [xp[i][2]], markesize=2.0, color=:lightsalmon, primary=false)
     end# also define cbar
     lp == 1 && begin
-        shape = makeellipse(xp, sigma, 30)
-        shape2 = makeellipse(xp, I(dim) * radiuses, 30)
-        circ = Shape(shape[1, :], shape[2, :])
+        shape1 = makeellipse(xp, Σ, 30)
+        shape2 = makeellipse(xp, I(dim) * r, 30)
+        circ = Shape(shape1[1, :], shape1[2, :])
         person = Shape(shape2[1, :], shape2[2, :])
         plot!(person, color=:blue, alpha=0.6, primary=false)
         plot!(circ, color=:lightsalmon, alpha=0.1, primary=false)
         scatter!([xp[1]], [xp[2]], markesize=2.0, color=:lightsalmon, primary=false)
     end
-elseif typeof(geometricproblem.cost) <: RDRisk
-    sevcolors = getcolor(severity, severitycolorscheme)
+elseif typeofcost <: RDRisk
+    (;xp, Σ, r, sev) = P.bvp.cost
+    sevcolors = getcolor(sev, severitycolorscheme)
     lp != 1 && for i in 1:lp
-        shape = makeellipse(xp[i], sigma[i], 30)
-        shape2 = makeellipse(xp[i], I(dim) .* radiuses[i], 30)
-        circ = Shape(shape[1, :], shape[2, :])
+        shape1 = makeellipse(xp[i], Σ[i], 30)
+        shape2 = makeellipse(xp[i], I(dim) .* r[i], 30)
+        circ = Shape(shape1[1, :], shape1[2, :])
         person = Shape(shape2[1, :], shape2[2, :])
         plot!(circ, color=sevcolors[i], alpha=0.3, primary=false)
         plot!(person, color=:lightsalmon, alpha=0.8, primary=false)
         scatter!([xp[i][1]], [xp[i][2]], markesize=2.0, color=:lightsalmon, primary=false)
     end# also define cbar
     lp == 1 && begin
-        shape = makeellipse(xp, sigma, 30)
-        shape2 = makeellipse(xp, I(dim) * radiuses, 30)
-        circ = Shape(shape[1, :], shape[2, :])
+        shape1 = makeellipse(xp, Σ, 30)
+        shape2 = makeellipse(xp, I(dim) * r, 30)
+        circ = Shape(shape1[1, :], shape1[2, :])
         person = Shape(shape2[1, :], shape2[2, :])
         plot!(person, color=:blue, alpha=0.6, primary=false)
         plot!(circ, color=:lightsalmon, alpha=0.1, primary=false)
         scatter!([xp[1]], [xp[2]], markesize=2.0, color=:lightsalmon, primary=false)
     end
 end
-if typeof(geometricproblem.cost) <: RDRisk
+if typeofcost <: RDRisk
     p4 = plot(p3, p1, p2, layout=l)
 else
     p4 = plot(p1, p2, layout=l)
