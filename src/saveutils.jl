@@ -1,0 +1,70 @@
+function savesingleproblem(P,lp,samples,rrtchoice,euclideanbound,steering,bias,plotted,datapath = "./data",imagepath = "./images")
+    patharray = []
+    namearray = []
+    costname = typeof(P.bvp.cost)
+    if P.solution.metadata[:solved]
+        push!(patharray, "success")
+    else
+        push!(patharray, "fail")
+    end
+    if costname<:RDensity
+        push!(patharray, "RiskDensity")
+    elseif costname<:RiskDProb
+        push!(patharray, "Probability")
+    elseif costname<:RDRisk
+        push!(patharray, "Risk")
+    elseif costname<:RDProbHybrid
+        push!(patharray, "Hybrid_$(P.bvp.cost.λ)lambda")
+    else
+        push!(patharray, "RiskDensity")
+    end
+    if rrtchoice
+        push!(patharray, "rrtstar")
+    else
+        push!(patharray, "rrt")
+    end
+    push!(namearray, "$(lp)people")
+    push!(namearray, "$(samples)samples")
+    push!(namearray, "$(euclideanbound)euclbound")
+    push!(namearray, "$(bias)goalbias")
+    if costname<:RiskRRT.RiskCosts
+        push!(namearray, "$(steering)riskbound")
+    end
+    name = join(namearray, "_")
+
+    for (i, e) in enumerate(patharray)
+        datapath = joinpath(datapath, e)
+        imagepath = joinpath(imagepath, e)
+    end
+
+    mkpath(datapath)
+    mkpath(imagepath)
+    savefig(plotted, imagepath * "/" * name * ".pdf")
+    save_object(datapath * "/" * name * ".jld2", P)
+end
+
+function saveboth(Pgeom,Prisk,lp,samples,euclideanbound,steering,bias,plotted,datapath = "./data/MC",imagepath = "./images/MC")
+    patharray = []
+    namearray = []
+
+    push!(patharray, "rrtstar")
+
+    push!(namearray, "$(lp)people")
+    push!(namearray, "$(samples)samples")
+    push!(namearray, "$(euclideanbound)euclbound")
+    push!(namearray, "$(bias)goalbias")
+    push!(namearray, "$(steering)probbound")
+
+    name = join(namearray, "_")
+
+    for (i, e) in enumerate(patharray)
+        datapath = joinpath(datapath, e)
+        imagepath = joinpath(imagepath, e)
+    end
+
+    mkpath(datapath)
+    mkpath(imagepath)
+    savefig(plotted, imagepath * "/" * name * ".pdf")
+    save_object(datapath * "/Geom_" * name * ".jld2", Pgeom)
+    save_object(datapath * "/Prob_" * name * ".jld2", Prisk)
+end

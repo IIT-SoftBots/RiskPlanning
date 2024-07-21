@@ -6,7 +6,7 @@ else
     - Tuple(Int,Float64): generate Int number of obstacles with Float64 maxradius.
     - Tuple(Int,Float64,Float64): generate Int number of obstacles with Float64 maxradius and Float64 maxseverity.
 """
-function initializeproblem(x0,xf,stanza,obstacles,parameters_obst,maxstep=0.3; goalbias = 0.05, scaling = 5e-2)
+function initializeproblem(x0,xf,stanza,obstacles,parameters_obst,maxstep=0.3; goalbias = 0.05, scaling = 5e-2, ishybrid = false)
 
     dim = length(x0)
 
@@ -14,32 +14,108 @@ function initializeproblem(x0,xf,stanza,obstacles,parameters_obst,maxstep=0.3; g
     collisioncheck = DiscreteCollisionChecker(obstacles)
     goal = GoalState(xf)
 
-    @infiltrate
+    @assert is_free_state(collisioncheck,x0)    "Initial State not feasible"
+    @assert is_free_state(collisioncheck,xf)    "Goal State not feasible"
+
+    if ishybrid
+        parameters_obst = (parameters_obst..., ishybrid)
+    end
+
+    params = obstaclesornothing(statespace,collisioncheck,dim,parameters_obst, scaling = scaling)
+    problem = isnothing(params) ? createsteering(dim,maxstep) : 
+            ( ishybrid ? createsteering(ishybrid,maxstep,params...) : createsteering(dim,maxstep,params...))
+
+
+    steer_eps = isa(problem.cost,RiskRRT.RiskCosts) ? 0.2 : 0.3
+
+    return MPProblem(statespace, problem, x0, goal, collisioncheck), steer_eps, goalbias
+end
+"""
+Initialize the problem without randomly placing studd, but from an already defined steeringproblem (RDProbSteering).
+"""
+function initializeproblem(x0,xf,stanza,obstacles,problem::RDProbSteering; goalbias = 0.05)
+
+    dim = length(x0)
+
+    statespace = BoundedStateSpace(stanza)
+    collisioncheck = DiscreteCollisionChecker(obstacles)
+    goal = GoalState(xf)
 
     @assert is_free_state(collisioncheck,x0)    "Initial State not feasible"
     @assert is_free_state(collisioncheck,xf)    "Goal State not feasible"
 
-    params = obstaclesornothing(statespace,collisioncheck,dim,parameters_obst, scaling = scaling)
-    problem = isnothing(params) ? createsteering(dim,maxstep) : createsteering(dim,maxstep,params...)
-
-    steer_eps = isa(problem,RiskRRT.RiskCosts) ? 0.2 : 0.5
+    steer_eps = isa(problem.cost,RiskRRT.RiskCosts) ? 0.2 : 0.3
 
     return MPProblem(statespace, problem, x0, goal, collisioncheck), steer_eps, goalbias
 end
 
-function initializebothproblems(x0,xf,stanza,obstacles,parameters_obst,maxstep;safetyfactor=1.0)
-    
-    dim = length(x0)
+"""
+Initialize both the risk and the geometric problem with the same environment. Get expected obstacles from Prisk and 
+make these deterministic from Pgeom by inflating these by a safety factor.
+"""
+function initializebothproblems(x0,xf,stanza,obstacles,parameters_obst,maxstep;safetyfactor=1.0, ishybrid = false)
 
-    Prisk, steerrisk, biasrisk = initializeproblem(x0,xf,stanza,obstacles,parameters_obst,maxstep)
+    Prisk, steerrisk, biasrisk = initializeproblem(x0,xf,stanza,obstacles,parameters_obst,maxstep,ishybrid=ishybrid)
 
-    geomproblem = createsteering(dim,maxstep)
     moreobstacles = [Ball(x,r.*safetyfactor) for (x,r) in zip(Prisk.bvp.cost.xp, Prisk.bvp.cost.r)]
     newobsta = [obstacles; moreobstacles]
 
     Pgeom, steergeom, biasgeom = initializeproblem(x0,xf,stanza,newobsta,nothing)
 
     return ((Prisk, steerrisk, biasrisk), (Pgeom, steergeom, biasgeom))
+end
+
+"""
+Initialize both the risk and the geometric problem with the same environment. Get expected obstacles from Prisk and 
+make these deterministic from Pgeom by inflating these by a safety factor. This time with an already determined steeringproblem.
+"""
+function initializebothproblems(x0,xf,stanza,obstacles,problem::RDProbSteering;safetyfactor=1.0, ishybrid = false)
+
+    Prisk, steerrisk, biasrisk = initializeproblem(x0,xf,stanza,obstacles,problem)
+
+    moreobstacles = [Ball(x,r.*safetyfactor) for (x,r) in zip(Prisk.bvp.cost.xp, Prisk.bvp.cost.r)]
+    newobsta = [obstacles; moreobstacles]
+
+    Pgeom, steergeom, biasgeom = initializeproblem(x0,xf,stanza,newobsta,nothing)
+
+    return ((Prisk, steerrisk, biasrisk), (Pgeom, steergeom, biasgeom))
+end
+
+"""
+Initialize multiple hybrid problems with a range of λs + a geometric problem.
+"""
+function createmultiplehybridsandgeom(x0,xf,stanza,obstacles,parameters_obst,lambdas,maxstep;safetyfactor = 1.1, scaling = 5e-2)
+
+    dim = length(x0)
+
+    statespace = BoundedStateSpace(stanza)
+    collisioncheck = DiscreteCollisionChecker(obstacles)
+    goal = GoalState(xf)
+
+    @assert is_free_state(collisioncheck,x0)    "Initial State not feasible"
+    @assert is_free_state(collisioncheck,xf)    "Goal State not feasible"
+
+    parameters_obst = (parameters_obst..., 0.1, true)
+
+    params = obstaclesornothing(statespace,collisioncheck,dim,parameters_obst, scaling = scaling)
+    params = (params[1:end-1])
+    problemarray = Vector{MPProblem}(undef,length(lambdas))
+
+    for (i,λ) ∈ enumerate(lambdas)
+
+        problem = createsteering(true,maxstep,params...,λ)
+        problemarray[i] = MPProblem(statespace, problem, x0, goal, collisioncheck)
+
+    end
+
+    moreobstacles = [Ball(x,r.*safetyfactor) for (x,r) in zip(problemarray[1].bvp.cost.xp, problemarray[1].bvp.cost.r)]
+    newobsta = [obstacles; moreobstacles]
+
+    Pgeom, steergeom, biasgeom = initializeproblem(x0,xf,stanza,newobsta,nothing)
+    
+
+    return (Pgeom, steergeom, biasgeom), (problemarray, 0.2, 0.05)
+
 end
 
 function obstaclesornothing(statespace,collisioncheck,dim,parameters; scaling = 1e-2)
@@ -87,11 +163,24 @@ function uncertainobstacles(statespace,collisioncheck,dim::T,obst::T,maxradius::
     return (xp,sigma,radiuses,severities)
 end
 
+function uncertainobstacles(statespace,collisioncheck,dim::T,obst::T,maxradius::F,lambda::F,hybrid::Bool;scaling=1e-2) where {T,F}
+    xp = MVector(map(x -> rand_free_state(collisioncheck,statespace), 1:obst)...)
+    sigma = MVector(map(x -> SMatrix{dim,dim}(x * x' * scaling .* rand(collect(1:5))+I(dim).*scaling*1e-2), [randn(dim, dim) for _ in 1:obst])...)
+    radiuses = MVector(map(x -> rand(Uniform(maxradius/4,maxradius)), 1:obst)...) 
+    #should probably implement a check to see if the nominal balls are intersecting
+    return (xp,sigma,radiuses,lambda)
+end
+
+uncertainobstacles(statespace,collisioncheck,dim::T,obst::T,maxradius::F,
+hybrid::Bool;scaling=1e-2) where {T,F} = uncertainobstacles(statespace,collisioncheck,dim,obst,maxradius,lambda,hybrid,scaling=scaling)
+
+
 function checkplacedball(c,r,collisioncheck)
     @warn "Not implemented"
 end
 
 
+createsteering(dim::Bool,controlbound::Float64,xp,sigma,radiuses,λ) = HybridSteering(xp, sigma, radiuses, λ, controlbound)
 createsteering(dim::Int,controlbound::Float64,xp,sigma,radiuses,severity) = RDRiskSteering(xp, sigma, radiuses, severity, controlbound)
 createsteering(dim::Int,controlbound::Float64,xp,sigma,radiuses) = RDProbSteering(xp, sigma, radiuses, controlbound)
 createsteering(dim::Int,controlbound::Float64,xp,sigma) = RDSteering(xp, sigma, controlbound)

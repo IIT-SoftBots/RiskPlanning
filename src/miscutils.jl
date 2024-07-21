@@ -1,8 +1,3 @@
-## Set up the problem
-
-## TODO
-
-
 ## Parse the solution
 
 getcostall(solution::MPSolution) = getindex.(solution.metadata[:node_info].main, :cost_to_come)
@@ -27,6 +22,16 @@ function getpathpoints(P::MPProblem)
     return unique(P.graph[P.solution.metadata[:solution_nodes]])
 end
 
+function getprobfromgeom(Pgeom::MPProblem,Prisk::MPProblem)
+    points = getpathpoints(Pgeom)
+    prob = Prisk.bvp.cost
+    costarray = zeros(length(points)-1)
+    for i in 1:length(points)-1
+        costarray[i] = prob(Pgeom.bvp.dynamics,points[i],points[i+1],1.0)
+    end
+    return cumsum(costarray)
+end
+
 function pathfunction(s,points)
     @assert (s >= 0.0) && (s <= 1.0)
     l = length(points)-1
@@ -39,3 +44,5 @@ pathfunction(s,P::MPProblem) = pathfunction(s,getpathpoints(P))
 function straightline(x0::T, xf::T, s::N) where {N,T}
     return x0 * (1.0 - s) + xf * s
 end
+
+logrange(start, stop, n) = exp10.(range(log10(start), log10(stop), length=n))
