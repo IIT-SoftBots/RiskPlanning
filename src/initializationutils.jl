@@ -26,7 +26,7 @@ function initializeproblem(x0,xf,stanza,obstacles,parameters_obst,maxstep=0.3; g
             ( ishybrid ? createsteering(ishybrid,maxstep,params...) : createsteering(dim,maxstep,params...))
 
 
-    steer_eps = isa(problem.cost,RiskRRT.RiskCosts) ? 0.2 : 0.3
+    steer_eps = isa(problem.cost,RiskCosts) ? 0.2 : 0.3
 
     return MPProblem(statespace, problem, x0, goal, collisioncheck), steer_eps, goalbias
 end
@@ -44,7 +44,7 @@ function initializeproblem(x0,xf,stanza,obstacles,problem::RDProbSteering; goalb
     @assert is_free_state(collisioncheck,x0)    "Initial State not feasible"
     @assert is_free_state(collisioncheck,xf)    "Goal State not feasible"
 
-    steer_eps = isa(problem.cost,RiskRRT.RiskCosts) ? 0.2 : 0.3
+    steer_eps = isa(problem.cost,RiskCosts) ? 0.2 : 0.3
 
     return MPProblem(statespace, problem, x0, goal, collisioncheck), steer_eps, goalbias
 end
@@ -117,6 +117,12 @@ function createmultiplehybridsandgeom(x0,xf,stanza,obstacles,parameters_obst,lam
     return (Pgeom, steergeom, biasgeom), (problemarray, 0.2, 0.05)
 
 end
+"""
+Initialize the risk problem and an array of geom problems with varying safety factors. Both with an aready defined steering and randomly.
+"""
+
+
+## Create random fields for steering
 
 function obstaclesornothing(statespace,collisioncheck,dim,parameters; scaling = 1e-2)
     if isnothing(parameters)
@@ -125,7 +131,6 @@ function obstaclesornothing(statespace,collisioncheck,dim,parameters; scaling = 
         return uncertainobstacles(statespace,collisioncheck,dim,parameters...,scaling=scaling)
     end
 end
-
 
 function uncertainobstacles(statespace,collisioncheck,dim::Int,obst::Int;scaling=1e-2)
     xp = MVector(map(x -> rand_free_state(collisioncheck,statespace), 1:obst)...)
@@ -179,6 +184,8 @@ function checkplacedball(c,r,collisioncheck)
     @warn "Not implemented"
 end
 
+
+## Steering part
 
 createsteering(dim::Bool,controlbound::Float64,xp,sigma,radiuses,λ) = HybridSteering(xp, sigma, radiuses, λ, controlbound)
 createsteering(dim::Int,controlbound::Float64,xp,sigma,radiuses,severity) = RDRiskSteering(xp, sigma, radiuses, severity, controlbound)

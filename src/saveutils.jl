@@ -27,7 +27,7 @@ function savesingleproblem(P,lp,samples,rrtchoice,euclideanbound,steering,bias,p
     push!(namearray, "$(samples)samples")
     push!(namearray, "$(euclideanbound)euclbound")
     push!(namearray, "$(bias)goalbias")
-    if costname<:RiskRRT.RiskCosts
+    if costname<:RiskCosts
         push!(namearray, "$(steering)riskbound")
     end
     name = join(namearray, "_")
