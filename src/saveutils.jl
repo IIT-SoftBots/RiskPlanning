@@ -1,4 +1,4 @@
-function savesingleproblem(P,lp,samples,rrtchoice,euclideanbound,steering,bias,plotted,datapath = "./data",imagepath = "./images")
+function savesingleproblem(P, lp, samples, rrtchoice, euclideanbound, steering, bias, plotted, tuple, datapath="./data", imagepath="./images")
     patharray = []
     namearray = []
     costname = typeof(P.bvp.cost)
@@ -7,13 +7,13 @@ function savesingleproblem(P,lp,samples,rrtchoice,euclideanbound,steering,bias,p
     else
         push!(patharray, "fail")
     end
-    if costname<:RDensity
+    if costname <: RDensity
         push!(patharray, "RiskDensity")
-    elseif costname<:RiskDProb
+    elseif costname <: RDProb
         push!(patharray, "Probability")
-    elseif costname<:RDRisk
+    elseif costname <: RDRisk
         push!(patharray, "Risk")
-    elseif costname<:RDProbHybrid
+    elseif costname <: RDProbHybrid
         push!(patharray, "Hybrid_$(P.bvp.cost.λ)lambda")
     else
         push!(patharray, "RiskDensity")
@@ -23,11 +23,13 @@ function savesingleproblem(P,lp,samples,rrtchoice,euclideanbound,steering,bias,p
     else
         push!(patharray, "rrt")
     end
+    date = string(Dates.now())
+    push!(patharray, date[1:13])
     push!(namearray, "$(lp)people")
     push!(namearray, "$(samples)samples")
     push!(namearray, "$(euclideanbound)euclbound")
     push!(namearray, "$(bias)goalbias")
-    if costname<:RiskCosts
+    if costname <: RiskCosts
         push!(namearray, "$(steering)riskbound")
     end
     name = join(namearray, "_")
@@ -40,22 +42,24 @@ function savesingleproblem(P,lp,samples,rrtchoice,euclideanbound,steering,bias,p
     mkpath(datapath)
     mkpath(imagepath)
     savefig(plotted, imagepath * "/" * name * ".pdf")
-    save_object(datapath * "/" * name * ".jld2", P)
+    save_object(datapath * "/Problem_" * name * ".jld2", P)
+    save_object(datapath * "/MCprob_" * name * ".jld2", tuple)
 end
 
-function saveboth(Pgeom,Prisk,lp,samples,euclideanbound,steering,bias,plotted,datapath = "./data/MC",imagepath = "./images/MC")
+function saveboth(Pgeom, Prisk, lp, samples, euclideanbound, steering, bias, plotted, datapath="./data/MC", imagepath="./images/MC"; name="")
     patharray = []
     namearray = []
 
     push!(patharray, "rrtstar")
-
+    date = string(Dates.now())
+    push!(patharray, date[1:13])
     push!(namearray, "$(lp)people")
     push!(namearray, "$(samples)samples")
     push!(namearray, "$(euclideanbound)euclbound")
     push!(namearray, "$(bias)goalbias")
     push!(namearray, "$(steering)probbound")
 
-    name = join(namearray, "_")
+    name1 = join(namearray, "_")
 
     for (i, e) in enumerate(patharray)
         datapath = joinpath(datapath, e)
@@ -64,7 +68,12 @@ function saveboth(Pgeom,Prisk,lp,samples,euclideanbound,steering,bias,plotted,da
 
     mkpath(datapath)
     mkpath(imagepath)
-    savefig(plotted, imagepath * "/" * name * ".pdf")
-    save_object(datapath * "/Geom_" * name * ".jld2", Pgeom)
-    save_object(datapath * "/Prob_" * name * ".jld2", Prisk)
+    savefig(plotted, imagepath * "/" * name1 * ".pdf")
+    if name == ""
+        save_object(datapath * "/Geom_" * name1 * ".jld2", Pgeom)
+        save_object(datapath * "/Prob_" * name1 * ".jld2", Prisk)
+    else
+        save_object(datapath * "/" * name * "Geom_" * name1 * ".jld2", Pgeom)
+        save_object(datapath * "/" * name * "Prob_" * name1 * ".jld2", Prisk)
+    end
 end

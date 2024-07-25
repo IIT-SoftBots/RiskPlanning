@@ -1,9 +1,10 @@
 using LinearAlgebra, ColorSchemes, JLD2
 using Random, Distributions
-using RiskRRT, MotionPlanning
+using RiskRRT, MotionPlanning, DifferentialDynamicsModels
 using ThreadsX
 #using Makie
 using Plots
+using Dates
 
 includet.("./src/" .* readdir("src"))
 save = false
@@ -12,31 +13,33 @@ Random.seed!(rngseed);
 
 ##
 
-stanza = AxisAlignedBox(zeros(dim), [8.5 5.0])
-x0 = @SVector[1.0, 4.0]
-xf = @SVector[8.0, 2.0]
-obstacles = StateSpaceObstacle.([AxisAlignedBox([2.5 2.0], [3.0 5.0]); AxisAlignedBox([3.5 0.0], [4.5 3.0]); AxisAlignedBox([5.0 2.5], [6.75 4.75]); AxisAlignedBox([5.0 0.0], [8.0 1.5])])
-lp = 4
-maxstep= 0.5
-λrange = logrange(0.01,1.0,10)
-parameters = (lp,maxstep)
-maxstep = 0.3
+includet("deterministicscenario.jl")
 
-tuplegeom, tuplehybridarray = createmultiplehybridsandgeom(x0,xf,stanza,obstacles,parameters,λrange,maxstep;safetyfactor = 1.1)
+λrange = logrange(0.0001, 1.0, 10)
+maxstep = 0.3
+lp = length(xp)
+
+tuplegeom, tuplehybridarray = createmultiplehybridsandgeom(x0, xf, stanza, obstacles, probsteering, λrange, maxstep; safetyfactor=1.1)
 
 ##
 
 for i in 1:length(λrange)
     constradius(x) = 0.2
     rrtstar!(tuplehybridarray[1][i], max_sample_count=samples, r=constradius, goal_bias=tuplehybridarray[3], steering_eps=tuplehybridarray[2])
+    println("Problem $i completed with status $(tuplehybridarray[1][i].status)")
 end
 ##
-constradius(x) = 0.2
-rrtstar!(tuplegeom[1], max_sample_count=samples, r=constradius, goal_bias=tuplegeom[3], steering_eps=tuplegeom[2])
+rrtstar!(tuplegeom[1], max_sample_count=samples * 4, goal_bias=tuplegeom[3], steering_eps=tuplegeom[2])
 
 ## Plots 
 
 
 
+plotted = plotallhybridandgeom(tuplehybridarray[1], tuplegeom[1])
+
 
 ## Savestuff
+
+saveboth(tuplegeom[1], tuplehybridarray[1], lp, samples, maxstep, tuplegeom[2], tuplegeom[3], plotted, "./data/hybridsweep", "./images/hybridsweep", name="hybridsweep")
+
+##
