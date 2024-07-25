@@ -1,9 +1,11 @@
-function plotadditionalstuff!(P::MPProblem, size)
+function plotadditionalstuff!(P::MPProblem, size; withsafety=false)
     typeofcost = typeof(P.bvp.cost)
     lp = length(P.bvp.cost.xp)
     dim = length(P.bvp.cost.xp[1])
 
-    if typeofcost <: RDensity
+    if withsafety
+
+    elseif typeofcost <: RDensity
         (; xp, Σ) = P.bvp.cost
         lp != 1 && for i in 1:lp
             shape1 = makeellipse(xp[i], Σ[i] .* sqrt(2) .* sqrt(2), 30)
@@ -314,12 +316,12 @@ function plotallsafetyandprob(Pgeomarray::AbstractVector, Pprob::MPProblem, safe
     l = @layout [a{0.96w} b{0.04w}]
 
     cmaprisk = cgrad(probcolorscheme)
-    p5 = heatmap(rand(2, 2), size=size, clims=(safetyvec[1], safetyvec[end]), framestyle=:none, c=cmaprisk, cbar=true, colorbar_title="λ", lims=(-1, -0.5))
+    p5 = heatmap(rand(2, 2), size=size, clims=(safetyvec[1], safetyvec[end]), framestyle=:none, c=cmaprisk, cbar=true, colorbar_title="χ", lims=(-1, -0.5))
 
     unsolvedindex = findfirst([Pgeomarray[i].status == :unsolved || Pgeomarray[i].status == :failed for i in eachindex(Pgeomarray)])
     @infiltrate
     if !isnothing(unsolvedindex)
-        annotate!((5, 5), "Failure safety factor: $(safetyvec[unsolvedindex]). Status: $(Pgeomarray[unsolvedindex].status)")
+        annotate!((5, 5), "Failure χ: $(safetyvec[unsolvedindex]). Status: $(Pgeomarray[unsolvedindex].status)")
     end
 
     plotarray = Vector{AbstractPlot}(undef, 4)
@@ -340,7 +342,7 @@ function plotallsafetyandprob(Pgeomarray::AbstractVector, Pprob::MPProblem, safe
             graph_edge_waypoints=0.5,
             statespace_width=5,
             annotations_text=getannotations(Pgeomarray[rangedefined[i]].solution),
-            title="safety = $(round(safetyvec[rangedefined[i]],digits=2))",
+            title="χ = $(round(safetyvec[rangedefined[i]],digits=2))",
             titlelocation=:left)
         plot!(Pprob,
             show_graph=false,
