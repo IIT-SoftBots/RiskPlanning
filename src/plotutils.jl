@@ -1,34 +1,15 @@
-function plotadditionalstuff!(P::MPProblem, size; withsafety=false)
-    typeofcost = typeof(P.bvp.cost)
-    lp = length(P.bvp.cost.xp)
-    dim = length(P.bvp.cost.xp[1])
+function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolor=:blue, severitycolorscheme::ColorScheme=reverse(ColorSchemes.RdYlGn))
 
     if withsafety
-
-    elseif typeofcost <: RDensity
-        (; xp, Σ) = P.bvp.cost
+        balls = P.collision_checker.obstacles.data[2]
+        xp = getfield.(balls, :c)
+        r = getfield.(balls, :r)
+        lp = length(balls)
+        dim = length(balls[1].c)
         lp != 1 && for i in 1:lp
-            shape1 = makeellipse(xp[i], Σ[i] .* sqrt(2) .* sqrt(2), 30)
-            circ = Shape(shape1[1, :], shape1[2, :])
-            plot!(circ, size=size, color=:lightsalmon, alpha=0.3, primary=false)
-            scatter!([xp[i][1]], [xp[i][2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
-        end# also define cbar
-        lp == 1 && begin
-            shape1 = makeellipse(xp, Σ .* sqrt(2), 30)
-            circ = Shape(shape1[1, :], shape1[2, :])
-            plot!(circ, size=size, color=:lightsalmon, alpha=0.1, primary=false)
-            scatter!([xp[1]], [xp[2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
-        end
-    elseif typeofcost <: RDProb || typeofcost <: RDProbHybrid
-        (; xp, Σ, r) = P.bvp.cost
-        lp != 1 && for i in 1:lp
-            shape1 = makeellipse(xp[i], Σ[i] .* sqrt(2) .* sqrt(2), 30)
-            shape2 = makeellipse(xp[i], I(dim) .* r[i], 30)
-            circ = Shape(shape1[1, :], shape1[2, :])
+            shape2 = makeellipse(xp[i], I(dim) .* r[i], 50)
             person = Shape(shape2[1, :], shape2[2, :])
-            plot!(circ, size=size, color=:lightsalmon, alpha=0.3, primary=false)
-            plot!(person, size=size, color=:blue, alpha=0.6, primary=false)
-            scatter!([xp[i][1]], [xp[i][2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
+            plot!(person, size=size, linecolor=externalcolor, fillcolor=plot_color(externalcolor, 0.0), primary=false, linewidth=6)
         end# also define cbar
         lp == 1 && begin
             shape1 = makeellipse(xp, Σ .* sqrt(2), 30)
@@ -39,38 +20,97 @@ function plotadditionalstuff!(P::MPProblem, size; withsafety=false)
             plot!(circ, color=:lightsalmon, size=size, alpha=0.1, primary=false)
             scatter!([xp[1]], [xp[2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
         end
-    elseif typeofcost <: RDRisk
-        (; xp, Σ, r, sev) = P.bvp.cost
-        sevcolors = getcolor(sev, severitycolorscheme)
-        lp != 1 && for i in 1:lp
-            shape1 = makeellipse(xp[i], Σ[i] .* sqrt(2), 30)
-            shape2 = makeellipse(xp[i], I(dim) .* r[i], 30)
-            circ = Shape(shape1[1, :], shape1[2, :])
-            person = Shape(shape2[1, :], shape2[2, :])
-            plot!(circ, size=size, color=sevcolors[i], alpha=0.3, primary=false)
-            plot!(person, size=size, color=:lightsalmon, alpha=0.8, primary=false)
-            scatter!([xp[i][1]], [xp[i][2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
-        end# also define cbar
-        lp == 1 && begin
-            shape1 = makeellipse(xp, Σ .* sqrt(2), 30)
-            shape2 = makeellipse(xp, I(dim) * r, 30)
-            circ = Shape(shape1[1, :], shape1[2, :])
-            person = Shape(shape2[1, :], shape2[2, :])
-            plot!(person, size=size, color=:blue, alpha=0.6, primary=false)
-            plot!(circ, size=size, color=:lightsalmon, alpha=0.1, primary=false)
-            scatter!([xp[1]], [xp[2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
+    else
+        typeofcost = typeof(P.bvp.cost)
+        lp = length(P.bvp.cost.xp)
+        dim = length(P.bvp.cost.xp[1])
+        if typeofcost <: RDensity
+            (; xp, Σ) = P.bvp.cost
+            lp != 1 && for i in 1:lp
+                shape1 = makeellipse(xp[i], Σ[i] .* sqrt(2) .* sqrt(2), 30)
+                circ = Shape(shape1[1, :], shape1[2, :])
+                plot!(circ, size=size, color=:lightsalmon, alpha=0.3, primary=false)
+                scatter!([xp[i][1]], [xp[i][2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
+            end# also define cbar
+            lp == 1 && begin
+                shape1 = makeellipse(xp, Σ .* sqrt(2), 30)
+                circ = Shape(shape1[1, :], shape1[2, :])
+                plot!(circ, size=size, color=:lightsalmon, alpha=0.1, primary=false)
+                scatter!([xp[1]], [xp[2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
+            end
+        elseif typeofcost <: RDProb || typeofcost <: RDProbHybrid
+            (; xp, Σ, r) = P.bvp.cost
+            lp != 1 && for i in 1:lp
+                shape1 = makeellipse(xp[i], Σ[i] .* sqrt(2) .* sqrt(2), 30)
+                shape2 = makeellipse(xp[i], I(dim) .* r[i], 30)
+                circ = Shape(shape1[1, :], shape1[2, :])
+                person = Shape(shape2[1, :], shape2[2, :])
+                plot!(circ, size=size, color=:lightsalmon, alpha=0.3, primary=false)
+                plot!(person, size=size, color=:blue, alpha=0.6, primary=false)
+                scatter!([xp[i][1]], [xp[i][2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
+            end# also define cbar
+            lp == 1 && begin
+                shape1 = makeellipse(xp, Σ .* sqrt(2), 30)
+                shape2 = makeellipse(xp, I(dim) * r, 30)
+                circ = Shape(shape1[1, :], shape1[2, :])
+                person = Shape(shape2[1, :], shape2[2, :])
+                plot!(person, size=size, color=:blue, alpha=0.6, primary=false)
+                plot!(circ, color=:lightsalmon, size=size, alpha=0.1, primary=false)
+                scatter!([xp[1]], [xp[2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
+            end
+        elseif typeofcost <: RDRisk
+            (; xp, Σ, r, sev) = P.bvp.cost
+            sevcolors = getcolor(sev, severitycolorscheme)
+            lp != 1 && for i in 1:lp
+                shape1 = makeellipse(xp[i], Σ[i] .* sqrt(2), 30)
+                shape2 = makeellipse(xp[i], I(dim) .* r[i], 30)
+                circ = Shape(shape1[1, :], shape1[2, :])
+                person = Shape(shape2[1, :], shape2[2, :])
+                plot!(circ, size=size, color=:lightsalmon, alpha=0.3, primary=false)
+                plot!(person, size=size, color=sevcolors[i], alpha=0.8, primary=false)
+                scatter!([xp[i][1]], [xp[i][2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
+            end# also define cbar
+            lp == 1 && begin
+                shape1 = makeellipse(xp, Σ .* sqrt(2), 30)
+                shape2 = makeellipse(xp, I(dim) * r, 30)
+                circ = Shape(shape1[1, :], shape1[2, :])
+                person = Shape(shape2[1, :], shape2[2, :])
+                plot!(person, size=size, color=:blue, alpha=0.6, primary=false)
+                plot!(circ, size=size, color=:lightsalmon, alpha=0.1, primary=false)
+                scatter!([xp[1]], [xp[2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
+            end
         end
     end
 
+end
+
+function plotgeometric(Pgeom, probcolorscheme::ColorScheme=ColorSchemes.dense)
+    geommetric, costsolutiongeom, typeofcost, edgecolorsgeom, edgesolutioncolorsgeom = getnametypecolor(Pgeom, probcolorscheme, solution=true)
+    plot(Pgeom,
+        show_graph=false,
+        ratio=:equal,
+        size=size,
+        graph_color=edgecolorsgeom,
+        obstacle_color=:black,
+        graph_alpha=0.3,
+        graph_markersize=0.2,
+        solution_markersize=3,
+        solution_color=edgesolutioncolorsgeom,
+        solution_linewidth=2,
+        graph_edge_waypoints=2,
+        annotations_text=getannotations(Pgeom.solution))
 end
 
 function plotall(P::MPProblem, costcolorscheme::ColorScheme=ColorSchemes.dense, size=(1200, 700); severitycolorscheme::ColorScheme=reverse(ColorSchemes.RdYlGn))
 
     metricname, costsproblem, typeofcost, edgecolors, solutioncolors = getnametypecolor(P, costcolorscheme)
 
+
+
     if typeofcost <: RDRisk
         #l = @layout [a{0.93w} b; c{0.07h}]
-        l = @layout [c{0.03w} a{0.94w} b{0.03w}]
+        sev = P.bvp.cost.sev
+        l = @layout [c{0.05w} a{0.92w} b{0.03w}]
         cmapseverity = cgrad(severitycolorscheme)
         p3 = heatmap(rand(2, 2), size=size, clims=(minimum(sev), maximum(sev)), framestyle=:none, c=cmapseverity, cbar=true, colorbar_title="Severity", colorbar=:left, colorbar_title_location=:left, colorbar_title_position=:left, lims=(-1, -0.5))
     else
@@ -87,10 +127,11 @@ function plotall(P::MPProblem, costcolorscheme::ColorScheme=ColorSchemes.dense, 
         ratio=:equal,
         graph_color=edgecolors,
         obstacle_color=:black,
+        solution_color=:red,
         graph_alpha=0.9,
         graph_markersize=0.2,
-        solution_markersize=3,
-        solution_linewidth=2,
+        solution_markersize=1,
+        solution_linewidth=4,
         graph_edge_waypoints=2,
         statespace_width=5,
         annotations_text=getannotations(P.solution))
@@ -267,9 +308,9 @@ function plotallhybridandgeom(Phybridarray::AbstractVector, Pgeom::MPProblem, pr
         obstacle_color=:black,
         graph_alpha=0.5,
         graph_markersize=0.05,
-        solution_markersize=3,
+        solution_markersize=0,
         solution_color=colorarrays[1],
-        solution_linewidth=3,
+        solution_linewidth=4,
         graph_edge_waypoints=0.5,
         statespace_width=5,
         annotations_text=getannotations(Phybridarray[1].solution))
@@ -281,9 +322,9 @@ function plotallhybridandgeom(Phybridarray::AbstractVector, Pgeom::MPProblem, pr
         obstacle_color=:black,
         graph_alpha=0.5,
         graph_markersize=0.05,
-        solution_markersize=3,
+        solution_markersize=0,
         solution_color=:red,
-        solution_linewidth=3,
+        solution_linewidth=4,
         graph_edge_waypoints=2,
         annotations_text=getannotations(Pgeom.solution))
 
@@ -296,9 +337,9 @@ function plotallhybridandgeom(Phybridarray::AbstractVector, Pgeom::MPProblem, pr
             obstacle_color=:black,
             graph_alpha=0.5,
             graph_markersize=0.05,
-            solution_markersize=3,
+            solution_markersize=0,
             solution_color=colorarrays[i],
-            solution_linewidth=3,
+            solution_linewidth=4,
             graph_edge_waypoints=0.5,
             annotations_text=getannotations(Phybridarray[i].solution))
     end
@@ -324,42 +365,97 @@ function plotallsafetyandprob(Pgeomarray::AbstractVector, Pprob::MPProblem, safe
         annotate!((5, 5), "Failure χ: $(safetyvec[unsolvedindex]). Status: $(Pgeomarray[unsolvedindex].status)")
     end
 
-    plotarray = Vector{AbstractPlot}(undef, 4)
-    rangedefined = Int.(floor.(collect(LinRange(1, unsolvedindex - 1, 4))))
+    #plotarray = Vector{AbstractPlot}(undef, 4)
+    rangedefined = Int.(floor.(collect(LinRange(1, unsolvedindex - 1, 5))))
+
+    #=     for i in eachindex(rangedefined)
+            plotarray[i] = plot(Pgeomarray[rangedefined[i]],
+                show_graph=false,
+                ratio=:equal,
+                size=size,
+                obstacle_color=:blue,
+                obstacle_alpha=0.9,
+                graph_alpha=0.5,
+                graph_markersize=0.05,
+                solution_markersize=3,
+                solution_color=colorarrays[rangedefined[i]],
+                solution_linewidth=3,
+                graph_edge_waypoints=0.5,
+                statespace_width=5,
+                annotations_text=getannotations(Pgeomarray[rangedefined[i]].solution),
+                title="χ = $(round(safetyvec[rangedefined[i]],digits=2))",
+                titlelocation=:left)
+            plot!(Pprob,
+                show_graph=false,
+                ratio=:equal,
+                size=size,
+                obstacle_color=:black,
+                graph_alpha=0.5,
+                graph_markersize=0.05,
+                solution_markersize=3,
+                solution_color=:red,
+                solution_linewidth=3,
+                graph_edge_waypoints=2,
+                statespace_width=5,
+                annotations_text=getannotations(Pprob.solution))
+
+            plotadditionalstuff!(Pprob, size)
+        end =#
+
+    p1 = plot(Pgeomarray[rangedefined[1]],
+        show_graph=false,
+        ratio=:equal,
+        size=size,
+        obstacle_color=:blue,
+        obstacle_alpha=0.0,
+        graph_alpha=0.5,
+        graph_markersize=0.05,
+        solution_markersize=0.3,
+        solution_color=colorarrays[rangedefined[1]],
+        solution_linewidth=4,
+        graph_edge_waypoints=0.5,
+        statespace_width=5,
+        annotations_text=getannotations(Pgeomarray[rangedefined[1]].solution),
+        title="χ = $(round(safetyvec[rangedefined[1]],digits=2))",
+        titlelocation=:left)
 
     for i in eachindex(rangedefined)
-        plotarray[i] = plot(Pgeomarray[rangedefined[i]],
+        plotadditionalstuff!(Pgeomarray[rangedefined[i]], size, externalcolor=colorarrays[rangedefined[i]], withsafety=true)
+    end
+    for i in eachindex(rangedefined)[2:end]
+        plot!(Pgeomarray[rangedefined[i]],
             show_graph=false,
             ratio=:equal,
             size=size,
             obstacle_color=:blue,
-            obstacle_alpha=0.9,
+            obstacle_alpha=0.0,
             graph_alpha=0.5,
             graph_markersize=0.05,
-            solution_markersize=3,
+            solution_markersize=0.3,
             solution_color=colorarrays[rangedefined[i]],
-            solution_linewidth=3,
+            solution_linewidth=4,
             graph_edge_waypoints=0.5,
             statespace_width=5,
             annotations_text=getannotations(Pgeomarray[rangedefined[i]].solution),
-            title="χ = $(round(safetyvec[rangedefined[i]],digits=2))",
-            titlelocation=:left)
-        plot!(Pprob,
-            show_graph=false,
-            ratio=:equal,
-            size=size,
-            obstacle_color=:black,
-            graph_alpha=0.5,
-            graph_markersize=0.05,
-            solution_markersize=3,
-            solution_color=:red,
-            solution_linewidth=3,
-            graph_edge_waypoints=2,
-            statespace_width=5,
-            annotations_text=getannotations(Pprob.solution))
-
-        plotadditionalstuff!(Pprob, size)
+            title="Last feasible χ = $(round(safetyvec[rangedefined[i]],digits=2))")
     end
+
+    plot!(Pprob,
+        show_graph=false,
+        ratio=:equal,
+        size=size,
+        obstacle_color=:black,
+        graph_alpha=0.5,
+        graph_markersize=0.05,
+        solution_markersize=0.3,
+        solution_color=:red,
+        solution_linewidth=4,
+        graph_edge_waypoints=2,
+        statespace_width=5,
+        annotations_text=getannotations(Pprob.solution))
+
+    plotadditionalstuff!(Pprob, size)
+
 
     #=     p1 = plot(Pgeomarray[1],
             show_graph=false,
@@ -397,9 +493,9 @@ function plotallsafetyandprob(Pgeomarray::AbstractVector, Pprob::MPProblem, safe
             end
         end =#
     #@infiltrate
-    plottot = plot(plotarray..., layout=4)
+    #plottot = plot(plotarray..., layout=4)
 
-    plot(plottot, p5, layout=l)
+    plot(p1, p5, layout=l)
 end
 
 
@@ -420,7 +516,7 @@ function getnametypecolor(P::MPProblem, costcolorscheme::ColorScheme; solution=f
     elseif typeofcost <: RDensity
         metricname = "Risk Density"
     else
-        metricname = "Hybrid with λ = $(P.bvp.cost.λ)"
+        metricname = "Hybrid with λ = $(round(P.bvp.cost.λ,sigdigits=2))"
     end
 
     edgecolors, edgesolutioncolors = getallcoloredges(P, costcolorscheme, solution) #isoluminant_cm_70_c39_n256 densoe devon imola nuuk

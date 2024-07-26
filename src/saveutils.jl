@@ -1,4 +1,4 @@
-function savesingleproblem(P, lp, samples, rrtchoice, euclideanbound, steering, bias, plotted, tuple, datapath="./data", imagepath="./images")
+function savesingleproblem(P, lp, samples, rrtchoice, euclideanbound, steering, bias, plotted, tuple, datapath="./data", imagepath="./images"; name="")
     patharray = []
     namearray = []
     costname = typeof(P.bvp.cost)
@@ -14,7 +14,7 @@ function savesingleproblem(P, lp, samples, rrtchoice, euclideanbound, steering, 
     elseif costname <: RDRisk
         push!(patharray, "Risk")
     elseif costname <: RDProbHybrid
-        push!(patharray, "Hybrid_$(P.bvp.cost.λ)lambda")
+        push!(patharray, "Hybrid_$(round(P.bvp.cost.λ,sigdigits=2))lambda")
     else
         push!(patharray, "RiskDensity")
     end
@@ -32,7 +32,7 @@ function savesingleproblem(P, lp, samples, rrtchoice, euclideanbound, steering, 
     if costname <: RiskCosts
         push!(namearray, "$(steering)riskbound")
     end
-    name = join(namearray, "_")
+    name1 = join(namearray, "_")
 
     for (i, e) in enumerate(patharray)
         datapath = joinpath(datapath, e)
@@ -41,9 +41,14 @@ function savesingleproblem(P, lp, samples, rrtchoice, euclideanbound, steering, 
 
     mkpath(datapath)
     mkpath(imagepath)
-    savefig(plotted, imagepath * "/" * name * ".pdf")
-    save_object(datapath * "/Problem_" * name * ".jld2", P)
-    save_object(datapath * "/MCprob_" * name * ".jld2", tuple)
+    savefig(plotted, imagepath * "/" * name * name1 * ".pdf")
+    if name == ""
+        save_object(datapath * "/Problem_" * name1 * ".jld2", P)
+        save_object(datapath * "/MCtuple_" * name1 * ".jld2", tuple)
+    else
+        save_object(datapath * "/" * name * "_Problem_" * name1 * ".jld2", P)
+        save_object(datapath * "/" * name * "_MCtuple_" * name1 * ".jld2", tuple)
+    end
 end
 
 function saveboth(Pgeom, Prisk, lp, samples, euclideanbound, steering, bias, plotted, datapath="./data/MC", imagepath="./images/MC"; name="")
@@ -73,7 +78,7 @@ function saveboth(Pgeom, Prisk, lp, samples, euclideanbound, steering, bias, plo
         save_object(datapath * "/Geom_" * name1 * ".jld2", Pgeom)
         save_object(datapath * "/Prob_" * name1 * ".jld2", Prisk)
     else
-        save_object(datapath * "/" * name * "Geom_" * name1 * ".jld2", Pgeom)
-        save_object(datapath * "/" * name * "Prob_" * name1 * ".jld2", Prisk)
+        save_object(datapath * "/" * name * "_Geom_" * name1 * ".jld2", Pgeom)
+        save_object(datapath * "/" * name * "_Prob_" * name1 * ".jld2", Prisk)
     end
 end

@@ -22,11 +22,24 @@ safetyrange = LinRange(1.05, 3.0, 15)
 tuplerisk, tuplegeom = MCwithsameenvironment_multiple(x0, xf, stanza, obstacles, probsteering, samples, safetyrange=safetyrange)
 # output
 #(((Prisk, steerrisk, biasrisk), probriskH2, probriskH3), ((Pgeomarray, steergeom, biasgeom), probgeomarrayH2, probgeomarrayH3))
+##
+tuplegeom = load_object("./data/safety/rrtstar/2024-07-25T16/tuple_Geom_6people_5000samples_1.0euclbound_0.05goalbias_0.2probbound.jld2")
+tuplerisk = load_object("./data/safety/rrtstar/2024-07-25T16/tuple_Prob_6people_5000samples_1.0euclbound_0.05goalbias_0.2probbound.jld2")
+safetyrange = LinRange(1.05, 3.0, 15)
 
+##
+
+PtuplegeomRD = ones(length(tuplegeom[3])) .* 10
+
+for i in eachindex(PtuplegeomRD)
+    if tuplegeom[1][1][i].status == :solved
+        PtuplegeomRD[i] = last(getprobfromgeom(tuplegeom[1][1][i], probsteering))
+    end
+end
 
 ## Plots
 
-plottone = plotallsafetyandprob(tuplegeom[1][1], tuplerisk[1][1], safetyrange)
+plottone = plotallsafetyandprob(tuplegeom[1][1], tuplerisk[1][1], safetyrange)#, ColorSchemes.winter)
 
 ##
 

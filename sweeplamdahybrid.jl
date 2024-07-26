@@ -31,11 +31,34 @@ end
 ##
 rrtstar!(tuplegeom[1], max_sample_count=samples * 4, goal_bias=tuplegeom[3], steering_eps=tuplegeom[2])
 
+##Load if needed
+tuplegeom = load_object("./data/hybridsweep/rrtstar/2024-07-25T14/Geom_6people_5000samples_0.3euclbound_0.05goalbias_0.3probbound.jld2")
+tuplehybridarray = load_object("./data/hybridsweep/rrtstar/2024-07-25T14/Prob_6people_5000samples_0.3euclbound_0.05goalbias_0.3probbound.jld2")
+
+
+
+##
+
+plotted = plotallhybridandgeom(tuplehybridarray, tuplegeom)
+saveboth(tuplegeom, tuplehybridarray, 6, samples, 0.3, 0.3, 0.05, plotted, "./data/hybridsweep", "./images/hybridsweep", name="hybridsweep")
+((PtuplehybH2, PtuplehybH3), (PgeomH2, PgeomH3)) = MCtupleandsingle(tuplehybridarray, tuplegeom, probsteering)
+##
+PtuplehybRD = zeros(length(PtuplehybH2))
+PgeomRD = last(getprobfromgeom(tuplegeom, probsteering))
+
+for i in eachindex(PtuplehybH2)
+    PtuplehybRD[i] = last(getprobfromgeom(tuplehybridarray[i], probsteering))
+end
+
 ## Plots 
 
+#plotted = plotallhybridandgeom(tuplehybridarray[1], tuplegeom[1])
+indh = 6
 
+plotted = plotall(tuplehybridarray[indh])
+savesingleproblem(tuplehybridarray[indh], 6, samples, true, tuplehybridarray[indh].bvp.constraints.b, 0.3, 0.05, plotted, (PtuplehybH2[indh], PtuplehybH3[indh]), name="Hyb$(round(λrange[indh],sigdigits=2))")
+## MC simulations 
 
-plotted = plotallhybridandgeom(tuplehybridarray[1], tuplegeom[1])
 
 
 ## Savestuff

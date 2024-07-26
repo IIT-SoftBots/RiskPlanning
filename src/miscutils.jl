@@ -32,6 +32,15 @@ function getprobfromgeom(Pgeom::MPProblem, Prisk::MPProblem)
     return cumsum(costarray)
 end
 
+function getprobfromgeom(Pgeom::MPProblem, steering::SteeringBVP)
+    points = getpathpoints(Pgeom)
+    costarray = zeros(length(points) - 1)
+    for i in 1:length(points)-1
+        costarray[i] = steering.cost(Pgeom.bvp.dynamics, points[i], points[i+1], 1.0)
+    end
+    return cumsum(costarray)
+end
+
 function pathfunction(s, points)
     @assert (s >= 0.0) && (s <= 1.0)
     l = length(points) - 1

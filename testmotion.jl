@@ -27,7 +27,8 @@ maxstep = 0.5
 P, steering, bias = initializeproblem(x0, xf, stanza, obstacles, parameters, maxstep, ishybrid=ishybrid) =#
 ##
 includet("./deterministicscenario.jl")
-P, steering, bias = initializeproblem(x0, xf, stanza, obstacles, probsteering)
+#P, steering, bias = initializeproblem(x0, xf, stanza, obstacles, probsteering)
+P, steering, bias = initializeproblem(x0, xf, stanza, obstacles, risksteering1)
 
 ##
 if rrtchoice
@@ -38,7 +39,7 @@ else
 end
 MCH2, MCH3 = MCsimulationH2H3(P, 5000)
 MCtuple = (MCH2, MCH3)
-
+PcostRD = last(getprobfromgeom(P, probsteering))
 ## Plots
 
 if haskey(P.solution.metadata, :solution_nodes)
@@ -49,6 +50,6 @@ display(plotted)
 ## Save
 
 if save
-    savesingleproblem(P, length(xp), samples, true, P.bvp.constraints.b, steering, bias, plotted, MCtuple)
+    savesingleproblem(P, length(xp), samples, true, P.bvp.constraints.b, steering, bias, plotted, MCtuple, name="Risk1")
 end
 display(plotted)

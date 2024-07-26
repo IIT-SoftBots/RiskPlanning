@@ -53,7 +53,7 @@ function checkcollisionH2(trajectory, uncertainobjects::RiskCosts)
     return 0
 end
 
-function checkcollisionH3(trajectory, uncertainobjects::RDProb)
+function checkcollisionH3(trajectory, uncertainobjects::RiskCosts)
 
     dist = [MvNormal(x, y) for (x, y) in zip(uncertainobjects.xp, uncertainobjects.Σ)]
 
@@ -125,5 +125,17 @@ function MCwithsameenvironment_multiple(x0, xf, stanza, obstacles, problem::Stee
     return (((Prisk, steerrisk, biasrisk), probriskH2, probriskH3), ((Pgeomarray, steergeom, biasgeom), probgeomarrayH2, probgeomarrayH3))
 end
 
-function MCtuplehybridandgeom()
+function MCtupleandsingle(Ptuple, Psingle, problem, Ntrials=5000)
+
+    PsingleH2, PsingleH3 = MCsimulationH2H3(x -> pathfunction(x, Psingle), problem.cost, Ntrials)
+
+    PtupleH2 = zeros(length(Ptuple))
+    PtupleH3 = zeros(length(Ptuple))
+
+    for i in eachindex(Ptuple)
+        PtupleH2[i], PtupleH3[i] = MCsimulationH2H3(x -> pathfunction(x, Ptuple[i]), problem.cost, Ntrials)
+    end
+
+    return ((PtupleH2, PtupleH3), (PsingleH2, PsingleH3))
+
 end
