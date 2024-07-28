@@ -36,6 +36,10 @@ tuplegeom = load_object("./data/hybridsweep/rrtstar/2024-07-25T14/Geom_6people_5
 tuplehybridarray = load_object("./data/hybridsweep/rrtstar/2024-07-25T14/Prob_6people_5000samples_0.3euclbound_0.05goalbias_0.3probbound.jld2")
 
 
+hybridsolutions = [tuplehybridarray[i].solution.metadata[:solution_nodes][2:end] for i in eachindex(tuplehybridarray)]
+hybridpoints = [tuplehybridarray[i].graph[hybridsolutions[i]] for i in eachindex(hybridsolutions)]
+hybridlength = [cumsum(norm.(hybridpoints[i][2:end]-hybridpoints[i][1:end-1])) for i in eachindex(hybridpoints)]
+#last.(hybridlength)
 
 ##
 

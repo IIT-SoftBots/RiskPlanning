@@ -12,7 +12,7 @@ function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolo
             plot!(person, size=size, linecolor=externalcolor, fillcolor=plot_color(externalcolor, 0.0), primary=false, linewidth=6)
         end# also define cbar
         lp == 1 && begin
-            shape1 = makeellipse(xp, Σ .* sqrt(2), 30)
+            shape1 = makeellipse(xp, Σ .*2, 30)
             shape2 = makeellipse(xp, I(dim) * r, 30)
             circ = Shape(shape1[1, :], shape1[2, :])
             person = Shape(shape2[1, :], shape2[2, :])
@@ -27,13 +27,13 @@ function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolo
         if typeofcost <: RDensity
             (; xp, Σ) = P.bvp.cost
             lp != 1 && for i in 1:lp
-                shape1 = makeellipse(xp[i], Σ[i] .* sqrt(2) .* sqrt(2), 30)
+                shape1 = makeellipse(xp[i], Σ[i] .*2, 30)
                 circ = Shape(shape1[1, :], shape1[2, :])
                 plot!(circ, size=size, color=:lightsalmon, alpha=0.3, primary=false)
                 scatter!([xp[i][1]], [xp[i][2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
             end# also define cbar
             lp == 1 && begin
-                shape1 = makeellipse(xp, Σ .* sqrt(2), 30)
+                shape1 = makeellipse(xp, Σ .*2, 30)
                 circ = Shape(shape1[1, :], shape1[2, :])
                 plot!(circ, size=size, color=:lightsalmon, alpha=0.1, primary=false)
                 scatter!([xp[1]], [xp[2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
@@ -41,7 +41,7 @@ function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolo
         elseif typeofcost <: RDProb || typeofcost <: RDProbHybrid
             (; xp, Σ, r) = P.bvp.cost
             lp != 1 && for i in 1:lp
-                shape1 = makeellipse(xp[i], Σ[i] .* sqrt(2) .* sqrt(2), 30)
+                shape1 = makeellipse(xp[i], Σ[i] .*2, 30)
                 shape2 = makeellipse(xp[i], I(dim) .* r[i], 30)
                 circ = Shape(shape1[1, :], shape1[2, :])
                 person = Shape(shape2[1, :], shape2[2, :])
@@ -50,7 +50,7 @@ function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolo
                 scatter!([xp[i][1]], [xp[i][2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
             end# also define cbar
             lp == 1 && begin
-                shape1 = makeellipse(xp, Σ .* sqrt(2), 30)
+                shape1 = makeellipse(xp, Σ .*2, 30)
                 shape2 = makeellipse(xp, I(dim) * r, 30)
                 circ = Shape(shape1[1, :], shape1[2, :])
                 person = Shape(shape2[1, :], shape2[2, :])
@@ -62,7 +62,7 @@ function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolo
             (; xp, Σ, r, sev) = P.bvp.cost
             sevcolors = getcolor(sev, severitycolorscheme)
             lp != 1 && for i in 1:lp
-                shape1 = makeellipse(xp[i], Σ[i] .* sqrt(2), 30)
+                shape1 = makeellipse(xp[i], Σ[i] .*2, 30)
                 shape2 = makeellipse(xp[i], I(dim) .* r[i], 30)
                 circ = Shape(shape1[1, :], shape1[2, :])
                 person = Shape(shape2[1, :], shape2[2, :])
@@ -71,7 +71,7 @@ function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolo
                 scatter!([xp[i][1]], [xp[i][2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
             end# also define cbar
             lp == 1 && begin
-                shape1 = makeellipse(xp, Σ .* sqrt(2), 30)
+                shape1 = makeellipse(xp, Σ .*2, 30)
                 shape2 = makeellipse(xp, I(dim) * r, 30)
                 circ = Shape(shape1[1, :], shape1[2, :])
                 person = Shape(shape2[1, :], shape2[2, :])
