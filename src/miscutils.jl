@@ -75,3 +75,38 @@ function decent_covariance(n::Int, condition_number::Float64)
 end
 
 decent_covariance(n::Int) = decent_covariance(n::Int, rand(Uniform(1.05, 8.0)))
+
+## Ellipses and Spheres
+
+function makeellipse(mu, cov, res)
+
+    dr = 2 * pi / res
+    ellipse = Array{eltype(mu)}(undef, 2, res + 1)
+    Q = Matrix(cholesky(Symmetric(cov)))
+    for i = 1:res+1
+        ellipse[:, i] = mu + Q * [cos((i - 1) * dr); sin((i - 1) * dr)]
+    end
+
+    return ellipse
+
+end
+
+makeellipse(mu::S, cov, res) where {S<:SVector} = makeellipse(collect(mu), cov, res)
+
+function disk2inequality(mu,radius,segments=8)
+    points = makeellipse(mu,I(length(mu))*radius,segments)
+    a = zeros(length(mu))
+    b = 0.0
+    segments = Vector{Tuple}(undef,length(b))
+    for i in eachindex(b)
+        a[1] = points[2,i]-points[2,i+1]
+        a[2] = points[1,i+1]-points[1,i]
+        b = points[1,i]*a[1] + points[2,i]*a[2]
+        segments[i] = (a,b)
+    end
+    return segments
+end
+function alldisks2inequalities(mus,radiuses,segments=8)
+    f(i) = disk2inequality(mus[i],radiuses[i],segment)
+    return (f.(eachindex(radiuses)))
+end

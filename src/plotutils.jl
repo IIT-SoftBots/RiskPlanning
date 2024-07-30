@@ -594,20 +594,3 @@ function getcolor(arraytocolor::AbstractVector, colorscheme::ColorScheme)
 
     get(colorscheme, normalizedcosts)
 end
-
-## Plots 
-
-function makeellipse(mu, cov, res)
-
-    dr = 2 * pi / res
-    elplot = Array{eltype(mu)}(undef, 2, res + 1)
-    Q = Matrix(cholesky(Symmetric(cov)))
-    for i = 1:res+1
-        elplot[:, i] = mu + Q * [cos((i - 1) * dr); sin((i - 1) * dr)]
-    end
-
-    return elplot
-
-end
-
-makeellipse(mu::S, cov, res) where {S<:SVector} = makeellipse(collect(mu), cov, res)
