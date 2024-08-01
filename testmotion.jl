@@ -27,13 +27,13 @@ maxstep = 0.5
 P, steering, bias = initializeproblem(x0, xf, stanza, obstacles, parameters, maxstep, ishybrid=ishybrid) =#
 ##
 includet("./deterministicscenario.jl")
-P, steering, bias = initializeproblem(x0, xf, stanza, obstacles, probsteering)
+#P, steering, bias = initializeproblem(x0, xf, stanza, obstacles, probsteering)
 #Pgeom, steergeom, biasgeom = initializeproblem(x0, xf, stanza, obstacles, nothing)
-#P, steering, bias = initializeproblem(x0, xf, stanza, obstacles, risksteering2)
+P, steering, bias = initializeproblem(x0, xf, stanza, obstacles, risksteering2)
 
 ##
 if rrtchoice
-    constradius(x) = 0.5
+    constradius(x) = 0.2
     rrtstar!(P, max_sample_count=samples, r=constradius, goal_bias=bias, steering_eps=steering)
 else
     rrt!(P, max_sample_count=samples, goal_bias=bias, steering_eps=steering, stopifgoal=skipsamples)
@@ -44,6 +44,19 @@ MCtuple = (MCH2, MCH3)
 PcostRD = last(getprobfromgeom(P, probsteering))
 ## Plots
 
+P = load_object("./data/success/Hybrid_0.017lambda//rrtstar/2024-07-26T18/Hyb0.017_Problem_6people_5000samples_0.3euclbound_0.05goalbias_0.3riskbound.jld2")
+MCtuple = load_object("./data/success/Hybrid_0.017lambda//rrtstar/2024-07-26T18/Hyb0.017_MCtuple_6people_5000samples_0.3euclbound_0.05goalbias_0.3riskbound.jld2")
+ 
+
+##
+
+using LaTeXStrings
+#fsize = 30
+plot_font = "Computer Modern"
+default(fontfamily=plot_font, framestyle=:box, label=nothing, grid=false)
+scalefontsizes(1.6)
+# plot_titlefontsize = fsize, guidefontsize=fsize, colorbar_tickfontsize = fsize, colorbar_titlefontsize=fsize,
+##
 if haskey(P.solution.metadata, :solution_nodes)
     plotted = plotall(P)
 end
@@ -52,6 +65,6 @@ display(plotted)
 ## Save
 
 if save
-    savesingleproblem(P, length(xp), samples, true, P.bvp.constraints.b, steering, bias, plotted, MCtuple, name="Risk2")
+    savesingleproblem(P, length(xp), samples, true, P.bvp.constraints.b, steering, bias, plotted, MCtuple, name="Hyb0.017")
 end
 display(plotted)

@@ -1,4 +1,4 @@
-function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolor=:blue, severitycolorscheme::ColorScheme=reverse(ColorSchemes.RdYlGn))
+function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolor=:black, severitycolorscheme::ColorScheme=reverse(ColorSchemes.RdYlGn))
 
     if withsafety
         balls = P.collision_checker.obstacles.data[2]
@@ -12,13 +12,9 @@ function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolo
             plot!(person, size=size, linecolor=externalcolor, fillcolor=plot_color(externalcolor, 0.0), primary=false, linewidth=6)
         end# also define cbar
         lp == 1 && begin
-            shape1 = makeellipse(xp, Σ .*2, 30)
-            shape2 = makeellipse(xp, I(dim) * r, 30)
-            circ = Shape(shape1[1, :], shape1[2, :])
-            person = Shape(shape2[1, :], shape2[2, :])
-            plot!(person, size=size, color=:blue, alpha=0.6, primary=false)
-            plot!(circ, color=:lightsalmon, size=size, alpha=0.1, primary=false)
-            scatter!([xp[1]], [xp[2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
+        shape2 = makeellipse(xp, I(dim) .* r, 50)
+        person = Shape(shape2[1, :], shape2[2, :])
+        plot!(person, size=size, linecolor=externalcolor, fillcolor=plot_color(externalcolor, 0.0), primary=false, linewidth=6)
         end
     else
         typeofcost = typeof(P.bvp.cost)
@@ -315,7 +311,10 @@ function plotallhybridandgeom(Phybridarray::AbstractVector, Pgeom::MPProblem, pr
         statespace_width=5,
         annotations_text=getannotations(Phybridarray[1].solution))
 
-    plot!(Pgeom,
+    plotadditionalstuff!(Pgeom,size,withsafety=true)
+    
+
+    #= plot!(Pgeom,
         show_graph=false,
         ratio=:equal,
         size=size,
@@ -326,7 +325,7 @@ function plotallhybridandgeom(Phybridarray::AbstractVector, Pgeom::MPProblem, pr
         solution_color=:red,
         solution_linewidth=4,
         graph_edge_waypoints=2,
-        annotations_text=getannotations(Pgeom.solution))
+        annotations_text=getannotations(Pgeom.solution)) =#
 
 
     for i in eachindex(Phybridarray)[2:end]
@@ -416,7 +415,7 @@ function plotallsafetyandprob(Pgeomarray::AbstractVector, Pprob::MPProblem, safe
         graph_edge_waypoints=0.5,
         statespace_width=5,
         annotations_text=getannotations(Pgeomarray[rangedefined[1]].solution),
-        title="χ = $(round(safetyvec[rangedefined[1]],digits=2))",
+        #title="χ = $(round(safetyvec[rangedefined[1]],digits=2))",
         titlelocation=:left)
 
     for i in eachindex(rangedefined)
@@ -436,8 +435,8 @@ function plotallsafetyandprob(Pgeomarray::AbstractVector, Pprob::MPProblem, safe
             solution_linewidth=4,
             graph_edge_waypoints=0.5,
             statespace_width=5,
-            annotations_text=getannotations(Pgeomarray[rangedefined[i]].solution),
-            title="Last feasible χ = $(round(safetyvec[rangedefined[i]],digits=2))")
+            annotations_text=getannotations(Pgeomarray[rangedefined[i]].solution))
+            #title="Last feasible χ = $(round(safetyvec[rangedefined[i]],digits=2))")
     end
 
     plot!(Pprob,
@@ -516,7 +515,7 @@ function getnametypecolor(P::MPProblem, costcolorscheme::ColorScheme; solution=f
     elseif typeofcost <: RDensity
         metricname = "Risk Density"
     else
-        metricname = "Hybrid with λ = $(round(P.bvp.cost.λ,sigdigits=2))"
+        metricname = "Hybrid Cost - λ = $(round(P.bvp.cost.λ,sigdigits=2))"
     end
 
     edgecolors, edgesolutioncolors = getallcoloredges(P, costcolorscheme, solution) #isoluminant_cm_70_c39_n256 densoe devon imola nuuk

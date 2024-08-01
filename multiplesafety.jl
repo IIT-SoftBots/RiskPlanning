@@ -38,6 +38,12 @@ for i in eachindex(PtuplegeomRD)
 end
 
 ## Plots
+using LaTeXStrings
+#fsize = 30
+plot_font = "Computer Modern"
+default(fontfamily=plot_font, framestyle=:box, label=nothing, grid=false)
+scalefontsizes(1.6)
+##
 
 plottone = plotallsafetyandprob(tuplegeom[1][1], tuplerisk[1][1], safetyrange)#, ColorSchemes.winter)
 

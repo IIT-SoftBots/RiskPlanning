@@ -56,6 +56,12 @@ end
 
 ## Plots 
 
+using LaTeXStrings
+#fsize = 30
+plot_font = "Computer Modern"
+default(fontfamily=plot_font, framestyle=:box, label=nothing, grid=false)
+scalefontsizes(1.6)
+##
 #plotted = plotallhybridandgeom(tuplehybridarray[1], tuplegeom[1])
 indh = 6
 
