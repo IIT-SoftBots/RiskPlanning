@@ -43,7 +43,6 @@ println("Both problems solved")
 
 ## Load already solved problems when you have those / get deterministic scenarios
 
-probriskH2, probriskH3 = MCsimulationH2H3(Prisk, 5000)
 probgeomH2, probgeomH3 = MCsimulationH2H3(s -> pathfunction(s, Pgeom), Prisk.bvp.cost, 5000)
 
 tupleMCriskgeomH2H3 = ((probriskH2, probriskH3), (probgeomH2, probgeomH3))

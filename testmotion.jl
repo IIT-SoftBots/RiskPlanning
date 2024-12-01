@@ -11,7 +11,7 @@ save = false
 ## Fix seed 
 
 Random.seed!(rngseed);
-#= 
+
 stanza = AxisAlignedBox(zeros(dim), [8.5 5.0])
 x0 = @SVector[1.0, 4.0]
 xf = @SVector[8.0, 2.0]
@@ -24,12 +24,12 @@ parameters = (lp, maxstep, λ) =#
 ishybrid = false
 maxstep = 0.5
 
-P, steering, bias = initializeproblem(x0, xf, stanza, obstacles, parameters, maxstep, ishybrid=ishybrid) =#
+P, steering, bias = initializeproblem(x0, xf, stanza, obstacles, parameters, maxstep, ishybrid=ishybrid)
 ##
-includet("./deterministicscenario.jl")
+#includet("./deterministicscenario.jl")
 #P, steering, bias = initializeproblem(x0, xf, stanza, obstacles, probsteering)
 #Pgeom, steergeom, biasgeom = initializeproblem(x0, xf, stanza, obstacles, nothing)
-P, steering, bias = initializeproblem(x0, xf, stanza, obstacles, risksteering2)
+#P, steering, bias = initializeproblem(x0, xf, stanza, obstacles, risksteering2)
 
 ##
 if rrtchoice
@@ -46,7 +46,7 @@ PcostRD = last(getprobfromgeom(P, probsteering))
 
 P = load_object("./data/success/Hybrid_0.017lambda//rrtstar/2024-07-26T18/Hyb0.017_Problem_6people_5000samples_0.3euclbound_0.05goalbias_0.3riskbound.jld2")
 MCtuple = load_object("./data/success/Hybrid_0.017lambda//rrtstar/2024-07-26T18/Hyb0.017_MCtuple_6people_5000samples_0.3euclbound_0.05goalbias_0.3riskbound.jld2")
- 
+
 
 ##
 
@@ -62,9 +62,15 @@ if haskey(P.solution.metadata, :solution_nodes)
 end
 display(plotted)
 
+## 
+savefig(plotted, "./images/svgmore/rrtstar_standarddet_20000.svg")
+
+
+
 ## Save
 
 if save
     savesingleproblem(P, length(xp), samples, true, P.bvp.constraints.b, steering, bias, plotted, MCtuple, name="Hyb0.017")
 end
 display(plotted)
+

@@ -12,9 +12,9 @@ function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolo
             plot!(person, size=size, linecolor=externalcolor, fillcolor=plot_color(externalcolor, 0.0), primary=false, linewidth=6)
         end# also define cbar
         lp == 1 && begin
-        shape2 = makeellipse(xp, I(dim) .* r, 50)
-        person = Shape(shape2[1, :], shape2[2, :])
-        plot!(person, size=size, linecolor=externalcolor, fillcolor=plot_color(externalcolor, 0.0), primary=false, linewidth=6)
+            shape2 = makeellipse(xp, I(dim) .* r, 50)
+            person = Shape(shape2[1, :], shape2[2, :])
+            plot!(person, size=size, linecolor=externalcolor, fillcolor=plot_color(externalcolor, 0.0), primary=false, linewidth=6)
         end
     else
         typeofcost = typeof(P.bvp.cost)
@@ -23,13 +23,13 @@ function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolo
         if typeofcost <: RDensity
             (; xp, Σ) = P.bvp.cost
             lp != 1 && for i in 1:lp
-                shape1 = makeellipse(xp[i], Σ[i] .*2, 30)
+                shape1 = makeellipse(xp[i], Σ[i] .* 2, 30)
                 circ = Shape(shape1[1, :], shape1[2, :])
                 plot!(circ, size=size, color=:lightsalmon, alpha=0.3, primary=false)
                 scatter!([xp[i][1]], [xp[i][2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
             end# also define cbar
             lp == 1 && begin
-                shape1 = makeellipse(xp, Σ .*2, 30)
+                shape1 = makeellipse(xp, Σ .* 2, 30)
                 circ = Shape(shape1[1, :], shape1[2, :])
                 plot!(circ, size=size, color=:lightsalmon, alpha=0.1, primary=false)
                 scatter!([xp[1]], [xp[2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
@@ -37,7 +37,7 @@ function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolo
         elseif typeofcost <: RDProb || typeofcost <: RDProbHybrid
             (; xp, Σ, r) = P.bvp.cost
             lp != 1 && for i in 1:lp
-                shape1 = makeellipse(xp[i], Σ[i] .*2, 30)
+                shape1 = makeellipse(xp[i], Σ[i] .* 2, 30)
                 shape2 = makeellipse(xp[i], I(dim) .* r[i], 30)
                 circ = Shape(shape1[1, :], shape1[2, :])
                 person = Shape(shape2[1, :], shape2[2, :])
@@ -46,7 +46,7 @@ function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolo
                 scatter!([xp[i][1]], [xp[i][2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
             end# also define cbar
             lp == 1 && begin
-                shape1 = makeellipse(xp, Σ .*2, 30)
+                shape1 = makeellipse(xp, Σ .* 2, 30)
                 shape2 = makeellipse(xp, I(dim) * r, 30)
                 circ = Shape(shape1[1, :], shape1[2, :])
                 person = Shape(shape2[1, :], shape2[2, :])
@@ -58,7 +58,7 @@ function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolo
             (; xp, Σ, r, sev) = P.bvp.cost
             sevcolors = getcolor(sev, severitycolorscheme)
             lp != 1 && for i in 1:lp
-                shape1 = makeellipse(xp[i], Σ[i] .*2, 30)
+                shape1 = makeellipse(xp[i], Σ[i] .* 2, 30)
                 shape2 = makeellipse(xp[i], I(dim) .* r[i], 30)
                 circ = Shape(shape1[1, :], shape1[2, :])
                 person = Shape(shape2[1, :], shape2[2, :])
@@ -67,7 +67,7 @@ function plotadditionalstuff!(P::MPProblem, size; withsafety=false, externalcolo
                 scatter!([xp[i][1]], [xp[i][2]], size=size, markesize=2.0, color=:lightsalmon, primary=false)
             end# also define cbar
             lp == 1 && begin
-                shape1 = makeellipse(xp, Σ .*2, 30)
+                shape1 = makeellipse(xp, Σ .* 2, 30)
                 shape2 = makeellipse(xp, I(dim) * r, 30)
                 circ = Shape(shape1[1, :], shape1[2, :])
                 person = Shape(shape2[1, :], shape2[2, :])
@@ -297,38 +297,23 @@ function plotallhybridandgeom(Phybridarray::AbstractVector, Pgeom::MPProblem, pr
     cmaprisk = cgrad(probcolorscheme)
     p2 = heatmap(rand(2, 2), size=size, clims=(lambdarange[1], lambdarange[end]), framestyle=:none, c=cmaprisk, cbar=true, colorbar_title="λ", colorbar_scale=:log10, lims=(-1, -0.5),)
 
-    p1 = plot(Phybridarray[1],
+
+    p1 = plot(Pgeom,
         show_graph=false,
         ratio=:equal,
         size=size,
         obstacle_color=:black,
-        graph_alpha=0.5,
-        graph_markersize=0.05,
-        solution_markersize=0,
-        solution_color=colorarrays[1],
-        solution_linewidth=4,
-        graph_edge_waypoints=0.5,
-        statespace_width=5,
-        annotations_text=getannotations(Phybridarray[1].solution))
-
-    plotadditionalstuff!(Pgeom,size,withsafety=true)
-    
-
-    #= plot!(Pgeom,
-        show_graph=false,
-        ratio=:equal,
-        size=size,
-        obstacle_color=:black,
+        obstacle_alpha=0.0,
         graph_alpha=0.5,
         graph_markersize=0.05,
         solution_markersize=0,
         solution_color=:red,
         solution_linewidth=4,
         graph_edge_waypoints=2,
-        annotations_text=getannotations(Pgeom.solution)) =#
+        annotations_text=getannotations(Pgeom.solution))
 
 
-    for i in eachindex(Phybridarray)[2:end]
+    for i in eachindex(Phybridarray)
         plot!(Phybridarray[i],
             show_graph=false,
             ratio=:equal,
@@ -342,6 +327,8 @@ function plotallhybridandgeom(Phybridarray::AbstractVector, Pgeom::MPProblem, pr
             graph_edge_waypoints=0.5,
             annotations_text=getannotations(Phybridarray[i].solution))
     end
+
+    plotadditionalstuff!(Pgeom, size, withsafety=true)
 
     plotadditionalstuff!(Phybridarray[end], size)
 
@@ -436,7 +423,7 @@ function plotallsafetyandprob(Pgeomarray::AbstractVector, Pprob::MPProblem, safe
             graph_edge_waypoints=0.5,
             statespace_width=5,
             annotations_text=getannotations(Pgeomarray[rangedefined[i]].solution))
-            #title="Last feasible χ = $(round(safetyvec[rangedefined[i]],digits=2))")
+        #title="Last feasible χ = $(round(safetyvec[rangedefined[i]],digits=2))")
     end
 
     plot!(Pprob,

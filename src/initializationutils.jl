@@ -169,7 +169,10 @@ function createmultiplegeomsandprob(x0, xf, stanza, obstacles, problem::Steering
 
 end
 
-## Create random fields for steering
+## Place deterministic obstacles randomly
+
+
+## Either return tuple of parameters or just give nothing
 
 function obstaclesornothing(statespace, collisioncheck, dim, parameters; scaling=1e-2)
     if isnothing(parameters)
@@ -179,11 +182,44 @@ function obstaclesornothing(statespace, collisioncheck, dim, parameters; scaling
     end
 end
 
+## Initialize parameters to crete the problem: uncertain obstacles (mean and covariance) + radiuses + severities + lambdas and combination of these 
+
+# Just mean and covariance
 function uncertainobstacles(statespace, collisioncheck, dim::Int, obst::Int; scaling=1e-2)
     xp = MVector(map(x -> rand_free_state(collisioncheck, statespace), 1:obst)...)
     sigma = MVector(map(x -> SMatrix{dim,dim}(x * scaling .* rand(collect(1:5)) + I(dim) .* scaling * 1e-2), [decent_covariance(dim) for _ in 1:obst])...)
     return (xp, sigma)
 end
+
+# Also random radiuses
+function uncertainobstacles(statespace, collisioncheck, dim::T, obst::T, maxradius::F; scaling=1e-2) where {T,F}
+    xp = MVector(map(x -> rand_free_state(collisioncheck, statespace), 1:obst)...)
+    sigma = MVector(map(x -> SMatrix{dim,dim}(x * scaling .* rand(collect(1:5)) + I(dim) .* scaling * 1e-2), [decent_covariance(dim) for _ in 1:obst])...)
+    radiuses = MVector(map(x -> rand(Uniform(maxradius / 6, maxradius)), 1:obst)...)
+    #should probably implement a check to see if the nominal balls are intersecting
+    return (xp, sigma, radiuses)
+end
+
+# Random severities
+function uncertainobstacles(statespace, collisioncheck, dim::T, obst::T, maxradius::F, maxseverity::F; scaling=1e-2) where {T,F}
+
+    xp, sigma, radiuses = unertainobstacles(statespace, collisioncheck, dim, obst, maxradius, scaling=scaling)
+    severities = MVector(map(x -> rand(Uniform()) * maxseverity, 1:obst)...)
+    #should probably implement a check to see if the nominal balls are intersecting
+    return (xp, sigma, radiuses, severities)
+end
+
+# Hybrid case 
+function uncertainobstacles(statespace, collisioncheck, dim::T, obst::T, maxradius::F, lambda::F, hybrid::Bool; scaling=1e-2) where {T,F}
+    xp, sigma, radiuses = unertainobstacles(statespace, collisioncheck, dim, obst, maxradius, scaling=scaling)
+    #should probably implement a check to see if the nominal balls are intersecting
+    return (xp, sigma, radiuses, lambda)
+end
+
+uncertainobstacles(statespace, collisioncheck, dim::T, obst::T, maxradius::F,
+    hybrid::Bool; scaling=1e-2) where {T,F} = uncertainobstacles(statespace, collisioncheck, dim, obst, maxradius, lambda, hybrid, scaling=scaling)
+
+# Stuff still not implemented 
 
 function uncertainobstacles(statespace, collisioncheck, dim::Int, obst::Nothing; scaling=1e-2)
     return nothing
@@ -195,44 +231,17 @@ end
 
 function uncertainobstacles(statespace, collisioncheck, dim::Int, obst::AbstractVector{T}, sigmas::AbstractVector{S}) where {T<:AbstractVector,S<:AbstractMatrix}
     @warn "Not implemented"
+    ##TODO
 end
 
-
-function uncertainobstacles(statespace, collisioncheck, dim::T, obst::T, maxradius::F; scaling=1e-2) where {T,F}
-    xp = MVector(map(x -> rand_free_state(collisioncheck, statespace), 1:obst)...)
-    sigma = MVector(map(x -> SMatrix{dim,dim}(x * scaling .* rand(collect(1:5)) + I(dim) .* scaling * 1e-2), [decent_covariance(dim) for _ in 1:obst])...)
-    radiuses = MVector(map(x -> rand(Uniform(maxradius / 6, maxradius)), 1:obst)...)
-    #should probably implement a check to see if the nominal balls are intersecting
-    return (xp, sigma, radiuses)
-end
-
-function uncertainobstacles(statespace, collisioncheck, dim::T, obst::T, maxradius::F, maxseverity::F; scaling=1e-2) where {T,F}
-    xp = MVector(map(x -> rand_free_state(collisioncheck, statespace), 1:obst)...)
-    sigma = MVector(map(x -> SMatrix{dim,dim}(x * scaling .* rand(collect(2:4)) + I(dim) .* scaling * 1e-2), [decent_covariance(dim) for _ in 1:obst])...)
-    radiuses = MVector(map(x -> rand(Uniform(maxradius / 6, maxradius)), 1:obst)...)
-    severities = MVector(map(x -> rand(Uniform()) * maxseverity, 1:obst)...)
-    #should probably implement a check to see if the nominal balls are intersecting
-    return (xp, sigma, radiuses, severities)
-end
-
-function uncertainobstacles(statespace, collisioncheck, dim::T, obst::T, maxradius::F, lambda::F, hybrid::Bool; scaling=1e-2) where {T,F}
-    xp = MVector(map(x -> rand_free_state(collisioncheck, statespace), 1:obst)...)
-    sigma = MVector(map(x -> SMatrix{dim,dim}(x * scaling .* rand(collect(2:4)) + I(dim) .* scaling * 1e-2), [decent_covariance(dim) for _ in 1:obst])...)
-    radiuses = MVector(map(x -> rand(Uniform(maxradius / 6, maxradius)), 1:obst)...)
-    #should probably implement a check to see if the nominal balls are intersecting
-    return (xp, sigma, radiuses, lambda)
-end
-
-uncertainobstacles(statespace, collisioncheck, dim::T, obst::T, maxradius::F,
-    hybrid::Bool; scaling=1e-2) where {T,F} = uncertainobstacles(statespace, collisioncheck, dim, obst, maxradius, lambda, hybrid, scaling=scaling)
-
+# Maybe implement check on ball placement
 
 function checkplacedball(c, r, collisioncheck)
     @warn "Not implemented"
+    ##TODO
 end
 
-
-## Steering part
+## Just create steering with one function that dispatches based on the parameters given
 
 createsteering(dim::Bool, controlbound::Float64, xp, sigma, radiuses, λ) = HybridSteering(xp, sigma, radiuses, λ, controlbound)
 createsteering(dim::Int, controlbound::Float64, xp, sigma, radiuses, severity) = RDRiskSteering(xp, sigma, radiuses, severity, controlbound)

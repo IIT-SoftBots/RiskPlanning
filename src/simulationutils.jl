@@ -30,7 +30,8 @@ Moreover remember that the obstacles are all independent of eachother -> sample 
 """
 function checkcollisionH2(trajectory, uncertainobjects::RiskCosts)
     # Symmetric needed here cause if the matrix isn't EXACTLY hermitian, then the algorithm starts bitching
-    dist = [MvNormal(x, y) for (x, y) in zip(uncertainobjects.xp, uncertainobjects.Σ)]
+    #Main.@infiltrate
+    dist = [MvNormal(x, y) for (x, y) in zip(uncertainobjects.xp, Symmetric.(uncertainobjects.Σ))]
 
     for i in eachindex(trajectory)
         sampledpoints = rand.(dist)
@@ -55,7 +56,7 @@ end
 
 function checkcollisionH3(trajectory, uncertainobjects::RiskCosts)
 
-    dist = [MvNormal(x, y) for (x, y) in zip(uncertainobjects.xp, uncertainobjects.Σ)]
+    dist = [MvNormal(x, y) for (x, y) in zip(uncertainobjects.xp, Symmetric.(uncertainobjects.Σ))]
 
     sampledpoints = rand.(dist)
     if any(norm.(sampledpoints .- permutedims(trajectory)) .<= uncertainobjects.r)
