@@ -1,0 +1,55 @@
+module Geometry
+
+using StaticArrays
+using LinearAlgebra
+
+export SimpleConvexSet, AxisAlignedBox, Ball, SetComplement
+export dimension, area
+
+"""
+    abstract type SimpleConvexSet end
+
+An abstract type for simple convex geometric primitives.
+"""
+abstract type SimpleConvexSet end
+
+"""
+    AxisAlignedBox(lo::SVector{N,T}, hi::SVector{N,T})
+
+A `N`-dimensional hyperrectangle defined by its lower (`lo`) and upper (`hi`) corner coordinates.
+"""
+struct AxisAlignedBox{N,T} <: SimpleConvexSet
+    lo::SVector{N,T}
+    hi::SVector{N,T}
+end
+Base.in(x::SVector, B::AxisAlignedBox) = all(B.lo .<= x .<= B.hi)
+Base.rand(B::AxisAlignedBox) = B.lo .+ (B.hi .- B.lo) .* rand(typeof(B.lo))
+dimension(::AxisAlignedBox{N}) where {N} = N
+area(B::AxisAlignedBox) = prod(B.hi - B.lo)
+
+"""
+    Ball(c::SVector{N,T}, r::T)
+
+A `N`-dimensional hypersphere defined by its center (`c`) and radius (`r`).
+"""
+struct Ball{N,T} <: SimpleConvexSet
+    c::SVector{N,T}
+    r::T
+end
+Base.in(x::SVector, B::Ball) = norm(x - B.c) <= B.r
+Base.rand(B::Ball) = (x = B.c + 2*B.r*(rand(typeof(B.c)) .- 0.5); x in B ? x : rand(B)) # Rejection sampling
+dimension(::Ball{N}) where {N} = N
+area(B::Ball) = 2*pi*B.r^2
+
+
+"""
+    SetComplement(set::S)
+
+Represents the complement of a given set. Used for defining free space.
+"""
+struct SetComplement{S}
+    set::S
+end
+Base.in(x, S::SetComplement) = !(x in S.set)
+
+end # module Geometry

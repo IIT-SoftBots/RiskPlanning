@@ -1,0 +1,206 @@
+"""
+Implements the forward (cost calculation) and inverse (steering) problems for all 
+defined risk and cost functionals.
+"""
+module RiskComputation
+
+using ..RiskCostsDefinitions
+using ..Dynamics
+using StaticArrays
+using LinearAlgebra
+using SpecialFunctions
+using SimpleNonlinearSolve
+using LoopVectorization
+
+export steer_towards
+
+function (bvp::SteeringBVP{D, C, SC})(x0::S, xf::S) where {D, C, SC, S <: AbstractVector{<:Number}}
+    # Inside this function, the compiler knows the exact type of `bvp.cost` is `C`.
+    # Therefore, this call is type-stable.
+    return bvp.cost(x0, xf)
+end
+
+
+# --- COST COMPUTATION (Forward Problem) ---
+
+(::EuclideanLength)(x0::S, xf::S) where {S <: AbstractVector{<:Number}} = norm(x0 - xf)
+
+"""
+    risk_density_single(x0, xf, s, obs) -> Float64
+
+Implements the closed-form solution for the risk density functional for a single
+obstacle along a straight line segment, as per Equation 25 in the paper.
+"""
+function risk_density_single(x0::S, xf::S, s::T, obs::UncertainObstacle{N,T}) where {N,T,S <: AbstractVector{T}}
+    
+    # We are puttingtype assertions here because the compiler gets confuse if this gets called too many times
+    d = ((xf - x0) * s)   ::S
+    a = ((x0 - obs.mean)' * obs.covariance_inv * (x0 - obs.mean)) ::T
+    b = ((x0 - obs.mean)' * obs.covariance_inv * d)   ::T
+    c = (d' * obs.covariance_inv * d)   ::T 
+
+    c < 1e-9 && return zero(T) # Avoid division by zero for zero-length segments
+
+    val = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
+    return val / (sqrt(2.0 * π * c) * obs.sqrt_det_cov)
+end
+
+function (cost::RDProb{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
+    return mapreduce(+, cost.obstacles) do obs
+        (risk_density_single(x0, xf, one(T), obs) * obs.radius)::T
+    end
+end
+
+function (cost::RDRisk{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
+    return mapreduce(+, cost.obstacles) do obs
+        (risk_density_single(x0, xf, one(T), obs) * obs.severity * obs.radius)::T
+    end
+end
+
+function (cost::RDProbHybrid{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
+    risk_cost = mapreduce(+, cost.obstacles) do obs
+        (risk_density_single(x0, xf, one(T), obs) * obs.radius)::T
+    end
+    return cost.λ * norm(x0 - xf) + risk_cost
+end
+
+# For derivative aka Dual Number TODO this is very ugly but it keeps the code type stable even with very deep stacks. Maybe there could be a better option dunno
+function risk_density_single(x0::V1, xf::V2, s, obs::UncertainObstacle{N,T}) where {N,T,V1<:AbstractVector,V2<:AbstractVector}
+    
+    # CORRECTED BODY: Removed the overly-specific type assertions (::S and ::T)
+    # Let Julia's type promotion system handle the Dual numbers.
+    d = (xf - x0) * s
+    a = (x0 - obs.mean)' * obs.covariance_inv * (x0 - obs.mean)
+    b = (x0 - obs.mean)' * obs.covariance_inv * d
+    c = d' * obs.covariance_inv * d
+
+    # Use a small epsilon based on the computation type to avoid division by zero.
+    # eltype(c) will be ForwardDiff.Dual during AD.
+    c < eps(eltype(c)) && return zero(eltype(c)) 
+
+    val = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
+    return val / (sqrt(2.0 * π * c) * obs.sqrt_det_cov)
+end
+
+# Again for derivative
+function (cost::RDProb{N_OBS, N, T})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector}
+    return mapreduce(+, cost.obstacles) do obs
+        # The return type here will be correctly promoted to Dual if needed.
+        risk_density_single(x0, xf, one(T), obs) * obs.radius
+    end
+end
+
+# For derivative
+function (cost::RDRisk{N_OBS, N, T})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector}
+    return mapreduce(+, cost.obstacles) do obs
+        risk_density_single(x0, xf, one(T), obs) * obs.severity * obs.radius
+    end
+end
+
+# For derivative
+function (cost::RDProbHybrid{N_OBS, N, T})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector}
+    risk_cost = mapreduce(+, cost.obstacles) do obs
+        risk_density_single(x0, xf, one(T), obs) * obs.radius
+    end
+    # The result of norm() will also be a Dual number if its input is.
+    return cost.λ * norm(x0 - xf) + risk_cost
+end
+
+function _halfspace_collision_prob(xf::S, aj::S, bj::T, obs_cov) where {T, S <: AbstractVector{T}}
+    mean_z = dot(aj, xf)
+    std_z = sqrt(dot(aj, obs_cov * aj))
+    if std_z > 1e-9
+        # P(aj' * x_true > bj) = 1 - CDF(z <= bj)
+        return (0.5 * (1 - erf((bj - mean_z) / (std_z * sqrt(2)))))::T
+    end
+    return zero(T)
+end
+
+function _obstacle_collision_prob(xf::S, obs::UncertainObstacle{N,T}, poly::UncPoly{M,T}) where {N, M, T, S<:AbstractVector{T}}
+    return mapreduce(+, zip(poly.a, poly.b)) do (aj, bj)
+        _halfspace_collision_prob(xf, aj, bj, obs.covariance)
+    end
+end
+
+function (cost::CCProb{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
+    return mapreduce(+, zip(cost.obstacles, cost.polytopes)) do (obs, poly)
+        _obstacle_collision_prob(xf, obs, poly)
+    end
+end
+
+# --- INVERSE PROBLEM ---
+
+"""
+A callable struct (functor) to represent the inverse steering problem 
+in a type-stable way.
+"""
+struct InverseCostProblem{C <: RiskCosts, S <: SVector, T}
+    cost_function::C
+    x0::S
+    xf_dir::S # Pre-calculate the direction vector (xf - x0)
+    max_cost::T
+end
+
+# Make the struct callable, matching the signature needed by the solver.
+# The `_` is for the unused parameters `p`.
+function (p::InverseCostProblem)(s, _)
+    # We solve for s[1], which is the fraction along the direction vector
+    x_new = p.x0 + p.xf_dir * s[1]
+    return p.cost_function(p.x0, x_new) - p.max_cost
+end
+
+
+function inverse_problem(
+    cost::C, 
+    x0::S, 
+    xf::S, 
+    max_cost::T, 
+    guess::T = T(0.9)
+) where {C <: RiskCosts, T, S <: AbstractVector{T}}
+    # Defines the function whose root we want to find: cost(s) - max_cost = 0
+    f = InverseCostProblem(cost, x0, xf - x0, max_cost)
+
+    prob = NonlinearProblem(f, guess) # Start guess s=0.9
+    sol = solve(prob, SimpleHalley(), abstol=1e-6)
+
+    retcode = SciMLBase.successful_retcode(sol.retcode)
+    s_sol = retcode ? sol.u : T(NaN)
+    return T(s_sol)
+end
+
+
+# --- STEERING LOGIC ---
+
+
+"""
+    steer_towards(bvp, x0, xf, max_dist, cost_bound) -> (x_new, cost)
+
+Computes a new state `x_new` by steering from `x0` towards `xf`, respecting
+both a maximum Euclidean distance `max_dist` and a maximum cost `cost_bound`.
+"""
+function steer_towards(bvp::SteeringBVP{<:Any, <:EuclideanLength}, x0::S, xf::S, max_dist::T, ::T)  where {T,S <: AbstractVector{T}}
+    dist = norm(x0 - xf)
+    x_new = dist > max_dist ? x0 + (xf - x0) * (max_dist / dist) : xf
+    cost = bvp.cost(x0, x_new)
+    return x_new, cost
+end
+
+function steer_towards(bvp::SteeringBVP{D, C, SC}, x0::S, xf::S, max_dist::T, cost_bound::T) where {D, C<:RiskCosts, SC, T, S<:AbstractVector{T}}
+    dist = norm(x0 - xf)
+    xf_truncated = dist > max_dist ? x0 + (xf - x0) * (max_dist / dist) : xf
+
+    cost_full = bvp.cost(x0, xf_truncated)
+
+    x_new = if cost_full > cost_bound
+        s = inverse_problem(bvp.cost, x0, xf_truncated, cost_bound, cost_bound / cost_full)
+        s_safe = isnan(s) ? zero(T) : clamp(s, zero(T), one(T))
+        x0 + (xf_truncated - x0) * s_safe
+    else
+        xf_truncated
+    end
+
+    final_cost = bvp.cost(x0, x_new)
+    return x_new, final_cost
+end
+
+end
