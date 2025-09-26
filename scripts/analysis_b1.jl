@@ -1,33 +1,45 @@
+using DrWatson
+@quickactivate "RiskPlanning"
+
+#using RiskPlanning
+
 using DataFrames
 using JLD2
 using GLMakie
+#using CairoMakie 
 using DataFramesMeta
 using Statistics
 
 # --- 0. Load Data ---
 # Assumes the benchmark has been run and the results file exists.
 try
-    global data = wload(datadir("benchmarks", "benchmark1_baseline.jld2"))
+    global data = wload(datadir("benchmarks", "benchmark1_baseline_extended.jld2"))
 catch e
-    @error "Results file not found. Please run the `paper_reproduction.jl` benchmark first."
+    @error "Results file not found. Please run the `benchmark1_baseline_extended.jl` benchmark first."
     rethrow(e)
 end
 
 df = data["results"]
-theme_latexfonts()
-# --- 1. Paper Figure Reproduction: RD-RRT* vs Optimal Inflated RRT* ---
-# This section reproduces your existing analysis to generate the first violin plot.
+# 1. Get the base theme with LaTeX fonts.
+base_theme = theme_latexfonts()
 
+# 2. Create a new theme that only specifies the desired base font size.
+publication_theme = Theme(fontsize = 20) 
+# 3. Merge them. The attributes from publication_theme will be added to or override the base_theme.
+merged_theme = merge(base_theme, publication_theme)
+
+# 4. Set the merged theme as the active one for the session.
+set_theme!(merged_theme)
+#
+# Filter for successful runs only for fair comparison
+df_success = @rsubset(df, :Status == ^(:success) || :Status == ^(:success_recovered))
+
+
+# --- 1. Paper Figure Reproduction: Collision Probability Distributions ---
 println("--- Analysis 1: Comparing Collision Probability Distributions ---")
 
-# Filter for successful runs only for fair comparison
-df_success = @rsubset(df, :Status == ^(:success))
-
 # Isolate the RD-RRT* (RDProb) Monte Carlo results
-rd_prob_data = @rsubset(df_success, :PlannerVariant == ^(:RDProb))
-rd_prob_data_h2 = rd_prob_data.MC_Prob_H2
-rd_prob_data_h3 = rd_prob_data.MC_Prob_H3
-
+rd_prob_data_h3 = @rsubset(df_success, :PlannerVariant == ^(:RDProb)).MC_Prob_H3
 
 # Find the best inflation factor (χ) for the baseline RRT*
 inflated_agg = @chain df_success begin
@@ -37,154 +49,170 @@ inflated_agg = @chain df_success begin
 end
 best_chi = inflated_agg[argmin(inflated_agg.mean_prob), :ParameterValue]
 println("Optimal inflation factor (χ) found: $(round(best_chi, digits=3))")
-
-# Isolate the MC results for the baseline using only the best χ
 best_inflated_data_h3 = @rsubset(df_success, :PlannerVariant == ^(:Inflated), :ParameterValue == best_chi).MC_Prob_H3
 
+# NEW: Find the best safety threshold (δ) for CC-RRT*
+ccrrt_agg = @chain df_success begin
+    @rsubset(:PlannerVariant == ^(:CCRRT))
+    @groupby(:ParameterValue)
+    @combine(:mean_prob = mean(:MC_Prob_H3))
+end
+best_delta = ccrrt_agg[argmin(ccrrt_agg.mean_prob), :ParameterValue]
+println("Optimal CC-RRT* threshold (δ) found: $(round(best_delta, digits=3))")
+best_ccrrt_data_h3 = @rsubset(df_success, :PlannerVariant == ^(:CCRRT), :ParameterValue == best_delta).MC_Prob_H3
+
+
 # Create the plot
-fig_prob_dist = Figure(size=(800, 600))
+fig_prob_dist = Figure(size=(1000, 600))
 ax_prob_dist = Axis(fig_prob_dist[1, 1],
     title="Collision Probability Distribution (H3)",
-    xticks=(1:2, ["RD-RRT* (Proposed)", "Optimal Inflated RRT* (χ=$(round(best_chi, digits=2)))"]),
+    xticks=(1:3, ["RD-RRT* (Proposed)", "Optimal Inflated RRT*\n(χ=$(round(best_chi, digits=2)))", "Optimal CC-RRT*\n(δ=$(round(best_delta, digits=3)))"]),
     ylabel="P(Collision)"
 )
 
 violin!(ax_prob_dist, fill(1, length(rd_prob_data_h3)), rd_prob_data_h3, color=(:crimson, 0.5))
 violin!(ax_prob_dist, fill(2, length(best_inflated_data_h3)), best_inflated_data_h3, color=(:dodgerblue, 0.5))
+violin!(ax_prob_dist, fill(3, length(best_ccrrt_data_h3)), best_ccrrt_data_h3, color=(:mediumpurple, 0.5)) # NEW
 
 display(fig_prob_dist)
+save(plotsdir("analysis1_prob_violin_with_ccrrt.pdf"), fig_prob_dist)
 println("Displayed Figure 1: Collision Probability Distributions.\n")
 
-
-# --- 2. NEW ANALYSIS: Approximation Quality ---
-# This section creates a scatter plot to show how well the planner's internal
-# risk approximation correlates with the Monte Carlo simulation results.
-
+#
+# --- 2. Approximation Quality ---
 println("--- Analysis 2: Evaluating Approximation Quality ---")
 
-df_prob_approx = @rsubset(df_success, :PlannerVariant == ^(:RDProb))
+df_prob_approx = @rsubset(df_success, :PlannerVariant in [^(:RDProb), ^(:Hybrid), ^(:RDRisk), ^(:Inflated), ^(:CCRRT)])
 
 fig_approx = Figure(size=(800, 800))
 ax_approx = Axis(fig_approx[1, 1],
-    title="Approximation Quality for RD-RRT*",
-    xlabel="Approximated P(C) (Planner's FinalCost)",
+    title="Approximation Quality vs. Simulation",
+    xlabel="RD-Approx P(C) (post-hoc)",
     ylabel="Simulated P(C)",
     aspect=DataAspect()
 )
 
-# Plot each run as a point
-scatter!(ax_approx, df_prob_approx.FinalCost, df_prob_approx.MC_Prob_H2,
-    label="MC H2", color=(:green, 0.5)
-)
-scatter!(ax_approx, df_prob_approx.FinalCost, df_prob_approx.MC_Prob_H3,
-    label="MC H3", color=(:blue, 0.5)
+# Plot RD-RRT* family results
+scatter!(ax_approx, @rsubset(df_prob_approx, :PlannerVariant ==^(:RDProb)).RD_Approx_Prob, @rsubset(df_prob_approx, :PlannerVariant ==^(:RDProb)).MC_Prob_H3,
+    label="RD-RRT* H3", color=(:green, 0.5), marker = :star4
 )
 
-# Plot the y=x line for reference. A perfect approximation would lie on this line.
+scatter!(ax_approx, @rsubset(df_prob_approx, :PlannerVariant ==^(:RDProb)).RD_Approx_Prob, @rsubset(df_prob_approx, :PlannerVariant ==^(:RDProb)).MC_Prob_H2,
+    label="RD-RRT* H2", color=(:blue, 0.5), marker = :star4
+)
 ablines!(ax_approx, 0, 1, color=:red, linestyle=:dash, label="Perfect Approximation (y=x)")
+save(plotsdir("analysis1_approxquality_onlyRD.pdf"), fig_approx)
+# Plot baseline results
+scatter!(ax_approx, @rsubset(df_prob_approx, :PlannerVariant in [^(:Inflated), ^(:CCRRT)]).RD_Approx_Prob, @rsubset(df_prob_approx, :PlannerVariant in [^(:Inflated), ^(:CCRRT)]).MC_Prob_H3,
+    label="Baselines H3", color=(:green, 0.5), marker = :circ
+)
+
+scatter!(ax_approx, @rsubset(df_prob_approx, :PlannerVariant in [^(:Inflated), ^(:CCRRT)]).RD_Approx_Prob, @rsubset(df_prob_approx, :PlannerVariant in [^(:Inflated), ^(:CCRRT)]).MC_Prob_H2,
+    label="Baselines H2", color=(:blue, 0.5), marker = :circ
+)
+
 
 axislegend(ax_approx, position=:rb)
 display(fig_approx)
+save(plotsdir("analysis1_approxquality.pdf"), fig_approx)
 println("Displayed Figure 2: Approximation Quality Scatter Plot.")
-println("Points below the red line indicate the planner's overestimation of risk, which is the expected behavior.\n")
-
-
-# --- 3. NEW ANALYSIS: Runtime Comparison ---
-# This section creates a violin plot comparing the planning time across variants.
-
+#
+#
+# --- 3. Runtime Comparison ---
 println("--- Analysis 3: Comparing Runtimes of Planner Variants ---")
-
-# We need a representative Hybrid run. Let's pick one from the middle of the lambda range.
 hybrid_params = sort(unique(@rsubset(df, :PlannerVariant == ^(:Hybrid)).ParameterValue))
-rep_lambda = hybrid_params[end] # cld is ceiling division
+rep_lambda = hybrid_params[cld(length(hybrid_params), 2)] 
 
-# Extract planning times for each variant
 time_rd_prob = @rsubset(df_success, :PlannerVariant == ^(:RDProb)).PlanningTime
-time_rd_risk = @rsubset(df_success, :PlannerVariant == ^(:RDRisk)).PlanningTime # Both cases combined
+time_rd_risk = @rsubset(df_success, :PlannerVariant == ^(:RDRisk)).PlanningTime
 time_hybrid = @rsubset(df_success, :PlannerVariant == ^(:Hybrid), :ParameterValue == rep_lambda).PlanningTime
 time_inflated = @rsubset(df_success, :PlannerVariant == ^(:Inflated), :ParameterValue == best_chi).PlanningTime
+time_ccrrt = @rsubset(df_success, :PlannerVariant == ^(:CCRRT), :ParameterValue == best_delta).PlanningTime # NEW
 
-fig_runtime = Figure(size=(1000, 700))
+fig_runtime = Figure(size=(1200, 700))
 ax_runtime = Axis(fig_runtime[1, 1],
     title="Planning Time Distribution",
-    xticks=(1:4, ["Inflated RRT*", "RD-RRT* (Prob)", "RD-RRT* (Risk)", "RD-RRT* (Hybrid)"]),
-    ylabel="Planning Time (s)" # Runtimes can vary greatly, log scale is better
+    # The labels for the x-axis remain the same
+    xticks=(1:5, ["Inflated RRT*", "CC-RRT*", "RD-RRT* (Prob)", "RD-RRT* (Risk)", "RD-RRT* (Hybrid)"]),
+    # The y-axis label is still conceptually "Planning Time"
+    ylabel="Planning Time (s)",
+    # IMPORTANT: We DO NOT set yscale = log10 here. The axis is linear.
 )
 
-violin!(ax_runtime, fill(1, length(time_inflated)), time_inflated, color=(:dodgerblue, 0.5))
-violin!(ax_runtime, fill(2, length(time_rd_prob)), time_rd_prob, color=(:crimson, 0.5))
-violin!(ax_runtime, fill(3, length(time_rd_risk)), time_rd_risk, color=(:orange, 0.5))
-violin!(ax_runtime, fill(4, length(time_hybrid)), time_hybrid, color=(:green, 0.5))
+# 1. Pre-transform all the data to log10 scale.
+#    We filter out non-positive values to avoid log errors.
+log_time_inflated = log10.(filter(t -> t > 0, time_inflated))
+log_time_ccrrt = log10.(filter(t -> t > 0, time_ccrrt))
+log_time_rd_prob = log10.(filter(t -> t > 0, time_rd_prob))
+log_time_rd_risk = log10.(filter(t -> t > 0, time_rd_risk))
+log_time_hybrid = log10.(filter(t -> t > 0, time_hybrid))
+
+# 2. Plot the LOG-TRANSFORMED data on the LINEAR axis.
+violin!(ax_runtime, fill(1, length(log_time_inflated)), log_time_inflated, color=(:dodgerblue, 0.5))
+violin!(ax_runtime, fill(2, length(log_time_ccrrt)), log_time_ccrrt, color=(:mediumpurple, 0.5))
+violin!(ax_runtime, fill(3, length(log_time_rd_prob)), log_time_rd_prob, color=(:crimson, 0.5))
+violin!(ax_runtime, fill(4, length(log_time_rd_risk)), log_time_rd_risk, color=(:orange, 0.5))
+violin!(ax_runtime, fill(5, length(log_time_hybrid)), log_time_hybrid, color=(:green, 0.5))
+##
+# 3. Manually create logarithmic ticks to make the linear axis look logarithmic.
+#    First, find the overall range of the log-transformed data.
+all_log_data = vcat(log_time_inflated, log_time_ccrrt, log_time_rd_prob, log_time_rd_risk, log_time_hybrid)
+min_log_val = floor(minimum(all_log_data))
+max_log_val = ceil(maximum(all_log_data))
+
+#    Generate tick positions (e.g., -1, 0, 1) and labels (e.g., "10⁻¹", "10⁰", "10¹")
+tick_values = min_log_val:1.0:max_log_val
+tick_labels = [L"10^{%$val}" for val in tick_values] # Using LaTeXStrings for nice formatting
+ax_runtime.yticks = (tick_values, tick_labels)
+
 
 display(fig_runtime)
+save(plotsdir("analysis1_violintime_with_ccrrt.pdf"), fig_runtime)
 println("Displayed Figure 3: Runtime Comparison Violin Plot.\n")
-
-
+##
+#
 # --- 4. Data Preparation for Paper Tables ---
-# This section processes the main DataFrame into smaller, aggregated summary
-# DataFrames that match the structure of Tables 2, 3, and 4 from the paper.
-
 println("--- Analysis 4: Preparing DataFrames for Paper Tables ---")
 
-# For Table 2 (Benchsafe)
-println("--> Generating data for Table 2 (Benchsafe)")
-table2_inflated = @chain df_success begin
+# Table for Inflated RRT*
+table_inflated = @chain df_success begin
     @rsubset(:PlannerVariant == ^(:Inflated))
     @groupby(:ParameterValue)
     @combine(
-        Estimation = mean(:FinalCost), # For RRT*, cost is length, so this isn't the risk estimation. Let's name it Length.
-        MC_H2 = mean(:MC_Prob_H2),
-        MC_H3 = mean(:MC_Prob_H3)
+        RD_Approx = mean(:RD_Approx_Prob),
+        MC_H2 = mean(:MC_Prob_H2), MC_H3 = mean(:MC_Prob_H3), Length = mean(:FinalLength)
     )
     rename!(:ParameterValue => "χ")
-    # Note: The paper's Table 2 has an 'estimation' from (22). We can't compute that for RRT* paths
-    # without re-evaluating each path with our cost functional, which is beyond this script.
-    # For now, we'll use Length as a placeholder.
-    rename!(:Estimation => "Length") 
 end
+println("RRT* (Inflated) Data:")
+println(table_inflated)
 
-table2_rd_rrt = @chain df_success begin
-    @rsubset(:PlannerVariant == ^(:RDProb))
+# NEW: Table for CC-RRT*
+table_ccrrt = @chain df_success begin
+    @rsubset(:PlannerVariant == ^(:CCRRT))
+    @groupby(:ParameterValue)
     @combine(
-        Estimation = mean(:FinalCost), # Here, FinalCost IS the estimation from (22)
-        MC_H2 = mean(:MC_Prob_H2),
-        MC_H3 = mean(:MC_Prob_H3)
+        RD_Approx = mean(:RD_Approx_Prob),
+        MC_H2 = mean(:MC_Prob_H2), MC_H3 = mean(:MC_Prob_H3), Length = mean(:FinalLength)
     )
+    rename!(:ParameterValue => "δ")
 end
-println("RRT* (Inflated) Data (Table 2):")
-println(table2_inflated)
-println("\nRD-RRT* Data (Table 2):")
-println(table2_rd_rrt)
+println("\nCC-RRT* Data:")
+println(table_ccrrt)
 
 
-# For Table 3 (Hybrid vs RRT*)
-println("\n--> Generating data for Table 3 (Hybrid)")
-table3_hybrid = @chain df_success begin
+# Table for Hybrid RRT*
+table_hybrid = @chain df_success begin
     @rsubset(:PlannerVariant == ^(:Hybrid))
     @groupby(:ParameterValue)
     @combine(
-        Estimation = mean(:FinalCost),
-        MC_H2 = mean(:MC_Prob_H2),
-        MC_H3 = mean(:MC_Prob_H3),
-        Length = mean(:FinalLength)
+        RD_Approx = mean(:RD_Approx_Prob),
+        MC_H2 = mean(:MC_Prob_H2), MC_H3 = mean(:MC_Prob_H3), Length = mean(:FinalLength)
     )
     rename!(:ParameterValue => "λ")
 end
-
-# The paper compares against RRT* with χ = 1.1
-rrt_for_table3 = @chain df_success begin
-    @rsubset(:PlannerVariant == ^(:Inflated) && :ParameterValue ≈ 1.1)
-    @combine(
-        Estimation = mean(:FinalCost),
-        MC_H2 = mean(:MC_Prob_H2),
-        MC_H3 = mean(:MC_Prob_H3),
-        Length = mean(:FinalLength)
-    )
-end
-println("\nHybrid Variant Data (Table 3):")
-println(table3_hybrid)
-println("\nBaseline RRT* for Table 3 (χ=1.1):")
-println(rrt_for_table3)
+println("\nHybrid Variant Data:")
+println(table_hybrid)
 
 
 # For Table 4 (Comparison of Variants)

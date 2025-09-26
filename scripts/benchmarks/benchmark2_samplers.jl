@@ -1,5 +1,3 @@
-# file: scripts/benchmark_02_samplers.jl
-
 using DrWatson
 @quickactivate "RiskPlanning"
 
@@ -9,6 +7,7 @@ using Random
 using Printf
 using ThreadsX # For parallel execution
 using JLD2
+using ProgressMeter
 
 """
     run_sampler_benchmark(; ...)
@@ -24,20 +23,20 @@ The results are saved as a single, tidy DataFrame to a JLD2 file.
 """
 function run_sampler_benchmark(;
     # --- Experiment Configuration ---
-    n_runs::Int = 20,
+    n_runs::Int = 30,
     max_time::Float64 = 200.0,
-    n_samples_limit::Int = 10000, # A fallback limit
+    n_samples_limit::Int = 15000, # A fallback limit
     
     # --- Factors to Test ---
     scenarios::Dict = Dict(
-        "Paper Default" => () -> get_paper_scenario(),
-        "Risk Trap" => () -> generate_funnel_trap_scenario(), # Using the more descriptive name
-        "Local Minimum" => () -> generate_local_minimum_scenario()
+        "Paper Default" => get_paper_scenario,
+        "Risk Trap" => generate_funnel_trap_scenario, # Using the more descriptive name
+        "Local Minimum" => generate_local_minimum_scenario
     ),
     samplers::Dict = Dict(
         "Uniform" => () -> UniformSampler(goal_bias=0.1),
-        "Frontier (Eucl)" => () -> FrontierSampler(heuristic=RiskPlanning.eucl_heur, goal_bias=0.1, p_global=0.2),
-        "Frontier (Risk)" => () -> MahalanobisFrontierSampler(λ_dist=1.0, λ_risk=3.0, goal_bias=0.1)
+        "Dispersed (k=4)" => () -> DispersedSampler(k=4, goal_bias=0.1),
+        "Frontier (Risk)" => () -> MahalanobisFrontierSampler(λ_dist=0.1, λ_risk=3.0, goal_bias=0.1)
     ),
     
     # --- Fixed Parameters for Consistency ---
@@ -47,8 +46,8 @@ function run_sampler_benchmark(;
     
     planner_defaults::Dict = Dict(
         :propagate_cost => true,
-        :search_radius_factor => 0.4,
-        :cost_steer_threshold => 0.4,
+        :search_radius_factor => 0.3,
+        :cost_steer_threshold => 0.3,
         :convergence_log_frequency => 50 # Log every 50 samples
     ),
 
@@ -68,7 +67,7 @@ function run_sampler_benchmark(;
     @info "Termination: max_time = $(max_time)s OR max_samples = $n_samples_limit"
 
     # --- Main Execution Loop (Parallelized) ---
-    results_list = ThreadsX.map(all_runs_to_do) do (scenario_name, sampler_name, run_id)
+    results_list = @showprogress map(all_runs_to_do) do (scenario_name, sampler_name, run_id)
         # Setup for this specific run (inside the parallel task)
         problem = scenarios[scenario_name](cost_type=cost_type, max_step=max_step, lambda=1e-8)
         sampler = samplers[sampler_name]()
@@ -113,11 +112,11 @@ function run_sampler_benchmark(;
     
     return df_raw
 end
-
+#
 
 
     raw_results_df = run_sampler_benchmark()
-
+##
     # Immediately process and display the results using the new reporting functions
     println("\n" * "="^120)
     println("GENERATING SUMMARY TABLES AND LATEX OUTPUT")

@@ -2,12 +2,15 @@ module SolutionUtils
 
 using ..PlanningCore
 using ..Dynamics
+using ..CollisionChecking
+using ..NeighborFinders
 using Graphs
 using LinearAlgebra
 using StaticArrays
 
 export is_successful, get_path, get_path_indices, get_graph, get_states, get_costs_to_come
 export get_parent, get_children, get_edge_cost, get_cost_from_parent, calculate_path_length, evaluate_path_cost
+export extract_solution, backtrack_path, find_best_goal_node_cost, recalculate_all_costs!, evaluate_path_cost
 
 """
     is_successful(sol::PlannerSolution) -> Bool
@@ -129,5 +132,165 @@ function evaluate_path_cost(path::AbstractVector{SVector{N,T}}, cost_func::CostF
     return total_cost
 end
 
+
+"""
+    extract_solution(...)
+
+Finds the best path to the goal region from a completed planner state and
+returns a comprehensive PlannerSolution. This function is generic and can be
+used by any RRT*-like planner.
+"""
+function extract_solution(
+    state, # Can be RRTStarState or CCRRTStarState
+    problem::PlanningProblem, 
+    planning_time::T, 
+    first_solution_info, 
+    finder_name::String, 
+    final_status::Symbol, 
+    convergence_history
+) where {T}
+    
+    current_status = final_status
+
+    # Recovery for corrupted state (e.g., timeout during rewire)
+    if current_status == :timed_out_corrupted
+        @warn "Planner timed out during a critical update. Recovering state..."
+        recalculate_all_costs!(state, problem.bvp)
+        current_status = :timed_out_recovered
+    end
+
+    # Find the best node in the goal region based on its cost-to-come
+    best_goal_idx = find_best_goal_node_cost(state, problem.goal)[1] # [1] is the index
+
+    if best_goal_idx != -1
+        current_status = (current_status == :timed_out_recovered) ? :success_recovered : :success
+    end
+
+    if current_status == :success || current_status == :success_recovered
+        final_path, path_indices = backtrack_path(state.graph, state.states, best_goal_idx)
+        final_path_length = calculate_path_length(final_path)
+
+        return PlannerSolution(
+            current_status, 
+            final_path,
+            state.costs[best_goal_idx],
+            final_path_length,
+            state.graph,
+            view(state.states, 1:state.node_count),
+            path_indices,
+            view(state.costs, 1:state.node_count),
+            planning_time,
+            finder_name,
+            first_solution_info,
+            convergence_history
+        )
+    else # Failed or gracefully timed out without a solution
+        return PlannerSolution(
+            current_status,
+            [state.states[1]], T(Inf), T(Inf),
+            state.graph,
+            view(state.states, 1:state.node_count), [1],
+            view(state.costs, 1:state.node_count),
+            planning_time,
+            finder_name,
+            first_solution_info,
+            convergence_history
+        )
+    end
+end
+
+
+"""
+    backtrack_path(graph, states, end_idx) -> (Vector{SVector}, Vector{Int})
+
+Reconstructs the path by backtracking from a given end node.
+"""
+function backtrack_path(graph::SimpleDiGraph, states::AbstractVector{SVector{N,T}}, end_idx::Int) where {N,T}
+    path_indices_rev = [end_idx]
+    curr = end_idx
+    while curr != 1
+        parent = inneighbors(graph, curr)[1]
+        push!(path_indices_rev, parent)
+        curr = parent
+    end
+    path_indices = reverse(path_indices_rev)
+    path = states[path_indices]
+    return path, path_indices
+end
+
+"""
+    find_best_goal_node_cost(state, goal) -> (Int, T)
+
+Finds the index and cost of the minimum-cost node within the goal region.
+Returns `(-1, Inf)` if no nodes are in the goal.
+"""
+function find_best_goal_node_cost(state, goal::GoalState)
+    N, T = eltype(state.states) |> eltype, eltype(state.costs)
+    nodes_in_goal = Int[]
+    sizehint!(nodes_in_goal, 20)
+    
+    find_neighbors_in_range!(
+        nodes_in_goal, state.finder, goal.region.c, 
+        goal.region.r, view(state.states, 1:state.node_count)
+    )
+    
+    if isempty(nodes_in_goal)
+        return -1, T(Inf)
+    else
+        best_idx = argmin(@view state.costs[nodes_in_goal])
+        goal_node_idx = nodes_in_goal[best_idx]
+        return goal_node_idx, state.costs[goal_node_idx]
+    end
+end
+
+"""
+    recalculate_all_costs!(state, bvp)
+
+Performs a full BFS traversal to recalculate all cost-to-come values.
+"""
+function recalculate_all_costs!(state, bvp)
+    q = [1]
+    state.costs[1] = 0.0
+    visited = falses(state.node_count)
+    visited[1] = true
+    
+    head = 1
+    while head <= length(q)
+        u = q[head]
+        head += 1
+        
+        for v in outneighbors(state.graph, u)
+            if !visited[v]
+                edge_cost = bvp(state.states[u], state.states[v])
+                state.costs[v] = state.costs[u] + edge_cost
+                visited[v] = true
+                push!(q, v)
+            end
+        end
+    end
+end
+
+
+"""
+    evaluate_path_cost(path::AbstractVector{<:SVector}, cost_func::CostFunctional) -> Float
+
+Calculates the total cost of a given path by summing the costs of its individual segments
+according to the specified cost functional.
+
+This is a crucial helper for post-hoc analysis, allowing the evaluation of a path generated
+by one planner (e.g., optimizing for length) under the cost function of another
+(e.g., optimizing for risk).
+"""
+function evaluate_path_cost(path::AbstractVector{SVector{N,T}}, cost_func::CostFunctional) where {N,T}
+    path_length = length(path)
+    path_length < 2 && return zero(T)
+    
+    total_cost = zero(T)
+    for i in 2:path_length
+        # The cost function is callable: cost_func(x0, xf)
+        total_cost += cost_func(path[i-1], path[i])
+    end
+    return total_cost
+end
 
 end # module SolutionUtils

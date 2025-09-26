@@ -2,20 +2,27 @@ module CollisionChecking
 
 using ..Geometry
 using ..Dynamics
+using ..RiskCostsDefinitions
 using StaticArrays
 using LinearAlgebra
+using Distributions
+using SpecialFunctions
 using RegionTrees: HyperRectangle
+using Infiltrator
 
-export CollisionChecker, Goal, GoalState
-export is_free_state, is_free_motion, rand_free_state, intersects, sweep_intersecting
+export CollisionChecker, Goal, GoalState, ChanceConstraintChecker, AbstractCollisionChecker
+export is_free_state, is_free_motion, rand_free_state, intersects, sweep_intersecting, is_probabilistically_feasible
 
+
+"Abstract supertype for all collision checking strategies."
+abstract type AbstractCollisionChecker end
 
 """
     CollisionChecker(obstacles::Vector{<:SimpleConvexSet})
 
 A container for all obstacles in the environment. Provides methods to check for collisions.
 """
-struct CollisionChecker{N,T}
+struct CollisionChecker{N,T} <: AbstractCollisionChecker
     # Store each concrete type in its own vector
     boxes::Vector{AxisAlignedBox{N, T}}
     balls::Vector{Ball{N, T}}
@@ -49,6 +56,77 @@ function CollisionChecker(obstacles::Vector{<:SimpleConvexSet})
     balls = Ball{N, T}[obs for obs in obstacles if isa(obs, Ball)]
 
     return CollisionChecker(boxes, balls)
+end
+
+"""
+    ChanceConstraintChecker
+
+A checker that enforces both deterministic geometric constraints and probabilistic
+chance constraints on the state.
+"""
+struct ChanceConstraintChecker{N, T, V<:AbstractVector{<:UncertainObstacle}} <: AbstractCollisionChecker
+    deterministic_checker::CollisionChecker{N, T}
+    uncertain_obstacles::V
+    safety_threshold::T               # δ, e.g., 0.01 for 99% safety
+end
+
+"""
+    is_probabilistically_feasible(checker::ChanceConstraintChecker, x_mean, P_state) -> Bool
+
+Checks if a state distribution N(x_mean, P_state) satisfies the chance constraint.
+
+This function implements a standard chance-constrained check using two key principles:
+1.  **Half-Space Approximation:** For each uncertain obstacle (a ball), it finds the
+    closest point on its boundary to the robot's mean position. It then conservatively
+    approximates the entire collision region with the single linear half-space at that point.
+2.  **Boole's Inequality:** It calculates the probability of violating each of these
+    individual half-space constraints and sums them. This sum serves as a valid
+    (though conservative) upper bound on the probability of colliding with *any* obstacle.
+"""
+function is_probabilistically_feasible(checker::ChanceConstraintChecker, x_mean::SVector)
+    # 1. Quick check against deterministic obstacles
+    if !is_free_state(checker.deterministic_checker, x_mean)
+        return false
+    end
+
+    # 2. Sum violation probabilities for uncertain obstacles using Boole's inequality
+    total_collision_prob_bound = 0.0
+    for obs in checker.uncertain_obstacles
+        # Combined covariance of the relative position (robot - obstacle)
+        P_relative = obs.covariance
+        # Mean of the relative position
+        μ_relative = obs.mean - x_mean
+        norm_μ_relative = norm(μ_relative)
+
+        # Handle the edge case where means are identical
+        if norm_μ_relative < 1e-9
+            # If means are on top of each other, collision is highly probable.
+            # A formal calculation would be complex, but for a constraint check,
+            # it's safe to consider this infeasible.
+            return false
+        end
+
+        # --- Half-Space Approximation ---
+        # `v` is the unit vector pointing from the robot's mean to the obstacle's mean.
+        # This defines the normal of our conservative half-space constraint.
+        v = μ_relative / norm_μ_relative
+        
+        # `d` is the signed distance from the robot's mean to the collision boundary along vector `v`.
+        # A positive `d` means the robot mean is outside the obstacle ball.
+        d = norm_μ_relative - obs.radius
+        
+        # Project the combined variance onto the direction `v` to get the 1D variance.
+        sigma_d_sq = v' * P_relative * v
+        
+        # This is the probability that a 1D Gaussian N(d, sigma_d_sq) is less than 0.
+        # It's the standard formula for a Gaussian CDF.
+        prob_violating_halfspace = 0.5 * (1.0 - erf(d / (sqrt(2 * sigma_d_sq) + 1e-9)))
+        
+        total_collision_prob_bound += prob_violating_halfspace
+    end
+    
+    # The state is feasible if the total upper-bounded probability is within the safety threshold.
+    return total_collision_prob_bound <= checker.safety_threshold
 end
 
 
@@ -152,6 +230,8 @@ function rand_free_state(cc::CollisionChecker, ss::AxisAlignedBox)
         is_free_state(cc, x) && return x
     end
 end
+
+rand_free_state(cc::ChanceConstraintChecker, ss::AxisAlignedBox) = rand_free_state(cc.deterministic_checker, ss)
 
 """
     intersects(ball::Ball, box::AxisAlignedBox) -> Bool

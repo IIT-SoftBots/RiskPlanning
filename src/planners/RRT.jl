@@ -14,7 +14,7 @@ using ..RiskComputation
 using ..SamplingUtils
 using ..SolutionUtils
 
-export RRTStar, constant_radius_fn, shrinking_radius_fn, linear_decay_fn, exponential_decay_fn
+export RRTStar, constant_radius_fn, shrinking_radius_fn, linear_decay_fn, exponential_decay_fn, RRTStarState
 
 
 """
@@ -165,7 +165,7 @@ function PlanningCore.plan!(
     risk_radius = planner.steer_threshold
     euclidean_search_radius = planner.search_radius_factor
 
-    convergence_history = Tuple{Float64, T}[]
+    convergence_history = Tuple{Int, Float64, T}[]
 
     # --- Pre-allocate a buffer for neighbor searches ---
     # This vector will be reused in every iteration, regardless of the finder type.
@@ -228,7 +228,7 @@ function PlanningCore.plan!(
 
             if !first_solution_found && (x_new in problem.goal)
                 # Save first solution to benchmark these
-                first_path, _ = _backtrack_path(state.graph, state.states, new_idx)
+                first_path, _ = backtrack_path(state.graph, state.states, new_idx)
                 
                 first_solution_info_ref[] = FirstSolutionInfo(
                     first_path,
@@ -240,7 +240,7 @@ function PlanningCore.plan!(
                 first_solution_found = true
                 if planner.convergence_log_frequency > 0 
                     fsi = first_solution_info_ref[]
-                    push!(convergence_history, (fsi.time_found, fsi.cost))
+                    push!(convergence_history, (i, fsi.time_found, fsi.cost))
                 end
             end
 
@@ -257,11 +257,11 @@ function PlanningCore.plan!(
         end
 
         if planner.convergence_log_frequency > 0 && i % planner.convergence_log_frequency == 0
-            current_best_cost = _find_best_goal_node_cost(state, problem.goal)
+            _, current_best_cost = find_best_goal_node_cost(state, problem.goal)
             
             # Log only if a solution exists and it's better than the last logged cost
             if isfinite(current_best_cost) && (isempty(convergence_history) || current_best_cost < convergence_history[end][2])
-                push!(convergence_history, (time() - start_time, current_best_cost))
+                push!(convergence_history, (i, time() - start_time, current_best_cost))
             end
         end
 
@@ -271,9 +271,9 @@ function PlanningCore.plan!(
 
     # --- FINAL LOG: Ensure the final best cost is recorded ---
     if planner.convergence_log_frequency > 0
-        final_best_cost = _find_best_goal_node_cost(state, problem.goal)
+        _, final_best_cost = find_best_goal_node_cost(state, problem.goal)
         if isfinite(final_best_cost)
-            push!(convergence_history, (planning_time, final_best_cost))
+            push!(convergence_history, (state.node_count - 1, planning_time, final_best_cost))
         end
     end
 
@@ -364,171 +364,6 @@ function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candi
         end
     end
     return :ok
-end
-
-
-"""
-Finds the best path to the goal region and returns a PlannerSolution.
-"""
-function extract_solution(state::RRTStarState{N, T},  problem::PlanningProblem, planning_time::T, first_solution_info::Union{FirstSolutionInfo{N,T}, Nothing}, finder_name::String, final_status::Symbol, convergence_history::Vector{Tuple{T, T}}) where {N, T}
-
-    current_status = final_status # final_status is passed in
-
-    # --- RECOVERY STEP ---
-    if current_status == :timed_out_corrupted
-        @warn "Planner timed out during a critical update. Attempting to recover state..."
-        _recalculate_all_costs!(state, problem.bvp)
-        current_status = :timed_out_recovered # A new status for clarity
-    end
-
-     # --- Case 1: State is corrupted. Do not process the final graph. ---
-    if current_status == :timed_out_corrupted
-        return PlannerSolution(
-            current_status,
-            [state.states[1]], T(Inf), T(Inf), # Invalid final path/cost
-            state.graph,
-            view(state.states, 1:state.node_count), [1],
-            view(state.costs, 1:state.node_count),
-            planning_time,
-            finder_name,
-            first_solution_info, # Preserve the valid first solution
-            convergence_history
-        )
-    end
-
-    # If not proceed normally
-    final_states = state.states[1:state.node_count]
-    final_nodes_in_goal = Int[] 
-    sizehint!(final_nodes_in_goal, 20)
-    find_neighbors_in_range!(
-        final_nodes_in_goal, state.finder, problem.goal.region.c, 
-        problem.goal.region.r, final_states
-    )
-
-    best_goal_idx = if isempty(final_nodes_in_goal)
-        -1
-    else
-        final_nodes_in_goal[argmin(state.costs[final_nodes_in_goal])]
-    end
-    
-    # 1. Determine status based *only* on whether a goal node was found.
-
-    if best_goal_idx != -1
-         # If a solution exists after recovery, status becomes :success_recovered
-        current_status = (current_status == :timed_out_recovered) ? :success_recovered : :success
-    end
-
-    if current_status == :success || current_status == :success_recovered
-        final_path, path_indices = _backtrack_path(state.graph, state.states, best_goal_idx)
-        final_path_length = calculate_path_length(final_path)
-
-        # 2. Populate the PlannerSolution, passing the `timed_out` flag through.
-        return PlannerSolution(
-            current_status, 
-            final_path,
-            state.costs[best_goal_idx],
-            final_path_length,
-            state.graph,
-            view(state.states, 1:state.node_count),
-            path_indices,
-            view(state.costs, 1:state.node_count),
-            planning_time,
-            finder_name,
-            first_solution_info,
-            convergence_history
-        )
-    else # Case: :failed
-        return PlannerSolution(
-            current_status, #Either failed or graceful corruption
-            [state.states[1]], T(Inf), T(Inf),
-            state.graph,
-            view(state.states, 1:state.node_count), [1],
-            view(state.costs, 1:state.node_count),
-            planning_time,
-            finder_name,
-            first_solution_info,
-            convergence_history
-        )
-    end
-end
-
-
-"""
-    _backtrack_path(graph, states, end_idx) -> (Vector{SVector}, Vector{Int})
-
-Internal helper to reconstruct the path by backtracking from a given end node.
-Returns the path (a vector of states) and the path indices.
-"""
-function _backtrack_path(graph::SimpleDiGraph, states::AbstractVector{SVector{N,T}}, end_idx::Int) where {N,T}
-    path_indices_rev = [end_idx]
-    curr = end_idx
-    while curr != 1
-        # Assumes a tree structure where each node has exactly one parent
-        parent = inneighbors(graph, curr)[1]
-        push!(path_indices_rev, parent)
-        curr = parent
-    end
-    path_indices = reverse(path_indices_rev)
-    path = states[path_indices]
-    return path, path_indices
-end
-
-"""
-    _find_best_goal_node_cost(state, goal) -> T
-
-Internal helper to find the minimum cost among all nodes currently in the goal region.
-Returns Inf if no nodes are in the goal.
-This refactors logic from the original `extract_solution`.
-"""
-function _find_best_goal_node_cost(
-    state::RRTStarState{N, T},
-    goal::GoalState
-) where {N, T}
-    
-    nodes_in_goal = Int[]
-    sizehint!(nodes_in_goal, 20)
-    
-    # We must use the finder to get nodes in the goal region
-    find_neighbors_in_range!(
-        nodes_in_goal, state.finder, goal.region.c, 
-        goal.region.r, view(state.states, 1:state.node_count)
-    )
-    
-    if isempty(nodes_in_goal)
-        return T(Inf)
-    else
-        return minimum(state.costs[nodes_in_goal])
-    end
-end
-
-
-"""
-    _recalculate_all_costs!(state::RRTStarState, bvp)
-
-Performs a full traversal of the graph from the root to recalculate all
-cost-to-come values. This is a recovery mechanism for corrupted states.
-"""
-function _recalculate_all_costs!(state::RRTStarState, bvp)
-    # Use a queue for a Breadth-First-Search traversal
-    q = [1] # Start with the root node
-    state.costs[1] = 0.0
-    visited = falses(state.node_count)
-    visited[1] = true
-    
-    head = 1
-    while head <= length(q)
-        u = q[head]
-        head += 1
-        
-        for v in outneighbors(state.graph, u)
-            if !visited[v]
-                edge_cost = bvp(state.states[u], state.states[v])
-                state.costs[v] = state.costs[u] + edge_cost
-                visited[v] = true
-                push!(q, v)
-            end
-        end
-    end
 end
 
 

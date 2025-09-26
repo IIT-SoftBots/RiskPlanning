@@ -25,7 +25,7 @@ struct PlanningProblem{
     N, T,
     GS<:GoalState{N,T}, 
     WS<:AxisAlignedBox{N,T}, 
-    CC<:CollisionChecker, 
+    CC<:AbstractCollisionChecker, 
     BVP<:SteeringBVP
 }
     start::SVector{N,T}
@@ -70,7 +70,7 @@ struct PlannerSolution{
     V_indices <: AbstractVector{Int},
     V_costs <: AbstractVector{T},
     FSI <: Union{Nothing, FirstSolutionInfo{N,T}},
-    CH <: AbstractVector{Tuple{T, T}}
+    CH <: AbstractVector{Tuple{Int, T, T}}
 }
     status::Symbol
     path::V_path

@@ -8,19 +8,22 @@ using Infiltrator
 # --- 1. Core Modules: Foundational data structures and mathematics ---
 include("geometry.jl")
 include("dynamics.jl")
-include("collision_checking.jl")
 include("risk_costs_definitions.jl")
 include("risk_computation.jl")
+include("collision_checking.jl")
 include("planning_core.jl")
-include("solutionutils.jl")
+
 
 
 # --- 2. Planner Dependencies: Modular components the planner will use ---
 include("neighbor_finders.jl")
+include("solutionutils.jl")
 include("sampling_utils.jl") # MUST be included before the planner
+
 
 # --- 3. Planner Implementations: The core search algorithm ---
 include("planners/RRT.jl")
+include("planners/CCRRT.jl") 
 
 # --- 4. High-Level Utilities: Tools for running experiments and analyzing results ---
 include("scenarios.jl")
@@ -34,7 +37,7 @@ include("reporting_utils.jl")
 
 # Plotting & Reporting
 using .Plotting
-export plot_solution
+export plot_solution, plot_scenario!, calculate_figure_size
 using .ReportingUtils
 export summarize_solution, summarize_benchmark, save_planning_result
 using .PlottingUtils
@@ -47,7 +50,7 @@ export AxisAlignedBox, Ball, SetComplement
 using .Dynamics
 export SteeringBVP, BoundedControlNorm, SingleIntegratorDynamics, CostFunctional
 using .CollisionChecking
-export CollisionChecker, GoalState
+export CollisionChecker, GoalState, ChanceConstraintChecker, AbstractCollisionChecker
 export is_free_state, is_free_motion, rand_free_state
 using .PlanningCore
 export PlanningProblem, PlannerSolution, AbstractPlanner, plan!
@@ -57,10 +60,13 @@ using .RiskCostsDefinitions
 export UncertainObstacle, EuclideanLength, UncPoly, CCProb
 export RiskCosts, RDensity, RDProb, RDRisk, RDProbHybrid
 export RDSteering, RDProbSteering, RDRiskSteering, HybridSteering, CCProbSteering
+export is_probabilistically_feasible
 
 # Planners & Components
 using .RRTPlanner
 export RRTStar
+using .CCRRTStarPlanner
+export CCRRTStar
 using .NeighborFinders
 export make_kdtree_finder, make_brute_tree_finder, make_quadtree_finder
 using .SamplingUtils
@@ -73,9 +79,10 @@ export get_paper_scenario, generate_random_scenario, generate_random_obstacles
 export generate_narrow_passage_scenario, generate_local_minimum_scenario
 export generate_complex_scenario, generate_funnel_trap_scenario, generate_cluttered_passage_scenario
 using .Simulation
-export mc_simulation_h2, mc_simulation_h3
+export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
 using .SolutionUtils
-export is_successful, get_path, get_path_indices, get_graph, get_states, get_costs_to_come
+export is_successful, get_path, get_path_indices, get_graph, get_states, get_costs_to_come, evaluate_path_cost
 export get_parent, get_children, get_edge_cost, get_cost_from_parent
+export extract_solution, backtrack_path, find_best_goal_node_cost, recalculate_all_costs!
 
 end 
