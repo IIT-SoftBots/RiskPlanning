@@ -85,7 +85,6 @@ make_brute_tree_finder(states::AbstractVector{<:SVector}, workspace) = BruteTree
 A factory function that creates and populates a `QuadtreeFinder` for 2D problems.
 """
 function make_quadtree_finder(states::AbstractVector{SVector{N,T}}, workspace::AxisAlignedBox{N,T}) where {N,T}
-    @assert N == 2 "QuadtreeFinder as implemented only supports 2D problems."
     # The root cell covers the whole workspace. Data `0` means empty leaf.
     root_cell = Cell(workspace.lo, workspace.hi .- workspace.lo, 0)
     finder = QuadtreeFinder{N,T}(root_cell)
@@ -173,7 +172,6 @@ function find_neighbors_in_range!(results::Vector{Int}, finder::Union{KDTreeFind
 end
 
 # TODO here we can generalize it to N-trees, octotrees should be enough
-# TODO check here cause it seems its the actual bottleneck
 function find_neighbors_in_range!(results::Vector{Int}, finder::QuadtreeFinder{N,T}, state::SVector{N,T}, radius::Real, all_states::AbstractVector) where {N,T}
     empty!(results)
     
@@ -190,9 +188,8 @@ function find_neighbors_in_range!(results::Vector{Int}, finder::QuadtreeFinder{N
 end
 
 function _query_recursive!(cell, state, r_sq, query_ball, results, all_states)
-    # 1. Pruning Check
+
     # If the ball doesn't hit this cell, ignore it and all its children.
-    # Note: intersects() is fast for Ball vs Box.
     if !intersects(query_ball, cell.boundary)
         return
     end
@@ -200,7 +197,7 @@ function _query_recursive!(cell, state, r_sq, query_ball, results, all_states)
     if isleaf(cell)
         # 2. Leaf Logic
         if cell.data != 0
-            # Retrieve state (avoid bounds check with @inbounds if you trust your logic)
+            # Retrieve state (avoid bounds check with @inbounds)
             @inbounds neighbor_state = all_states[cell.data]
             
             # Use Squared Distance to avoid sqrt()
@@ -211,10 +208,8 @@ function _query_recursive!(cell, state, r_sq, query_ball, results, all_states)
             end
         end
     else
-        # 3. Internal Node Logic (The bottleneck fix)
         # RegionTrees.children(cell) returns a StaticArray or Tuple.
         # Iterating over it is allocation-free.
-        # Calling the function recursively uses the stack, avoiding Vector push! allocations.
         for child in children(cell)
             _query_recursive!(child, state, r_sq, query_ball, results, all_states)
         end

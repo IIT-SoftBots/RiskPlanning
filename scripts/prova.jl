@@ -7,14 +7,14 @@ using StaticArrays
 
 # --- 1. Define the Planning Problem ---
 #problem = generate_local_minimum_scenario(cost_type = :RDProbHybrid, lambda=0.000000001)
-problem = generate_local_minimum_scenario()
+#problem = generate_local_minimum_scenario()
 #problem = generate_cluttered_passage_scenario()
 #problem = generate_funnel_trap_scenario(cost_type=:RDProbHybrid, lambda=0.0000001)
 #problem = generate_complex_scenario(cost_type = :RDRisk)
 #problem = get_paper_scenario()
 #problem = generate_complex_scenario(cost_type = :RDProbHybrid, lambda=0.0000001, n_unc=15)
 
-#problem = get_paper_scenario(cost_type = :Euclidean)
+problem = get_paper_scenario()
 
 saveplot = false
 
@@ -22,21 +22,21 @@ saveplot = false
 
 # --- 2. Define the Planner ---
 planner = RRTStar(
-    n_samples = 5000,
+    n_samples = 10000,
     search_radius_factor = 0.5,
     cost_steer_threshold = 0.4,
     sampler = UniformSampler(goal_bias=0.05),
     #sampler = MahalanobisFrontierSampler(λ_dist=0.05, λ_risk=100.0,goal_bias=0.05),
     #sampler = DispersedSampler(k=3),
     propagate_cost = true,
-    #radius_computer = RiskPlanning.linear_decay_fn,
+    radius_computer = RiskPlanning.linear_decay_fn,
     max_neighbors = 50,
     convergence_log_frequency = -1,
     max_time = 15.0
 )
 ##
 # --- 3. Run the Planner ---
-solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
+@profview solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
     validation_cost_func = generate_funnel_trap_scenario().bvp.cost

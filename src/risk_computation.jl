@@ -45,29 +45,39 @@ function risk_density_single(x0::S, xf::S, s::T, obs::UncertainObstacle{N,T}) wh
 
     c < 1e-9 && return zero(T) # Avoid division by zero for zero-length segments (is zero correct here ?)
 
-    val = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
-    return val / (sqrt(2.0 * π * c) * obs.sqrt_det_cov)
+    integral_term = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
+    
+    # 1D integration normalization
+    line_norm = sqrt(2.0 * π * c)
+    
+    # Multivariate Gaussian Normalization (N dimensions)
+    # We remove 1 dimension (handled by line_norm) -> N-1 remaining
+    # Factor is (2π)^((N-1)/2)
+    space_norm = (2.0 * π)^((N - 1) / 2)
+    
+    return integral_term / (line_norm * space_norm * obs.sqrt_det_cov)
 end
 
-# TODO here we should have an internal dispatch based on N, or directly an if (but since we have mapreduce a dispatch would be better), to either multiply by r in the 2D case, or by pi*r^2 in the 3D case
-# probably we should not multiply by radius but by get_multiplier(radius,N)
+_cross_section(radius::T, ::Val{2}) where T = radius          # 2D: width
+_cross_section(radius::T, ::Val{3}) where T = T(π) * radius^2 # 3D: area
+
 function (cost::RDProb{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
     return mapreduce(+, cost.obstacles) do obs
-        (risk_density_single(x0, xf, one(T), obs) * obs.radius)::T
+        (risk_density_single(x0, xf, one(T), obs) * _cross_section(obs.radius, Val(N)))::T
     end
 end
 
 # TODO Same here
 function (cost::RDRisk{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
     return mapreduce(+, cost.obstacles) do obs
-        (risk_density_single(x0, xf, one(T), obs) * obs.severity * obs.radius)::T
+        (risk_density_single(x0, xf, one(T), obs) * obs.severity * _cross_section(obs.radius, Val(N)))::T
     end
 end
 
 # TODO Same
 function (cost::RDProbHybrid{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
     risk_cost = mapreduce(+, cost.obstacles) do obs
-        (risk_density_single(x0, xf, one(T), obs) * obs.radius)::T
+        (risk_density_single(x0, xf, one(T), obs) * _cross_section(obs.radius, Val(N)))::T
     end
     return cost.λ * norm(x0 - xf) + risk_cost
 end
@@ -85,8 +95,17 @@ function risk_density_single(x0::V1, xf::V2, s, obs::UncertainObstacle{N,T}) whe
     # eltype(c) will be ForwardDiff.Dual during AD.
     c < eps(eltype(c)) && return zero(eltype(c)) 
 
-    val = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
-    return val / (sqrt(2.0 * π * c) * obs.sqrt_det_cov)
+    integral_term = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
+    
+    # 1D integration normalization
+    line_norm = sqrt(2.0 * π * c)
+    
+    # Multivariate Gaussian Normalization (N dimensions)
+    # We remove 1 dimension (handled by line_norm) -> N-1 remaining
+    # Factor is (2π)^((N-1)/2)
+    space_norm = (2.0 * π)^((N - 1) / 2)
+    
+    return integral_term / (line_norm * space_norm * obs.sqrt_det_cov)
 end
 
 
@@ -95,21 +114,21 @@ end
 function (cost::RDProb{N_OBS, N, T})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector}
     return mapreduce(+, cost.obstacles) do obs
         # The return type here will be correctly promoted to Dual if needed.
-        risk_density_single(x0, xf, one(T), obs) * obs.radius
+        risk_density_single(x0, xf, one(T), obs) * _cross_section(obs.radius, Val(N))
     end
 end
 
 # For derivative
 function (cost::RDRisk{N_OBS, N, T})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector}
     return mapreduce(+, cost.obstacles) do obs
-        risk_density_single(x0, xf, one(T), obs) * obs.severity * obs.radius
+        risk_density_single(x0, xf, one(T), obs) * obs.severity * _cross_section(obs.radius, Val(N))
     end
 end
 
 # For derivative
 function (cost::RDProbHybrid{N_OBS, N, T})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector}
     risk_cost = mapreduce(+, cost.obstacles) do obs
-        risk_density_single(x0, xf, one(T), obs) * obs.radius
+        risk_density_single(x0, xf, one(T), obs) * _cross_section(obs.radius, Val(N))
     end
     # The result of norm() will also be a Dual number if its input is.
     return cost.λ * norm(x0 - xf) + risk_cost
