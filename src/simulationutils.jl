@@ -14,6 +14,9 @@ using Infiltrator
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
 
 
+# TODO here we should also modularize the distribution choice with a function dispatched based on the distribution context, so if we have NormalContext --> dist = MvNormal, same stuff for cauchy
+# I think that we can mix the distributions actually
+
 """
     run_monte_carlo_validation(solution::PlannerSolution, validation_cost_func::RiskCosts; n_samples=10000) -> NamedTuple
 
@@ -74,7 +77,7 @@ function mc_simulation_h2(path::AbstractVector{SVector{N,T}}, cost_func::RiskCos
 end
 
 """
-Internal helper for a single H2 trial with corrected, independent rejection sampling.
+Internal helper for a single H2 trial with rejection sampling.
 """
 function _trial_h2_corrected!(
     path::AbstractVector{SVector{N,T}},

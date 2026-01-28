@@ -112,28 +112,6 @@ function calculate_path_length(path::AbstractVector{<:AbstractVector{T}}) where 
 end
 
 """
-    evaluate_path_cost(path::AbstractVector{<:SVector}, cost_func::CostFunctional) -> Float
-
-Calculates the total cost of a given path by summing the costs of its individual segments.
-
-This is a crucial helper for post-hoc analysis, allowing the evaluation of a path generated
-by one planner (e.g., optimizing for length) under the cost function of another
-(e.g., optimizing for risk).
-"""
-function evaluate_path_cost(path::AbstractVector{SVector{N,T}}, cost_func::CostFunctional) where {N,T}
-    path_length = length(path)
-    path_length < 2 && return zero(T)
-    
-    total_cost = zero(T)
-    for i in 2:path_length
-        # The cost function is callable: cost_func(x0, xf)
-        total_cost += cost_func(path[i-1], path[i])
-    end
-    return total_cost
-end
-
-
-"""
     extract_solution(...)
 
 Finds the best path to the goal region from a completed planner state and

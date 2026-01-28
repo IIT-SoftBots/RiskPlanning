@@ -30,7 +30,7 @@ function generate_publication_plots_final()
     )
     
     # Define the colormap and the range for normalization
-    χ_cmap = cgrad(:seaborn_mako_gradient)
+    χ_cmap = cgrad([:green, :blue], length(inflated_χ_values), categorical = true)
     χ_range = (minimum(inflated_χ_values), maximum(inflated_χ_values))
 
     # 1. Run and plot the main RD-RRT* solution first.
@@ -95,7 +95,7 @@ function generate_publication_plots_final()
     end
 
     Colorbar(fig1[1, 2], limits=χ_range, colormap=χ_cmap, label="Inflation Factor χ",
-             width=30, tellheight=false)
+             ticks=inflated_χ_values, tickformat = values -> ["$(round(v, digits=2))" for v in values], width=30, tellheight=false)
     
     save(plotsdir("publication_fig_baselines_final.pdf"), fig1)
     display(fig1)

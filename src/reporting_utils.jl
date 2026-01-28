@@ -105,7 +105,7 @@ function summarize_solution(sol::PlannerSolution, prob::PlanningProblem, planner
     println(subtitle_str)
     pretty_table(
         full_data,
-        header = ["Metric", "Value"],
+        column_labels = ["Metric", "Value"],
         alignment = :l,
     )
 end

@@ -8,6 +8,26 @@ export UncertainObstacle, EuclideanLength, UncPoly
 export RiskCosts, RDensity, RDProb, RDRisk, RDProbHybrid, CCProb
 export RDSteering, RDProbSteering, RDRiskSteering, HybridSteering, CCProbSteering
 
+
+# TODO if we want to generalize here we should have a substruct representing the distribution we do stuff on, e.g. normal or cauchy. Then in methods internally we dispatch on that (say we compute the rd for the cauchy distribution)
+
+# Something like this
+
+abstract type AbstractDistributionContext end
+
+struct NormalContext{N,T} <: AbstractDistributionContext
+    mean::SVector{N,T}
+    covariance::SMatrix{N,N,T}
+    covariance_inv::SMatrix{N,N,T}
+    sqrt_det_cov::T
+end
+
+struct CauchyContext{N,T} <: AbstractDistributionContext
+    mean::SVector{N,T}
+    covariance::SMatrix{N,N,T}
+    covariance_inv::SMatrix{N,N,T}
+end
+
 """
     UncertainObstacle{N,T}
 

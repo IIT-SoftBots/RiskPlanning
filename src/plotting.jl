@@ -208,8 +208,6 @@ function plot_solution(
             scatter!(ax, problem.goal.region.c, marker = :star5, color = :lightgreen, markersize = 25, strokecolor = :black, strokewidth = 2)
         end
 
-        # ###################################################################### #
-        # ### START OF MODIFIED LAYOUT BLOCK ###
         # This logic only applies when we are creating a new figure from scratch.
         if isnothing(figure)
             cost_func = problem.bvp.cost
@@ -252,8 +250,6 @@ function plot_solution(
                 end
             end
         end
-        # ### END OF MODIFIED LAYOUT BLOCK ###
-        # ###################################################################### #
 
         return fig
     end
@@ -287,6 +283,7 @@ function plot_graph!(ax, sol::PlannerSolution, colormap)
     )
 end
 
+# TODO update this if we want to have a 3D case
 # --- Makie Plotting Recipes ---
 Makie.convert_arguments(P::Type{<:Makie.Lines}, b::AxisAlignedBox{2}) = (Point2f[(b.lo[1], b.lo[2]), (b.hi[1], b.lo[2]), (b.hi[1], b.hi[2]), (b.lo[1], b.hi[2]), (b.lo[1], b.lo[2])],)
 Makie.convert_arguments(P::Type{<:Makie.Poly}, b::Ball{2}) = ([Point2f(b.c[1] + b.r * cos(t), b.c[2] + b.r * sin(t)) for t in range(0, 2pi, length = 100)],)

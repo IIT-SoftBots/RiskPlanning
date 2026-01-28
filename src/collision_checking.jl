@@ -13,6 +13,8 @@ using Infiltrator
 export CollisionChecker, Goal, GoalState, ChanceConstraintChecker, AbstractCollisionChecker
 export is_free_state, is_free_motion, rand_free_state, intersects, sweep_intersecting, is_probabilistically_feasible
 
+# TODO we could probably find better collision checking algorithms, maybe enven continuous ones
+# TODO also maybe a functor design is better
 
 "Abstract supertype for all collision checking strategies."
 abstract type AbstractCollisionChecker end
@@ -97,14 +99,6 @@ function is_probabilistically_feasible(checker::ChanceConstraintChecker, x_mean:
         # Mean of the relative position
         μ_relative = obs.mean - x_mean
         norm_μ_relative = norm(μ_relative)
-
-        # Handle the edge case where means are identical
-        if norm_μ_relative < 1e-9
-            # If means are on top of each other, collision is highly probable.
-            # A formal calculation would be complex, but for a constraint check,
-            # it's safe to consider this infeasible.
-            return false
-        end
 
         # --- Half-Space Approximation ---
         # `v` is the unit vector pointing from the robot's mean to the obstacle's mean.
@@ -262,7 +256,6 @@ function intersects(ball::Ball{N,T}, rect::HyperRectangle{N,T}) where {N,T}
     # to our {lo, hi} representation.
     box = AxisAlignedBox(rect.origin, rect.origin .+ rect.widths)
     
-    # Call the already-existing, efficient method.
     return intersects(ball, box)
 end
 

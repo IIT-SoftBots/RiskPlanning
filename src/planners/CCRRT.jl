@@ -55,7 +55,7 @@ function CCRRTStar(;
     return CCRRTStar(sampler, n_samples, max_time, search_radius_factor, propagate_cost)
 end
 
-# The internal state is identical to RRTStar's
+# The internal state is identical to RRTStar's #TODO we should just have RRTStarState then
 mutable struct CCRRTStarState{N, T, F <: NeighborFinder{N, T}}
     graph::SimpleDiGraph{Int}
     states::Vector{SVector{N, T}}

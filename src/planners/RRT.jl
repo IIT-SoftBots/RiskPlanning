@@ -200,7 +200,7 @@ function PlanningCore.plan!(
 
         # 4. Check for collision on the new edge
         if is_free_motion(problem.checker, x_nearest, x_new)
-            # 5. Find candidate neighbors using the UNIFIED, MODULAR interface.
+            # Find candidate neighbors 
             find_neighbors_in_range!(
                 candidate_indices_buffer,
                 state.finder,

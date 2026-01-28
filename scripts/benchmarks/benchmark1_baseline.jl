@@ -29,10 +29,10 @@ function run_paper_reproduction_benchmark(;
     max_step::Float64 = 0.3,
 
     # --- Variant-Specific Parameters ---
-    lambdas = 10. .^ range(-4, 0, length=10),
-    inflation_factors = range(1.05, 3.0, 15),
-    safety_thresholds = [0.01, 0.025, 0.05, 0.1, 0.15, 0.2], # δ values for CC-RRT*
-    severity_cases = [1, 2],
+    lambdas = 10. .^ range(-4, 0, length=2),
+    inflation_factors = range(1.05, 3.0, 2),
+    safety_thresholds = [0.1, 0.15, 0.2, 0.25, 0.3, 0.35], # δ values for CC-RRT*
+    severity_cases = [1],
     
     # --- Planner Configuration ---
     sampler_factory = () -> UniformSampler(goal_bias=0.05),
@@ -43,7 +43,7 @@ function run_paper_reproduction_benchmark(;
         :cost_steer_threshold => 0.3 
     ),
     # --- Output ---
-    output_filename = "benchmark1_baseline_extended.jld2"
+    output_filename = "benchmark1_baseline_redoCCRRT.jld2"
 )
     # --- Initialization ---
     results_list = []

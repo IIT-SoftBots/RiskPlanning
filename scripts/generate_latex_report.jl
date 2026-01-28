@@ -18,7 +18,6 @@ Formats a number `x` to `n` significant digits. Handles non-numeric,
 missing, and non-finite values gracefully.
 """
 function format_sig(x, n=3)
-    # --- FIX: First, check if the input is a number at all ---
     # If it's a String or another non-numeric type, return it as-is.
     if !(x isa Number)
         return x

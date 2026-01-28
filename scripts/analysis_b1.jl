@@ -161,7 +161,7 @@ min_log_val = floor(minimum(all_log_data))
 max_log_val = ceil(maximum(all_log_data))
 
 #    Generate tick positions (e.g., -1, 0, 1) and labels (e.g., "10⁻¹", "10⁰", "10¹")
-tick_values = min_log_val:1.0:max_log_val
+tick_values = min_log_val:0.5:max_log_val
 tick_labels = [L"10^{%$val}" for val in tick_values] # Using LaTeXStrings for nice formatting
 ax_runtime.yticks = (tick_values, tick_labels)
 

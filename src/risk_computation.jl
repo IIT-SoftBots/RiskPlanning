@@ -20,11 +20,15 @@ function (bvp::SteeringBVP{D, C, SC})(x0::S, xf::S) where {D, C, SC, S <: Abstra
     return bvp.cost(x0, xf)
 end
 
+# TODO we should generalize RD to take in either cauchy or normal (or whatever stable distribution is in our interest, but lets keep it simple for now) and any dimension
+
+# So probably a dispatch based on the distribution type that should be contained in UncertainObstacle
 
 # --- COST COMPUTATION (Forward Problem) ---
 
 (::EuclideanLength)(x0::S, xf::S) where {S <: AbstractVector{<:Number}} = norm(x0 - xf)
 
+# TODO we can compute this surely also for cauchy, see gemini answer
 """
     risk_density_single(x0, xf, s, obs) -> Float64
 
@@ -33,30 +37,34 @@ obstacle along a straight line segment, as per Equation 25 in the paper.
 """
 function risk_density_single(x0::S, xf::S, s::T, obs::UncertainObstacle{N,T}) where {N,T,S <: AbstractVector{T}}
     
-    # We are puttingtype assertions here because the compiler gets confuse if this gets called too many times
+    # We are putting type assertions here because the compiler gets confused if this gets called too many times
     d = ((xf - x0) * s)   ::S
     a = ((x0 - obs.mean)' * obs.covariance_inv * (x0 - obs.mean)) ::T
     b = ((x0 - obs.mean)' * obs.covariance_inv * d)   ::T
     c = (d' * obs.covariance_inv * d)   ::T 
 
-    c < 1e-9 && return zero(T) # Avoid division by zero for zero-length segments
+    c < 1e-9 && return zero(T) # Avoid division by zero for zero-length segments (is zero correct here ?)
 
     val = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
     return val / (sqrt(2.0 * π * c) * obs.sqrt_det_cov)
 end
 
+# TODO here we should have an internal dispatch based on N, or directly an if (but since we have mapreduce a dispatch would be better), to either multiply by r in the 2D case, or by pi*r^2 in the 3D case
+# probably we should not multiply by radius but by get_multiplier(radius,N)
 function (cost::RDProb{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
     return mapreduce(+, cost.obstacles) do obs
         (risk_density_single(x0, xf, one(T), obs) * obs.radius)::T
     end
 end
 
+# TODO Same here
 function (cost::RDRisk{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
     return mapreduce(+, cost.obstacles) do obs
         (risk_density_single(x0, xf, one(T), obs) * obs.severity * obs.radius)::T
     end
 end
 
+# TODO Same
 function (cost::RDProbHybrid{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
     risk_cost = mapreduce(+, cost.obstacles) do obs
         (risk_density_single(x0, xf, one(T), obs) * obs.radius)::T
@@ -67,7 +75,6 @@ end
 # For derivative aka Dual Number TODO this is very ugly but it keeps the code type stable even with very deep stacks. Maybe there could be a better option dunno
 function risk_density_single(x0::V1, xf::V2, s, obs::UncertainObstacle{N,T}) where {N,T,V1<:AbstractVector,V2<:AbstractVector}
     
-    # CORRECTED BODY: Removed the overly-specific type assertions (::S and ::T)
     # Let Julia's type promotion system handle the Dual numbers.
     d = (xf - x0) * s
     a = (x0 - obs.mean)' * obs.covariance_inv * (x0 - obs.mean)
@@ -82,6 +89,8 @@ function risk_density_single(x0::V1, xf::V2, s, obs::UncertainObstacle{N,T}) whe
     return val / (sqrt(2.0 * π * c) * obs.sqrt_det_cov)
 end
 
+
+## AD methods for Duals (ForwardDiff IIRC)
 # Again for derivative
 function (cost::RDProb{N_OBS, N, T})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector}
     return mapreduce(+, cost.obstacles) do obs
@@ -141,7 +150,7 @@ struct InverseCostProblem{C <: RiskCosts, S <: SVector, T}
     max_cost::T
 end
 
-# Make the struct callable, matching the signature needed by the solver.
+# Make the struct callable, matching the signature needed by the SciML solver.
 # The `_` is for the unused parameters `p`.
 function (p::InverseCostProblem)(s, _)
     # We solve for s[1], which is the fraction along the direction vector
@@ -161,6 +170,7 @@ function inverse_problem(
     f = InverseCostProblem(cost, x0, xf - x0, max_cost)
 
     prob = NonlinearProblem(f, guess) # Start guess s=0.9
+    # TODO maybe here set max iterations and figure out a way to get the last feasible point
     sol = solve(prob, SimpleHalley(), abstol=1e-6)
 
     retcode = SciMLBase.successful_retcode(sol.retcode)

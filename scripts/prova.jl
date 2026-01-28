@@ -11,10 +11,10 @@ using StaticArrays
 #problem = generate_cluttered_passage_scenario()
 #problem = generate_funnel_trap_scenario(cost_type=:RDProbHybrid, lambda=0.0000001)
 #problem = generate_complex_scenario(cost_type = :RDRisk)
-#problem = get_paper_scenario()
+problem = get_paper_scenario()
 #problem = generate_complex_scenario(cost_type = :RDProbHybrid, lambda=0.0000001, n_unc=15)
 
-problem = get_paper_scenario(cost_type = :RDProbHybrid, lambda=0.01)
+#problem = get_paper_scenario(cost_type = :RDRisk, lambda=0.001)
 
 saveplot = false
 
@@ -23,20 +23,20 @@ saveplot = false
 # --- 2. Define the Planner ---
 planner = RRTStar(
     n_samples = 5000,
-    search_radius_factor = 1.0,
+    search_radius_factor = 0.5,
     cost_steer_threshold = 0.4,
-    #sampler = UniformSampler(goal_bias=0.05),
-    sampler = MahalanobisFrontierSampler(λ_dist=0.05, λ_risk=100.0,goal_bias=0.05),
+    sampler = UniformSampler(goal_bias=0.05),
+    #sampler = MahalanobisFrontierSampler(λ_dist=0.05, λ_risk=100.0,goal_bias=0.05),
     #sampler = DispersedSampler(k=3),
     propagate_cost = true,
     #radius_computer = RiskPlanning.linear_decay_fn,
-    max_neighbors = -1,
+    max_neighbors = 50,
     convergence_log_frequency = -1,
     max_time = 15.0
 )
 ##
 # --- 3. Run the Planner ---
-solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
+@profview solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
     validation_cost_func = generate_funnel_trap_scenario().bvp.cost
@@ -48,7 +48,7 @@ solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
     @info "Generating plot..."
     fig = plot_solution(problem, solution)
 
-    save(plotsdir("funnel_trap_RDMaha.pdf"), fig)
+    #save(plotsdir("default_Risk.pdf"), fig)
     if saveplot
         using CairoMakie
         save_planning_result(
@@ -56,7 +56,7 @@ solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
             scenario_name="complex1", filetype=".png"
         )
     end
-    save(plotsdir("complex2.png"), fig)
+    #save(plotsdir("complex2.png"), fig)
 
     display(fig)
 
