@@ -45,17 +45,9 @@ function risk_density_single(x0::S, xf::S, s::T, obs::UncertainObstacle{N,T}) wh
 
     c < 1e-9 && return zero(T) # Avoid division by zero for zero-length segments (is zero correct here ?)
 
-    integral_term = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
+    val = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
     
-    # 1D integration normalization
-    line_norm = sqrt(2.0 * π * c)
-    
-    # Multivariate Gaussian Normalization (N dimensions)
-    # We remove 1 dimension (handled by line_norm) -> N-1 remaining
-    # Factor is (2π)^((N-1)/2)
-    space_norm = (2.0 * π)^((N - 1) / 2)
-    
-    return integral_term / (line_norm * space_norm * obs.sqrt_det_cov)
+    return val / (sqrt(2.0 * π * c) * obs.sqrt_det_cov)
 end
 
 _cross_section(radius::T, ::Val{2}) where T = radius          # 2D: width
@@ -95,17 +87,8 @@ function risk_density_single(x0::V1, xf::V2, s, obs::UncertainObstacle{N,T}) whe
     # eltype(c) will be ForwardDiff.Dual during AD.
     c < eps(eltype(c)) && return zero(eltype(c)) 
 
-    integral_term = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
-    
-    # 1D integration normalization
-    line_norm = sqrt(2.0 * π * c)
-    
-    # Multivariate Gaussian Normalization (N dimensions)
-    # We remove 1 dimension (handled by line_norm) -> N-1 remaining
-    # Factor is (2π)^((N-1)/2)
-    space_norm = (2.0 * π)^((N - 1) / 2)
-    
-    return integral_term / (line_norm * space_norm * obs.sqrt_det_cov)
+    val = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
+    return val / (sqrt(2.0 * π * c) * obs.sqrt_det_cov)
 end
 
 

@@ -14,7 +14,7 @@ using StaticArrays
 #problem = get_paper_scenario()
 #problem = generate_complex_scenario(cost_type = :RDProbHybrid, lambda=0.0000001, n_unc=15)
 
-problem = get_paper_scenario()
+problem = get_paper_scenario(cost_type = :RDProb)
 
 saveplot = false
 
@@ -36,7 +36,7 @@ planner = RRTStar(
 )
 ##
 # --- 3. Run the Planner ---
-@profview solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
+solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
     validation_cost_func = generate_funnel_trap_scenario().bvp.cost
