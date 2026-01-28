@@ -173,24 +173,52 @@ function find_neighbors_in_range!(results::Vector{Int}, finder::Union{KDTreeFind
 end
 
 # TODO here we can generalize it to N-trees, octotrees should be enough
+# TODO check here cause it seems its the actual bottleneck
 function find_neighbors_in_range!(results::Vector{Int}, finder::QuadtreeFinder{N,T}, state::SVector{N,T}, radius::Real, all_states::AbstractVector) where {N,T}
     empty!(results)
+    
+    # Pre-calculate squared radius to avoid sqrt() inside the leaf check
+    r_sq = T(radius)^2
+    
+    # We still need the ball for the box intersection checks
     query_ball = Ball(state, T(radius))
-    worklist = Cell{Int, N, T}[finder.tree]
-    while !isempty(worklist)
-        cell = pop!(worklist)
-        !intersects(query_ball, cell.boundary) && continue
-        if isleaf(cell)
-            if cell.data != 0 && norm(all_states[cell.data] - state) <= radius
+    
+    # Start recursion from the root
+    _query_recursive!(finder.tree, state, r_sq, query_ball, results, all_states)
+    
+    return
+end
+
+function _query_recursive!(cell, state, r_sq, query_ball, results, all_states)
+    # 1. Pruning Check
+    # If the ball doesn't hit this cell, ignore it and all its children.
+    # Note: intersects() is fast for Ball vs Box.
+    if !intersects(query_ball, cell.boundary)
+        return
+    end
+
+    if isleaf(cell)
+        # 2. Leaf Logic
+        if cell.data != 0
+            # Retrieve state (avoid bounds check with @inbounds if you trust your logic)
+            @inbounds neighbor_state = all_states[cell.data]
+            
+            # Use Squared Distance to avoid sqrt()
+            dist_sq = sum(abs2, neighbor_state - state)
+            
+            if dist_sq <= r_sq
                 push!(results, cell.data)
             end
-        else
-            for child in children(cell)
-                push!(worklist, child)
-            end
+        end
+    else
+        # 3. Internal Node Logic (The bottleneck fix)
+        # RegionTrees.children(cell) returns a StaticArray or Tuple.
+        # Iterating over it is allocation-free.
+        # Calling the function recursively uses the stack, avoiding Vector push! allocations.
+        for child in children(cell)
+            _query_recursive!(child, state, r_sq, query_ball, results, all_states)
         end
     end
-    return
 end
 
 """

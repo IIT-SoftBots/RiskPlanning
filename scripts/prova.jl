@@ -6,15 +6,15 @@ using GLMakie
 using StaticArrays
 
 # --- 1. Define the Planning Problem ---
-#problem = generate_local_minimum_scenario(cost_type = :RDProbHybrid, lambda=0.00000001)
-#problem = generate_local_minimum_scenario()
+#problem = generate_local_minimum_scenario(cost_type = :RDProbHybrid, lambda=0.000000001)
+problem = generate_local_minimum_scenario()
 #problem = generate_cluttered_passage_scenario()
 #problem = generate_funnel_trap_scenario(cost_type=:RDProbHybrid, lambda=0.0000001)
 #problem = generate_complex_scenario(cost_type = :RDRisk)
-problem = get_paper_scenario()
+#problem = get_paper_scenario()
 #problem = generate_complex_scenario(cost_type = :RDProbHybrid, lambda=0.0000001, n_unc=15)
 
-#problem = get_paper_scenario(cost_type = :RDRisk, lambda=0.001)
+#problem = get_paper_scenario(cost_type = :Euclidean)
 
 saveplot = false
 
@@ -36,7 +36,7 @@ planner = RRTStar(
 )
 ##
 # --- 3. Run the Planner ---
-@profview solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
+solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
     validation_cost_func = generate_funnel_trap_scenario().bvp.cost
