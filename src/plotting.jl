@@ -12,6 +12,7 @@ using StaticArrays
 using LinearAlgebra
 using Graphs
 using GeometryBasics
+using ..Geometry: dimension
 
 export plot_solution, plot_scenario!, calculate_figure_size
 

@@ -14,9 +14,9 @@ using StaticArrays
 #problem = get_paper_scenario()
 #problem = generate_complex_scenario(cost_type = :RDProb, n_unc=35)
 
-#problem = get_paper_scenario(cost_type = :RDProb)
+problem = get_paper_scenario(cost_type = :RDProb)
 
-problem = get_simple_3d_scenario(cost_type = :RDProbHybrid, lambda=0.000001)
+#problem = get_simple_3d_scenario()
 
 saveplot = false
 
@@ -24,9 +24,9 @@ saveplot = false
 
 # --- 2. Define the Planner ---
 planner = RRTStar(
-    n_samples = 5000,
-    search_radius_factor = 0.5,
-    cost_steer_threshold = 0.4,
+    n_samples = 10000,
+    search_radius_factor = 0.3,
+    cost_steer_threshold = 0.2,
     sampler = UniformSampler(goal_bias=0.05),
     #sampler = MahalanobisFrontierSampler(λ_dist=0.05, λ_risk=100.0,goal_bias=0.05),
     #sampler = DispersedSampler(k=3),
@@ -38,7 +38,7 @@ planner = RRTStar(
 )
 ##
 # --- 3. Run the Planner ---
-@profview solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
+solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
     validation_cost_func = problem.bvp.cost

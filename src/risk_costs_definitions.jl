@@ -4,6 +4,8 @@ using StaticArrays
 using LinearAlgebra
 using ..Dynamics
 
+using ..Geometry
+
 export UncertainObstacle, EuclideanLength, UncPoly
 export RiskCosts, RDensity, RDProb, RDRisk, RDProbHybrid, CCProb
 export RDSteering, RDProbSteering, RDRiskSteering, HybridSteering, CCProbSteering
@@ -67,6 +69,8 @@ function UncertainObstacle(mean::SVector{N,T}, cov, radius::T=zero(T), severity:
         T(severity)     # 6. severity 
     )
 end
+
+Geometry.dimension(x::UncertainObstacle{N,T}) where {N,T} = N
 
 "A simple cost functional representing Euclidean path length."
 struct EuclideanLength <: CostFunctional end

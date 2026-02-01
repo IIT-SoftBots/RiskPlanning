@@ -85,4 +85,7 @@ export is_successful, get_path, get_path_indices, get_graph, get_states, get_cos
 export get_parent, get_children, get_edge_cost, get_cost_from_parent
 export extract_solution, backtrack_path, find_best_goal_node_cost, recalculate_all_costs!
 
+
+export dimension
+
 end 

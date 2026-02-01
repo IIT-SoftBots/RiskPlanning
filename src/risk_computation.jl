@@ -83,7 +83,7 @@ function risk_density_single(x0::S, xf::S, s::T, obs::UncertainObstacle{N,T}) wh
     # TODO actually I do not really know if this is actually faster
     # 1. Fast Exponential (using SLEEFPirates)
     # The exponent is (b^2 - a*c) / (2*c)
-    exponent_val = (b^2 - a * c) / (2 * c)
+    exponent_val = (b^2/c - a) * 0.5
     exp_term = SLEEFPirates.exp(exponent_val)
 
     # 2. Fast Erf (using custom approx)
@@ -98,6 +98,7 @@ function risk_density_single(x0::S, xf::S, s::T, obs::UncertainObstacle{N,T}) wh
 
     return val / (sqrt( π ) * sqrt_2_c * obs.sqrt_det_cov)
 end
+# TODO this has the wrong normalization for N!=2, it should be sqrt((2*pi)^(N-1)), but actually coding this makes everything slower, find out why
 
 _cross_section(radius::T, ::Val{2}) where T = radius          # 2D: width
 _cross_section(radius::T, ::Val{3}) where T = T(π) * radius^2 # 3D: area
@@ -111,7 +112,6 @@ function (cost::RDProb{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: Abst
     return total_risk
 end
 
-# TODO Same here
 function (cost::RDRisk{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
     total_risk = zero(T)
     for obs in cost.obstacles
@@ -121,7 +121,6 @@ function (cost::RDRisk{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: Abst
     return total_risk
 end
 
-# TODO Same
 function (cost::RDProbHybrid{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
     total_risk = zero(T)
     for obs in cost.obstacles
