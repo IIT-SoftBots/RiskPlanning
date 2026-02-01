@@ -45,7 +45,7 @@ function run_sensitivity_benchmark(;
 
     # --- Fixed "Best" Planner Configuration ---
     sampler_factory = () -> UniformSampler(goal_bias=0.1),
-    finder_factory = make_quadtree_finder,
+    finder_factory = make_ntree_finder,
     planner_defaults::Dict = Dict(
         :propagate_cost => true,
         :max_time => max_time,

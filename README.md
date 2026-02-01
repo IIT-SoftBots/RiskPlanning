@@ -20,7 +20,7 @@ planner = RRTStar(
 
 # 3. Run the planner
 # We must specify a neighbor-finding strategy, like the Quadtree-based one.
-solution = plan!(planner, problem, make_quadtree_finder)
+solution = plan!(planner, problem, make_ntree_finder)
 
 # 4. Summarize and plot the results
 if is_successful(solution)
@@ -39,7 +39,7 @@ The project is organized to separate concerns and facilitate modular development
 -   `src/`: Contains all core source code.
     -   `planners/`: The main RRT* algorithm implementation.
     -   `samplers/`: Sampler implementations (`UniformSampler`, `FrontierSampler`, etc.).
-    -   `finders/`: Neighbor-finding strategies (`KDTreeFinder`, `QuadtreeFinder`).
+    -   `finders/`: Neighbor-finding strategies (`KDTreeFinder`, `NTreeFinder`).
     -   `risk_computation.jl`: The core mathematical formulas for cost functions.
     -   `planning_core.jl`: Defines the abstract interfaces (`AbstractPlanner`, `PlanningProblem`).
     -   `...`: Other core modules for geometry, dynamics, etc.
@@ -66,7 +66,7 @@ The framework is built from the following orthogonal components:
     - `_computation`: Implements the actual mathematical formulas for both the **forward problem** (calculating the cost of a given path) and the **inverse problem** (finding a path segment that corresponds to a given cost budget).
 
 - **`neighbor_finders.jl`**: Provides an abstraction (`NeighborFinder`) for the spatial
-  data structures (e.g., `KDTreeFinder`, `QuadtreeFinder`) used for efficient
+  data structures (e.g., `KDTreeFinder`, `NTreeFinder`) used for efficient
   nearest-neighbor and range queries.
 
 - **`reporting_utils.jl`**: (Optional) Provides utilities for summarizing and

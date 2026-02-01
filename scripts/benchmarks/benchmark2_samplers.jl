@@ -40,7 +40,7 @@ function run_sampler_benchmark(;
     ),
     
     # --- Fixed Parameters for Consistency ---
-    finder_factory = make_quadtree_finder,
+    finder_factory = make_ntree_finder,
     cost_type::Symbol = :RDProbHybrid,
     max_step::Float64 = 0.3,
     

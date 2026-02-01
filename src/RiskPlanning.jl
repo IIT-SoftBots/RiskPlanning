@@ -68,7 +68,7 @@ export RRTStar
 using .CCRRTStarPlanner
 export CCRRTStar
 using .NeighborFinders
-export make_kdtree_finder, make_brute_tree_finder, make_quadtree_finder
+export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder
 using .SamplingUtils
 export UniformSampler, DispersedSampler, FrontierSampler, MahalanobisFrontierSampler, HybridSampler
 export on_node_added!, on_planner_init!
@@ -77,7 +77,7 @@ export on_node_added!, on_planner_init!
 using .Scenarios
 export get_paper_scenario, generate_random_scenario, generate_random_obstacles
 export generate_narrow_passage_scenario, generate_local_minimum_scenario
-export generate_complex_scenario, generate_funnel_trap_scenario, generate_cluttered_passage_scenario
+export generate_complex_scenario, generate_funnel_trap_scenario, generate_cluttered_passage_scenario, get_simple_3d_scenario
 using .Simulation
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
 using .SolutionUtils

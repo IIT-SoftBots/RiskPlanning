@@ -70,7 +70,7 @@ end
 function PlanningCore.plan!(
     planner::CCRRTStar, 
     problem::PlanningProblem{N,T,GS,WS,CC,BVP}, 
-    finder_factory = make_quadtree_finder
+    finder_factory = make_ntree_finder
 ) where {N,T,GS,WS,CC<:ChanceConstraintChecker,BVP} # Constrained to the right checker
 
     start_time = time()

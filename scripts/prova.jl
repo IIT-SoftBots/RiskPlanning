@@ -14,7 +14,9 @@ using StaticArrays
 #problem = get_paper_scenario()
 #problem = generate_complex_scenario(cost_type = :RDProb, n_unc=35)
 
-problem = get_paper_scenario(cost_type = :RDProb)
+#problem = get_paper_scenario(cost_type = :RDProb)
+
+problem = get_simple_3d_scenario(cost_type = :RDProbHybrid, lambda=0.000001)
 
 saveplot = false
 
@@ -36,7 +38,7 @@ planner = RRTStar(
 )
 ##
 # --- 3. Run the Planner ---
-solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
+@profview solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
     validation_cost_func = problem.bvp.cost

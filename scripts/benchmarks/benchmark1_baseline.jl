@@ -36,7 +36,7 @@ function run_paper_reproduction_benchmark(;
     
     # --- Planner Configuration ---
     sampler_factory = () -> UniformSampler(goal_bias=0.05),
-    finder_factory = make_quadtree_finder,
+    finder_factory = make_ntree_finder,
     planner_defaults = Dict(
         :search_radius_factor => 0.4,
         # cost_steer_threshold is for RD-RRT*, not used by others

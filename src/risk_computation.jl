@@ -61,7 +61,6 @@ fast_erf(x::Real) = SpecialFunctions.erf(x)
 
 # TODO we can compute this surely also for cauchy, see gemini answer
 # Probably an internal dispatch on the subfield contained in UncertainObstacle DistributionContext
-# TODO check that we can 
 """
     risk_density_single(x0, xf, s, obs) -> Float64
 
@@ -202,51 +201,6 @@ function (cost::CCProb{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: Abst
         _obstacle_collision_prob(xf, obs, poly)
     end
 end
-
-# --- INVERSE PROBLEM ---
-#=
-"""
-A callable struct (functor) to represent the inverse steering problem 
-in a type-stable way.
-"""
-struct InverseCostProblem{C <: RiskCosts, S <: SVector, T}
-    cost_function::C
-    x0::S
-    xf_dir::S # Pre-calculate the direction vector (xf - x0)
-    max_cost::T
-end
-
-# Make the struct callable, matching the signature needed by the SciML solver.
-# The `_` is for the unused parameters `p`.
-function (p::InverseCostProblem)(s, _)
-    # We solve for s[1], which is the fraction along the direction vector
-    x_new = p.x0 + p.xf_dir * s[1]
-    return p.cost_function(p.x0, x_new) - p.max_cost
-end
-
-
-function inverse_problem(
-    cost::C, 
-    x0::S, 
-    xf::S, 
-    max_cost::T, 
-    guess::T = T(0.9)
-) where {C <: RiskCosts, T, S <: AbstractVector{T}}
-    # The cost is monotonic so halley is fine
-    # Defines the function whose root we want to find: cost(s) - max_cost = 0
-    f = InverseCostProblem(cost, x0, xf - x0, max_cost)
-
-    prob = NonlinearProblem(f, guess) # Start guess s=0.9
-    # TODO maybe here set max iterations and figure out a way to get the last feasible point
-    sol = solve(prob, SimpleHalley(), abstol=1e-6)
-
-    retcode = SciMLBase.successful_retcode(sol.retcode)
-    s_sol = retcode ? sol.u : T(NaN)
-    return T(s_sol)
-end
-=#
-# TODO this could be a functor implementing a maximum number of iterations, but I should check out the optimality and performance side-effects
-
 
 struct InverseCostProblem{C <: RiskCosts, S <: SVector, T}
     cost_function::C

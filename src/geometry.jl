@@ -39,7 +39,8 @@ end
 Base.in(x::SVector, B::Ball) = norm(x - B.c) <= B.r
 Base.rand(B::Ball) = (x = B.c + 2*B.r*(rand(typeof(B.c)) .- 0.5); x in B ? x : rand(B)) # Rejection sampling
 dimension(::Ball{N}) where {N} = N
-area(B::Ball) = 2*pi*B.r^2
+area(B::Ball{2}) = pi*B.r^2
+area(B::Ball{3}) = 4/3*pi*B.r^3
 
 
 """

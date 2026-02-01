@@ -7,9 +7,9 @@ using NearestNeighbors
 using RegionTrees
 using LinearAlgebra
 
-export NeighborFinder, KDTreeFinder, BruteTreeFinder, QuadtreeFinder
+export NeighborFinder, KDTreeFinder, BruteTreeFinder, NTreeFinder
 export update_finder!, find_neighbors_in_range!, find_nearest_neighbor
-export make_kdtree_finder, make_brute_tree_finder, make_quadtree_finder
+export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder
 export rand_dispersed_state
 
 # --- Neighbor Finding Abstraction ---
@@ -50,13 +50,13 @@ BruteTreeFinder(states::AbstractVector{SVector{N,T}}) where {N,T} = BruteTreeFin
 
 
 """
-    QuadtreeFinder(workspace)
+    NTreeFinder(workspace)
 
-A high-performance finder for 2D problems using a Quadtree from `RegionTrees.jl`.
+A high-performance finder for 2D problems using a N-tree from `RegionTrees.jl`.
 It supports efficient incremental updates, making it suitable for planners that add
 nodes one by one without rebuilding the entire structure.
 """
-struct QuadtreeFinder{N,T} <: NeighborFinder{N,T}
+struct NTreeFinder{N,T} <: NeighborFinder{N,T}
     tree::Cell{Int, N, T} # Stores the index of the state
 end
 
@@ -78,16 +78,15 @@ A factory function that creates a `BruteTreeFinder`.
 """
 make_brute_tree_finder(states::AbstractVector{<:SVector}, workspace) = BruteTreeFinder(states)
 
-# TODO here we can generalize it to N-trees, octotrees should be enough
 """
-    make_quadtree_finder(states, workspace) -> QuadtreeFinder
+    make_ntree_finder(states, workspace) -> NTreeFinder
 
-A factory function that creates and populates a `QuadtreeFinder` for 2D problems.
+A factory function that creates and populates a `NTreeFinder` for 2D problems.
 """
-function make_quadtree_finder(states::AbstractVector{SVector{N,T}}, workspace::AxisAlignedBox{N,T}) where {N,T}
+function make_ntree_finder(states::AbstractVector{SVector{N,T}}, workspace::AxisAlignedBox{N,T}) where {N,T}
     # The root cell covers the whole workspace. Data `0` means empty leaf.
     root_cell = Cell(workspace.lo, workspace.hi .- workspace.lo, 0)
-    finder = QuadtreeFinder{N,T}(root_cell)
+    finder = NTreeFinder{N,T}(root_cell)
     # Insert each initial state into the tree.
     for (i, state) in enumerate(states)
         update_finder!(finder, state, i, states)
@@ -102,7 +101,7 @@ end
 
 Updates the finder with a new state.
 - For `KDTreeFinder` and `BruteTreeFinder`, this returns a new finder with a rebuilt tree.
-- For `QuadtreeFinder`, this mutates the tree in-place and returns the same finder.
+- For `NTreeFinder`, this mutates the tree in-place and returns the same finder.
 """
 function update_finder! end # Forward declaration
 
@@ -117,8 +116,7 @@ function update_finder!(finder::BruteTreeFinder, new_state, new_idx, all_states)
 end
 
 # Here we can actually update it
-# TODO here we can generalize it to N-trees, octotrees should be enough 
-function update_finder!(finder::QuadtreeFinder, new_state, new_idx, all_states)
+function update_finder!(finder::NTreeFinder, new_state, new_idx, all_states)
     leaf = findleaf(finder.tree, new_state)
     while leaf.data != 0
         old_idx = leaf.data
@@ -146,8 +144,7 @@ function find_nearest_neighbor(finder::Union{KDTreeFinder, BruteTreeFinder}, sta
     return nn(finder.tree, state)
 end
 
-# TODO here we can generalize it to N-trees, octotrees should be enough
-function find_nearest_neighbor(finder::QuadtreeFinder{N,T}, state::SVector{N,T}, all_states::AbstractVector) where {N,T}
+function find_nearest_neighbor(finder::NTreeFinder{N,T}, state::SVector{N,T}, all_states::AbstractVector) where {N,T}
     isleaf(finder.tree) && finder.tree.data == 0 && return -1, typemax(T)
     best_idx = [-1]
     min_dist_sq = [typemax(T)]
@@ -171,8 +168,7 @@ function find_neighbors_in_range!(results::Vector{Int}, finder::Union{KDTreeFind
     return
 end
 
-# TODO here we can generalize it to N-trees, octotrees should be enough
-function find_neighbors_in_range!(results::Vector{Int}, finder::QuadtreeFinder{N,T}, state::SVector{N,T}, radius::Real, all_states::AbstractVector) where {N,T}
+function find_neighbors_in_range!(results::Vector{Int}, finder::NTreeFinder{N,T}, state::SVector{N,T}, radius::Real, all_states::AbstractVector) where {N,T}
     empty!(results)
     
     # Pre-calculate squared radius to avoid sqrt() inside the leaf check
@@ -239,8 +235,7 @@ function rand_dispersed_state(cc::CollisionChecker, ss::AxisAlignedBox, finder::
 end
 
 
-# --- Internal Quadtree Helpers ---
-# TODO here we can generalize it to N-trees, octotrees should be enough
+# --- Internal N-tree Helpers ---
 function _dist_sq_to_box(p::SVector{N,T}, box::RegionTrees.HyperRectangle{N,T}) where {N,T}
     dist_sq = zero(T)
     @inbounds for i in 1:N

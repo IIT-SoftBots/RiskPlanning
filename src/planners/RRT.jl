@@ -120,13 +120,13 @@ The main entry point for running a motion planner.
 # Arguments
 - `planner`: An instance of an `AbstractPlanner` subtype (e.g., `RRTStar`).
 - `problem`: The `PlanningProblem` to be solved.
-- `finder_factory`: A function that creates a `NeighborFinder`. This allows the user to select the spatial data structure at runtime. Examples: `make_kdtree_finder`, `make_quadtree_finder`.
+- `finder_factory`: A function that creates a `NeighborFinder`. This allows the user to select the spatial data structure at runtime. Examples: `make_kdtree_finder`, `make_ntree_finder`.
 """
 
 function PlanningCore.plan!(
     planner::RRTStar, 
     problem::PlanningProblem{N,T,GS,WS,CC,BVP}, 
-    finder_factory = make_quadtree_finder
+    finder_factory = make_ntree_finder
 ) where {N,T,GS,WS,CC,BVP}
 
     start_time = time() # Start the timer
@@ -206,7 +206,7 @@ function PlanningCore.plan!(
                 state.finder,
                 x_new,
                 euclidean_search_radius,
-                view(state.states, 1:state.node_count) # Pass states for Quadtree
+                view(state.states, 1:state.node_count) # Pass states for N-tree
             )
 
             if planner.max_neighbors > 0 && length(candidate_indices_buffer) > planner.max_neighbors
@@ -290,7 +290,7 @@ function add_node!(state::RRTStarState, new_state, parent_idx, cost_to_come)
     add_vertex!(state.graph)
     add_edge!(state.graph, parent_idx, new_idx)
 
-    # Update the finder. This mutates Quadtree or rebuilds KDTree/BruteTree.
+    # Update the finder. This mutates N-tree or rebuilds KDTree/BruteTree.
     state.finder = update_finder!(state.finder, new_state, new_idx, state.states)
 
     return new_idx

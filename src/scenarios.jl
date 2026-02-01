@@ -14,8 +14,10 @@ using IterTools
 export get_paper_scenario, generate_random_scenario
 export generate_narrow_passage_scenario, generate_local_minimum_scenario
 export generate_complex_scenario, generate_funnel_trap_scenario, generate_cluttered_passage_scenario
+export get_simple_3d_scenario
 
 
+# TODO this file is pretty ugly
 
 _get_bounding_ball(b::Ball) = b
 _get_bounding_ball(b::AxisAlignedBox) = Ball((b.lo + b.hi) / 2, norm(b.hi - b.lo) / 2)
@@ -90,7 +92,7 @@ covariances = SMatrix{dim,dim,T}[cov1, cov2, cov3, cov4, cov5, cov6]
         RDRiskSteering(static_obst, T(max_step))
     elseif cost_type == :RDProbHybrid # NEW CASE
         HybridSteering(static_obst, T(lambda), T(max_step))
-    else # Fallback to Euclidean #TODO Hybrid
+    else # Fallback to Euclidean 
         SteeringBVP(SingleIntegratorDynamics{2}(), EuclideanLength(), BoundedControlNorm(max_step))
     end
 
@@ -351,7 +353,7 @@ function generate_complex_scenario(
         RDRiskSteering(static_unc_obstacles, T(max_step))
     elseif cost_type == :RDProbHybrid # NEW CASE
         HybridSteering(static_unc_obstacles, T(lambda), T(max_step))
-    else # Fallback to Euclidean #TODO Hybrid
+    else # Fallback to Euclidean 
         SteeringBVP(SingleIntegratorDynamics{2}(), EuclideanLength(), BoundedControlNorm(max_step))
     end
 
@@ -388,7 +390,7 @@ function generate_narrow_passage_scenario(;
         RDRiskSteering(unc_obstacles, T(max_step))
     elseif cost_type == :RDProbHybrid # NEW CASE
         HybridSteering(unc_obstacles, T(lambda), T(max_step))
-    else # Fallback to Euclidean #TODO Hybrid
+    else # Fallback to Euclidean
         SteeringBVP(SingleIntegratorDynamics{2}(), EuclideanLength(), BoundedControlNorm(max_step))
     end
 
@@ -446,7 +448,7 @@ function generate_local_minimum_scenario(;
         RDRiskSteering(unc_obstacles, T(max_step))
     elseif cost_type == :RDProbHybrid # NEW CASE
         HybridSteering(unc_obstacles, T(lambda), T(max_step))
-    else # Fallback to Euclidean #TODO Hybrid
+    else # Fallback to Euclidean 
         SteeringBVP(SingleIntegratorDynamics{2}(), EuclideanLength(), BoundedControlNorm(max_step))
     end
 
@@ -516,7 +518,7 @@ function generate_funnel_trap_scenario(;
         RDRiskSteering(unc_obstacles, T(max_step))
     elseif cost_type == :RDProbHybrid # NEW CASE
         HybridSteering(unc_obstacles, T(lambda), T(max_step))
-    else # Fallback to Euclidean #TODO Hybrid
+    else # Fallback to Euclidean 
         SteeringBVP(SingleIntegratorDynamics{2}(), EuclideanLength(), BoundedControlNorm(max_step))
     end
 
@@ -571,8 +573,81 @@ function generate_cluttered_passage_scenario(;
         RDRiskSteering(static_unc_obstacles, T(max_step))
     elseif cost_type == :RDProbHybrid # NEW CASE
         HybridSteering(static_unc_obstacles, T(lambda), T(max_step))
-    else # Fallback to Euclidean #TODO Hybrid
+    else 
         SteeringBVP(SingleIntegratorDynamics{2}(), EuclideanLength(), BoundedControlNorm(max_step))
+    end
+
+    return PlanningProblem(start_state, goal, workspace, checker, bvp)
+end
+
+
+function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e-6)
+    N = 3
+    T = Float64
+    
+    # 1. Workspace: A 10x10x10 cube
+    workspace = AxisAlignedBox(SVector{N,T}(0,0,0), SVector{N,T}(10,10,10))
+    
+    # 2. Start and Goal (Opposite corners)
+    start_state = SVector{N,T}(1.0, 1.0, 1.0)
+    goal_state  = SVector{N,T}(9.0, 9.0, 9.0)
+    goal = GoalState(goal_state, 0.5)
+
+    # 3. Deterministic Obstacles (Blocks in the way)
+    det_obstacles = [
+        # A large floor block forcing the robot to fly up
+        AxisAlignedBox(SVector(3.0, 3.0, 0.0), SVector(7.0, 7.0, 4.0)),
+        # A sphere floating near the goal
+        Ball(SVector(8.0, 8.0, 6.0), 1.0)
+    ]
+    
+    # 4. Uncertain Obstacles (Risky clouds)
+    # Define a risky region that blocks the "over the top" route slightly
+    mean1 = SVector(5.0, 5.0, 6.0)
+    # 3x3 Covariance Matrix (diagonal for simplicity, ellipsoidal shape)
+    cov1  = SMatrix{3,3,T}(
+        0.5, 0.0, 0.0,
+        0.0, 0.5, 0.0,
+        0.0, 0.0, 0.2
+    )
+    obs1 = UncertainObstacle(mean1, cov1, 0.5, 2.0) # radius=0.5, severity=2.0
+
+    unc_obstacles = [obs1]
+
+    # 5. Setup Collision Checker and Cost Function
+    # (Note: For visualization logic, we usually put unc obstacles in the cost function 
+    # and determinstic ones in the checker, though RDProb handles uncertains as "soft" costs)
+    
+    if cost_type == :RDProb
+        # Pure Euclidean checker for deterministic obstacles
+        checker = CollisionChecker(det_obstacles)
+        
+        # Risk cost for uncertain obstacles
+        static_obst = SVector{1, UncertainObstacle{N,T}}(unc_obstacles)
+        bvp = RDProbSteering(static_obst, T(max_step))
+    elseif cost_type == :RDRisk
+
+        checker = CollisionChecker(det_obstacles)
+        
+        # Risk cost for uncertain obstacles
+        static_obst = SVector{1, UncertainObstacle{N,T}}(unc_obstacles)
+        bvp = RDRiskSteering(static_obst, T(max_step))
+    elseif cost_type == :RDProbHybrid 
+
+        checker = CollisionChecker(det_obstacles)
+        
+        # Risk cost for uncertain obstacles
+        static_obst = SVector{1, UncertainObstacle{N,T}}(unc_obstacles)
+        bvp = HybridSteering(static_obst, T(lambda), T(max_step))
+    else # Fallback to Standard RRT* (Treat uncertains as deterministic balls)
+        extra_balls = [Ball(o.mean, o.radius) for o in unc_obstacles]
+        checker = CollisionChecker(vcat(det_obstacles, extra_balls))
+        
+        bvp = SteeringBVP(
+            SingleIntegratorDynamics{3}(), 
+            EuclideanLength(), 
+            BoundedControlNorm(T(max_step))
+        )
     end
 
     return PlanningProblem(start_state, goal, workspace, checker, bvp)
