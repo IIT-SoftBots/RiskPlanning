@@ -12,7 +12,7 @@ using StaticArrays
 #problem = generate_funnel_trap_scenario(cost_type=:RDProbHybrid, lambda=0.0000001)
 #problem = generate_complex_scenario(cost_type = :RDRisk)
 #problem = get_paper_scenario()
-#problem = generate_complex_scenario(cost_type = :RDProbHybrid, lambda=0.0000001, n_unc=15)
+#problem = generate_complex_scenario(cost_type = :RDProb, n_unc=35)
 
 problem = get_paper_scenario(cost_type = :RDProb)
 
@@ -22,15 +22,15 @@ saveplot = false
 
 # --- 2. Define the Planner ---
 planner = RRTStar(
-    n_samples = 10000,
+    n_samples = 5000,
     search_radius_factor = 0.5,
     cost_steer_threshold = 0.4,
     sampler = UniformSampler(goal_bias=0.05),
     #sampler = MahalanobisFrontierSampler(λ_dist=0.05, λ_risk=100.0,goal_bias=0.05),
     #sampler = DispersedSampler(k=3),
     propagate_cost = true,
-    radius_computer = RiskPlanning.linear_decay_fn,
-    max_neighbors = 50,
+    #radius_computer = RiskPlanning.linear_decay_fn,
+    max_neighbors = -1,
     convergence_log_frequency = -1,
     max_time = 15.0
 )
@@ -39,12 +39,14 @@ planner = RRTStar(
 solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
-    validation_cost_func = generate_funnel_trap_scenario().bvp.cost
+    validation_cost_func = problem.bvp.cost
     @info "Flag: $(solution.status). Cost: $(solution.cost). Planning time: $(solution.planning_time)s"
 
     summarize_solution(solution, problem, planner)
     mc_probs = run_monte_carlo_validation(solution, validation_cost_func; n_samples=5000)
     rd_prob_estimation = evaluate_path_cost(solution.path, validation_cost_func)
+
+##
     @info "Generating plot..."
     fig = plot_solution(problem, solution)
 
@@ -58,6 +60,6 @@ solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
     end
     #save(plotsdir("complex2.png"), fig)
 
-    display(fig)
+    display(GLMakie.Screen(),fig)
 
 

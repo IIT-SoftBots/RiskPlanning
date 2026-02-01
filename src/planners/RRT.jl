@@ -302,6 +302,12 @@ function choose_best_parent(state, x_new, nearest_idx, candidates, bvp, checker)
     min_cost_to_new = state.costs[nearest_idx] + bvp(state.states[nearest_idx], x_new)
 
     for idx in candidates
+        # If the neighbor's cost-to-come is already worse than the best total cost found so far,
+        # even a zero-cost edge wouldn't make it the best parent. Skip the BVP.
+        if state.costs[idx] >= min_cost_to_new
+            continue
+        end
+
         cost_from_neighbor = bvp(state.states[idx], x_new)
 
         if is_free_motion(checker, state.states[idx], x_new) && (state.costs[idx] + cost_from_neighbor < min_cost_to_new)
