@@ -91,11 +91,12 @@ function is_probabilistically_feasible(checker::ChanceConstraintChecker, x_mean:
         return false
     end
 
+    # TODO this assumes gaussianity, but it's not a problem of mine lmao
     # 2. Sum violation probabilities for uncertain obstacles using Boole's inequality
     total_collision_prob_bound = 0.0
     for obs in checker.uncertain_obstacles
         # Combined covariance of the relative position (robot - obstacle)
-        P_relative = obs.covariance
+        P_relative = get_shape_matrix(obs)
         # Mean of the relative position
         μ_relative = obs.mean - x_mean
         norm_μ_relative = norm(μ_relative)

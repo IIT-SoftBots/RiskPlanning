@@ -373,4 +373,4 @@ function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candi
 end
 
 
-end # module RRTPlanner
+end

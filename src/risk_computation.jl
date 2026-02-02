@@ -59,51 +59,207 @@ end
 fast_erf(x::Real) = SpecialFunctions.erf(x)
 
 
-# TODO we can compute this surely also for cauchy, see gemini answer
-# Probably an internal dispatch on the subfield contained in UncertainObstacle DistributionContext
+"""
+    _get_rd_quadratic_coeffs(x0, xf, s, mean, inv_shape_mat) -> (d, a, b, c)
+
+Internal helper to compute the common quadratic form coefficients for risk density.
+Calculates terms derived from `(x(t) - μ)' Σ⁻¹ (x(t) - μ)`.
+"""
+function _get_rd_quadratic_coeffs(x0::S, xf::S, s::T, mean::S, inv_shape_mat::M) where {T, S <: AbstractVector{T}, M <: AbstractMatrix{T}}
+    d = ((xf - x0) * s) ::S
+    diff = x0 - mean ::S
+    
+    # These return scalars
+    a = (diff' * inv_shape_mat * diff) ::T
+    b = (diff' * inv_shape_mat * d)   ::T
+    c = (d' * inv_shape_mat * d)  ::T
+    
+    return d, a, b, c
+end
+
+# For Dual numbers
+function _get_rd_quadratic_coeffs(x0::AbstractVector, xf::AbstractVector, s::T, mean::AbstractVector, inv_shape_mat::M) where {T, M <: AbstractMatrix{T}}
+    d = (xf - x0) * s
+    diff = x0 - mean
+    
+    # These return scalars
+    a = diff' * inv_shape_mat * diff
+    b = diff' * inv_shape_mat * d
+    c = d' * inv_shape_mat * d
+    
+    return d, a, b, c
+end
+
+function _get_normalization_coeffs(ctx::GaussianContext{2,T}) where {T}
+
+    pinorm = sqrt(T(pi))
+    twonorm = T(1)
+
+    return pinorm, twonorm
+end
+
+_get_normalization_coeffs(ctx::GaussianContext{3,T}) where {T} = (T(pi), sqrt(T(2)))
+
+_get_normalization_coeffs(ctx::GaussianContext{N,T}) where {T, N} = (sqrt(T(pi)^(N-1)), sqrt(T(2)^(N-2)))
+
 """
     risk_density_single(x0, xf, s, obs) -> Float64
 
-Implements the closed-form solution for the risk density functional for a single
-obstacle along a straight line segment, as per Equation 25 in the paper.
+Barrier function that delegates to specific implementations based on the distribution context.
+Arguments are loosely typed (AbstractVector) to allow passing both SVectors and Dual-number vectors (for AD).
 """
-function risk_density_single(x0::S, xf::S, s::T, obs::UncertainObstacle{N,T}) where {N,T,S <: AbstractVector{T}}
-    
-    # We are putting type assertions here because the compiler gets confused if this gets called too many times
-    
-    d = ((xf - x0) * s)   ::S
-    a = ((x0 - obs.mean)' * obs.covariance_inv * (x0 - obs.mean)) ::T
-    b = ((x0 - obs.mean)' * obs.covariance_inv * d)   ::T
-    c = (d' * obs.covariance_inv * d)   ::T 
+function risk_density_single(
+    x0::V1, 
+    xf::V2, 
+    s::T, 
+    obs::UncertainObstacle{N,T,C}
+) where {N, T, C, V1 <: AbstractVector{T}, V2 <: AbstractVector{T}}
+    return _compute_risk_density(obs.context, x0, xf, s, obs.mean)
+end
 
-    c < 1e-9 && return zero(T) # Avoid division by zero for zero-length segments (is zero correct here ?)
+# --- Gaussian: Optimized Implementation (Float64 only) ---
+# This path uses SLEEFPirates and fast_erf for maximum performance during planning.
+function _compute_risk_density(
+    ctx::GaussianContext, 
+    x0::S, 
+    xf::S, 
+    s::T, 
+    mean::S
+)  where {T, S <: AbstractVector{T}}
+    d, a, b, c = _get_rd_quadratic_coeffs(x0, xf, s, mean, ctx.covariance_inv)
 
-    sqrt_2_c = sqrt(2 * c)
+    sqrt_2_c = sqrt(2 * c) # TODO should add eps to not divide by 0
     inv_sqrt_2_c = 1.0 / sqrt_2_c
-    # TODO actually I do not really know if this is actually faster
-    # 1. Fast Exponential (using SLEEFPirates)
-    # The exponent is (b^2 - a*c) / (2*c)
+    
+    # This is ugly to look at but should generalize and minimize dispatch
+    pinorm, twonorm = _get_normalization_coeffs(ctx)
+
+    # Fast Exponential
     exponent_val = (b^2/c - a) * 0.5
     exp_term = SLEEFPirates.exp(exponent_val)
 
-    # 2. Fast Erf (using custom approx)
-    # erf((b+c)/sqrt(2c)) - erf(b/sqrt(2c))
+    # Fast Erf
     val_erf1 = (b + c) * inv_sqrt_2_c
     val_erf2 = b * inv_sqrt_2_c
-    
-    # Use the approximation defined above
     erf_term = fast_erf(val_erf1) - fast_erf(val_erf2)
     
     val = norm(d) * exp_term * erf_term
 
-    return val / (sqrt( π ) * sqrt_2_c * obs.sqrt_det_cov)
+    return val / (pinorm * twonorm * sqrt_2_c * ctx.sqrt_det_cov)
 end
-# TODO this has the wrong normalization for N!=2, it should be sqrt((2*pi)^(N-1)), but actually coding this makes everything slower, find out why
+
+# --- Gaussian: Generic / AD Implementation ---
+# This path uses standard exp/erf to support ForwardDiff.Dual types.
+# TODO this probably is not useful anymore and we can pass directly through the subfunction
+function _compute_risk_density(
+    ctx::GaussianContext, 
+    x0::AbstractVector, 
+    xf::AbstractVector, 
+    s::T, 
+    mean::AbstractVector
+) where {T}
+    d, a, b, c = _get_rd_quadratic_coeffs(x0, xf, s, mean, ctx.covariance_inv)
+
+    # Standard math functions
+    # TODO should add eps to not divide by 0 in fractions
+    val = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
+    
+    return val / (sqrt(2.0 * π * c) * ctx.sqrt_det_cov)
+end
+
+# TODO check this
+# --- Cauchy Implementation N=2 ---
+# PDF ∝ (1 + x'Σ⁻¹x)^(-3/2). Integral is algebraic.
+function _compute_risk_density(
+    ctx::CauchyContext{2,T}, 
+    x0::AbstractVector, 
+    xf::AbstractVector, 
+    s::T, 
+    mean::AbstractVector
+) where {T}
+    d, a, b, c = _get_rd_quadratic_coeffs(x0, xf, s, mean, ctx.sigma_inv)
+
+    # K is proportional to the discriminant. K > 0 is guaranteed if Σ is PD.
+    K = c * (a + 1) - b^2
+    
+    if abs(K) < 1e-12
+        return zero(T)
+    end
+
+    # Primitive P(s) = (cs + b) / (K * sqrt(cs^2 + 2bs + a + 1))
+    
+    # Evaluate at s=1
+    numer_1 = c + b
+    denom_sqrt_1 = sqrt(c + 2*b + a + 1)
+    term1 = numer_1 / (K * denom_sqrt_1)
+
+    # Evaluate at s=0
+    numer_0 = b
+    denom_sqrt_0 = sqrt(a + 1)
+    term0 = numer_0 / (K * denom_sqrt_0)
+    
+    integral_val = term1 - term0
+    
+    # 2D Normalization: r_d = (L / (π * sqrt(|Σ|))) * Integral
+    L = norm(d)
+    return (L / (T(π) * ctx.sqrt_det)) * integral_val
+end
+
+# --- Cauchy Implementation N=3 ---
+# PDF ∝ (1 + x'Σ⁻¹x)^(-2). Integral involves arctan.
+function _compute_risk_density(
+    ctx::CauchyContext{3,T}, 
+    x0::AbstractVector, 
+    xf::AbstractVector, 
+    s::T, 
+    mean::AbstractVector
+) where {T}
+    d, a, b, c = _get_rd_quadratic_coeffs(x0, xf, s, mean, ctx.sigma_inv)
+
+    K = c * (a + 1) - b^2
+
+    if abs(K) < 1e-12
+        return zero(T)
+    end
+
+    sqrt_K = sqrt(K)
+    
+    # Primitive P(s) = (cs + b)/(2K * Q(s)) + (c)/(2K * sqrt(K)) * arctan((cs+b)/sqrt(K))
+    # where Q(s) = cs^2 + 2bs + a + 1
+    
+    # --- Term 1: Rational Part ---
+    # s = 1
+    Q1 = c + 2*b + a + 1
+    rat1 = (c + b) / (2 * K * Q1)
+    
+    # s = 0
+    Q0 = a + 1
+    rat0 = b / (2 * K * Q0)
+    
+    # --- Term 2: Arctan Part ---
+    # Precompute factor
+    atan_factor = c / (2 * K * sqrt_K)
+    
+    # s = 1
+    atan1 = atan((c + b) / sqrt_K)
+    
+    # s = 0
+    atan0 = atan(b / sqrt_K)
+    
+    integral_val = (rat1 - rat0) + atan_factor * (atan1 - atan0)
+
+    # 3D Normalization: r_d = (2L / (π^2 * sqrt(|Σ|))) * Integral
+    # Note the factor 2/π^2 derived from Γ(2)/(Γ(1/2) * π^(3/2)) * 2 (Risk Density definition)
+    L = norm(d)
+    return (2 * L / (T(π)^2 * ctx.sqrt_det)) * integral_val
+end
+
+
 
 _cross_section(radius::T, ::Val{2}) where T = radius          # 2D: width
 _cross_section(radius::T, ::Val{3}) where T = T(π) * radius^2 # 3D: area
 
-function (cost::RDProb{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
+function (cost::RDProb{N_OBS, N, T, C})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}, C}
     total_risk = zero(T)
     for obs in cost.obstacles
         r = risk_density_single(x0, xf, one(T), obs)
@@ -112,7 +268,7 @@ function (cost::RDProb{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: Abst
     return total_risk
 end
 
-function (cost::RDRisk{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
+function (cost::RDRisk{N_OBS, N, T, C})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}, C}
     total_risk = zero(T)
     for obs in cost.obstacles
         r = risk_density_single(x0, xf, one(T), obs)
@@ -121,7 +277,7 @@ function (cost::RDRisk{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: Abst
     return total_risk
 end
 
-function (cost::RDProbHybrid{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
+function (cost::RDProbHybrid{N_OBS, N, T, C})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}, C}
     total_risk = zero(T)
     for obs in cost.obstacles
         r = risk_density_single(x0, xf, one(T), obs)
@@ -130,27 +286,9 @@ function (cost::RDProbHybrid{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <
     return total_risk + cost.λ * norm(x0 - xf)
 end
 
-# For derivative aka Dual Number TODO this is very ugly but it keeps the code type stable even with very deep stacks. Maybe there could be a better option dunno
-function risk_density_single(x0::V1, xf::V2, s, obs::UncertainObstacle{N,T}) where {N,T,V1<:AbstractVector,V2<:AbstractVector}
-    
-    # Let Julia's type promotion system handle the Dual numbers.
-    d = (xf - x0) * s
-    a = (x0 - obs.mean)' * obs.covariance_inv * (x0 - obs.mean)
-    b = (x0 - obs.mean)' * obs.covariance_inv * d
-    c = d' * obs.covariance_inv * d
-
-    # Use a small epsilon based on the computation type to avoid division by zero.
-    # eltype(c) will be ForwardDiff.Dual during AD.
-    c < eps(eltype(c)) && return zero(eltype(c)) 
-
-    val = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
-    return val / (sqrt(2.0 * π * c) * obs.sqrt_det_cov)
-end
-
-
 ## AD methods for Duals (ForwardDiff IIRC) (the only thing that is changed is V1 V2 type templating)
 # Again for derivative
-function (cost::RDProb{N_OBS, N, T})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector}
+function (cost::RDProb{N_OBS, N, T, C})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector, C}
     total_risk = zero(T)
     for obs in cost.obstacles
         r = risk_density_single(x0, xf, one(T), obs)
@@ -160,7 +298,7 @@ function (cost::RDProb{N_OBS, N, T})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:Abs
 end
 
 # For derivative
-function (cost::RDRisk{N_OBS, N, T})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector}
+function (cost::RDRisk{N_OBS, N, T, C})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector, C}
     total_risk = zero(T)
     for obs in cost.obstacles
         r = risk_density_single(x0, xf, one(T), obs)
@@ -170,7 +308,7 @@ function (cost::RDRisk{N_OBS, N, T})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:Abs
 end
 
 # For derivative
-function (cost::RDProbHybrid{N_OBS, N, T})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector}
+function (cost::RDProbHybrid{N_OBS, N, T, C})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector, C}
     total_risk = zero(T)
     for obs in cost.obstacles
         r = risk_density_single(x0, xf, one(T), obs)
@@ -195,7 +333,7 @@ function _obstacle_collision_prob(xf::S, obs::UncertainObstacle{N,T}, poly::UncP
     end
 end
 
-function (cost::CCProb{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}}
+function (cost::CCProb{N_OBS, N, T, C})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}, C}
     return mapreduce(+, zip(cost.obstacles, cost.polytopes)) do (obs, poly)
         _obstacle_collision_prob(xf, obs, poly)
     end

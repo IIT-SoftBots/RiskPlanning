@@ -87,5 +87,8 @@ export extract_solution, backtrack_path, find_best_goal_node_cost, recalculate_a
 
 
 export dimension
+export get_shape_matrix
+export AbstractDistributionContext, GaussianContext, CauchyContext
+
 
 end 

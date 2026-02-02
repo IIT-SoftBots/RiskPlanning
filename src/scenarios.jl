@@ -17,7 +17,8 @@ export generate_complex_scenario, generate_funnel_trap_scenario, generate_clutte
 export get_simple_3d_scenario
 
 
-# TODO this file is pretty ugly
+# TODO this file is a mess, but w/e, function here get called just at the setup phase
+# TODO for now the gaussian kw is just estetics, make it actually choose something
 
 _get_bounding_ball(b::Ball) = b
 _get_bounding_ball(b::AxisAlignedBox) = Ball((b.lo + b.hi) / 2, norm(b.hi - b.lo) / 2)
@@ -29,9 +30,10 @@ _get_bounding_ball(b::AxisAlignedBox) = Ball((b.lo + b.hi) / 2, norm(b.hi - b.lo
 Constructs the specific planning problem described in the RD-RRT* paper,
 with hardcoded obstacle locations and parameters, using the new `UncertainObstacle` struct.
 """
-function get_paper_scenario(; cost_type=:RDProb, max_step=0.3, sev_case=1, lambda=0.01, inflation=1.0)
+function get_paper_scenario(; cost_type=:RDProb, max_step=0.3, sev_case=1, lambda=0.01, inflation=1.0, dist_type=:gaussian)
     dim = 2
     T = Float64
+    C = (dist_type == :gaussian) ? GaussianContext{2,T} : CauchyContext{2,T}
     workspace = AxisAlignedBox(SVector{dim,T}(0.0, 0.0), SVector{dim,T}(8.5, 5.0))
     start_state = SVector{dim,T}(1.0, 4.0)
     goal_state = SVector{dim,T}(8.0, 2.0)
@@ -49,16 +51,15 @@ function get_paper_scenario(; cost_type=:RDProb, max_step=0.3, sev_case=1, lambd
         SVector(4.0, 4.5), SVector(0.75, 2.5), SVector(5.9, 2.1),
         SVector(2.7, 1.6), SVector(7.6, 4.5), SVector(7.15, 2.5)
     ]
-# --- FIX: Ensure all elements are concretely typed SMatrix before creating the vector ---
-cov1 = SMatrix{2,2,T}(0.175, -0.082, -0.082, 0.134)
-cov2 = SMatrix{2,2,T}(0.059, -0.004, -0.004, 0.052) * 8 # Multiplication happens here
-cov3 = SMatrix{2,2,T}(0.7, 0.0, 0.0, 0.15)
-cov4 = SMatrix{2,2,T}(0.090, 0.002, 0.002, 0.101) * 2.5 # And here
-cov5 = SMatrix{2,2,T}(0.141, -0.059, -0.059, 0.157)
-cov6 = SMatrix{2,2,T}(0.107, 0.048, 0.048, 0.221)
+    # --- Ensure all elements are concretely typed SMatrix before creating the vector ---
+    cov1 = SMatrix{2,2,T}(0.175, -0.082, -0.082, 0.134)
+    cov2 = SMatrix{2,2,T}(0.059, -0.004, -0.004, 0.052) * 8 # Multiplication happens here
+    cov3 = SMatrix{2,2,T}(0.7, 0.0, 0.0, 0.15)
+    cov4 = SMatrix{2,2,T}(0.090, 0.002, 0.002, 0.101) * 2.5 # And here
+    cov5 = SMatrix{2,2,T}(0.141, -0.059, -0.059, 0.157)
+    cov6 = SMatrix{2,2,T}(0.107, 0.048, 0.048, 0.221)
 
-# Now, the array is constructed from variables of the *same concrete type*.
-covariances = SMatrix{dim,dim,T}[cov1, cov2, cov3, cov4, cov5, cov6]
+    covariances = SMatrix{dim,dim,T}[cov1, cov2, cov3, cov4, cov5, cov6]
     radii = [0.2, 0.35, 0.17, 0.27, 0.1, 0.15] .* inflation
     severities1 = [2.1, 0.1, 5.0, 3.5, 2.5, 2.5]
     severities2 = [0.35, 5.0, 0.01, 0.27, 2.6, 1.5]
@@ -68,7 +69,7 @@ covariances = SMatrix{dim,dim,T}[cov1, cov2, cov3, cov4, cov5, cov6]
 
     # Create the vector of UncertainObstacle structs
     unc_obstacles = [
-        UncertainObstacle(means[i], covariances[i], radii[i], severities[i])
+        UncertainObstacle(means[i], covariances[i], radii[i], severities[i]; dist_type = dist_type)
         for i in eachindex(means)
     ]
 
@@ -79,10 +80,10 @@ covariances = SMatrix{dim,dim,T}[cov1, cov2, cov3, cov4, cov5, cov6]
         new_det_obstacles = [Ball(o.mean, o.radius) for o in unc_obstacles]
         all_det_obstacles = vcat(det_obstacles, new_det_obstacles)
         checker = CollisionChecker(all_det_obstacles)
-        static_obst = SVector{0, UncertainObstacle{2, T}}()
+        static_obst = SVector{0, UncertainObstacle{2, T, C}}()
     else
         checker = CollisionChecker(det_obstacles)
-        static_obst = SVector{6, UncertainObstacle{2, T}}(unc_obstacles)
+        static_obst = SVector{6, UncertainObstacle{2, T, C}}(unc_obstacles)
     end
     
     # Create the BVP based on the desired cost type
@@ -90,7 +91,7 @@ covariances = SMatrix{dim,dim,T}[cov1, cov2, cov3, cov4, cov5, cov6]
         RDProbSteering(static_obst, T(max_step))
     elseif cost_type == :RDRisk
         RDRiskSteering(static_obst, T(max_step))
-    elseif cost_type == :RDProbHybrid # NEW CASE
+    elseif cost_type == :RDProbHybrid 
         HybridSteering(static_obst, T(lambda), T(max_step))
     else # Fallback to Euclidean 
         SteeringBVP(SingleIntegratorDynamics{2}(), EuclideanLength(), BoundedControlNorm(max_step))
@@ -119,11 +120,12 @@ function generate_random_obstacles(
     unc_radius_range=(0.1, 0.4),
     unc_severity_range=(1.0, 5.0),
     unc_covariance_scale=0.1,
-    inflation=1.0
+    inflation=1.0,
+    dist_type=:gaussian
 ) where {N,T}
 
     all_obstacles = Vector{SimpleConvexSet}(existing_obstacles)
-    
+    C = (dist_type == :gaussian) ? GaussianContext{N,T} : CauchyContext{N,T}
     det_obstacles_generated = SimpleConvexSet[]
     
     # Generate deterministic obstacles (using Balls for simplicity in random generation)
@@ -143,7 +145,7 @@ function generate_random_obstacles(
         end
     end
 
-    unc_obstacles_generated = UncertainObstacle{N,T}[]
+    unc_obstacles_generated = UncertainObstacle{N,T,C}[]
     for _ in 1:n_unc
          for attempt in 1:200
             radius = (rand() * (unc_radius_range[2] - unc_radius_range[1]) + unc_radius_range[1]) * inflation
@@ -157,7 +159,7 @@ function generate_random_obstacles(
                 cov = A' * A * unc_covariance_scale
                 sev = rand() * (unc_severity_range[2] - unc_severity_range[1]) + unc_severity_range[1]
                 
-                push!(unc_obstacles_generated, UncertainObstacle(center, cov, radius, sev))
+                push!(unc_obstacles_generated, UncertainObstacle(center, cov, radius, sev; dist_type=dist_type))
                 push!(all_obstacles, new_obs_ball) # Add to list for subsequent checks
                 break
             end
@@ -179,10 +181,12 @@ function generate_random_scenario(
     cost_type=:RDProb, # :RDProb, :RDRisk, etc.
     max_step=0.5,
     inflation=1.0,
+    dist_type=:gaussian,
     kwargs...
 ) where {N,T}
     
     det_obstacles, unc_obstacles_gen = generate_random_obstacles(n_det, n_unc, workspace; inflation=inflation, kwargs...)
+    C = (dist_type == :gaussian) ? GaussianContext{N,T} : CauchyContext{N,T}
 
     is_euclidean = cost_type != :RDProb && cost_type != :RDRisk
 
@@ -191,7 +195,7 @@ function generate_random_scenario(
         new_det_obstacles = [Ball(o.mean, o.radius) for o in unc_obstacles_gen]
         all_det_obstacles = vcat(det_obstacles, new_det_obstacles)
         checker = CollisionChecker(all_det_obstacles)
-        unc_obstacles = []
+        unc_obstacles = SVector{0, UncertainObstacle{N, T, C}}()
     else
         checker = CollisionChecker(det_obstacles)
         unc_obstacles = unc_obstacles_gen
@@ -250,11 +254,12 @@ function generate_complex_scenario(
     cost_type = :RDProb,
     max_step = 0.4,
     lambda = 0.01,
-    inflation = 1.0
+    inflation = 1.0,
+    dist_type=:gaussian
 ) where {N,T}
     
     all_det_obstacles = SimpleConvexSet[]
-
+    C = (dist_type == :gaussian) ? GaussianContext{N,T} : CauchyContext{N,T}
     # --- Generate Deterministic Obstacles (Boxes first, as they are less flexible) ---
     for _ in 1:n_boxes
         for attempt in 1:100 # Try 100 times to place an obstacle
@@ -289,7 +294,7 @@ function generate_complex_scenario(
     end
 
     # --- Generate Uncertain Obstacles ---
-    unc_obstacles_vec = UncertainObstacle{N,T}[]
+    unc_obstacles_vec = UncertainObstacle{N,T,C}[]
     # For checking overlaps, we'll use bounding balls for all deterministic obstacles
     bounding_balls_for_check = [_get_bounding_ball(obs) for obs in all_det_obstacles]
 
@@ -304,8 +309,7 @@ function generate_complex_scenario(
                 cov = A' * A * rand(collect(0.3:0.05:unc_covariance_scale))
                 sev = 1.0 # Default severity
                 
-                new_unc = UncertainObstacle(mean, cov, radius, sev)
-                push!(unc_obstacles_vec, new_unc)
+                push!(unc_obstacles_vec, UncertainObstacle(mean, cov, radius, sev; dist_type=dist_type))
                 push!(bounding_balls_for_check, Ball(mean, radius)) # Add for next checks
                 break
             end
@@ -319,10 +323,10 @@ function generate_complex_scenario(
         new_det_obstacles = [Ball(o.mean, o.radius) for o in unc_obstacles_vec]
         current_det_obstacles = vcat(all_det_obstacles, new_det_obstacles)
         checker = CollisionChecker(current_det_obstacles)
-        static_unc_obstacles = SVector{0, UncertainObstacle{N,T}}()
+        static_unc_obstacles = SVector{0, UncertainObstacle{N,T,C}}()
     else
         checker = CollisionChecker(all_det_obstacles)
-        static_unc_obstacles = SVector{length(unc_obstacles_vec), UncertainObstacle{N,T}}(unc_obstacles_vec)
+        static_unc_obstacles = SVector{length(unc_obstacles_vec), UncertainObstacle{N,T,C}}(unc_obstacles_vec)
     end
 
     # --- Generate a non-trivial Start and Goal ---
@@ -351,7 +355,7 @@ function generate_complex_scenario(
         RDProbSteering(static_unc_obstacles, T(max_step))
     elseif cost_type == :RDRisk
         RDRiskSteering(static_unc_obstacles, T(max_step))
-    elseif cost_type == :RDProbHybrid # NEW CASE
+    elseif cost_type == :RDProbHybrid 
         HybridSteering(static_unc_obstacles, T(lambda), T(max_step))
     else # Fallback to Euclidean 
         SteeringBVP(SingleIntegratorDynamics{2}(), EuclideanLength(), BoundedControlNorm(max_step))
@@ -367,12 +371,13 @@ Uniform samplers will struggle immensely, while goal-biased or frontier samplers
 might perform better.
 """
 function generate_narrow_passage_scenario(;
-    max_step::T=0.3, cost_type=:RDProb, dim::Int=2, lambda=0.01, inflation=1.0) where {T}
+    max_step::T=0.3, cost_type=:RDProb, dim::Int=2, lambda=0.01, inflation=1.0, dist_type=:gaussian) where {T}
 
     workspace = AxisAlignedBox(SVector{dim,T}(0, 0), SVector{dim,T}(10, 10))
     start_state = SVector{dim,T}(1, 5)
     goal_state = SVector{dim,T}(9, 5)
     goal = GoalState(goal_state, 0.5)
+    C = (dist_type == :gaussian) ? GaussianContext{dim,T} : CauchyContext{dim,T}
 
     det_obstacles = [
         # The two large walls creating the passage
@@ -381,17 +386,17 @@ function generate_narrow_passage_scenario(;
     ]
     checker = CollisionChecker(det_obstacles)
     
-    # No uncertain obstacles to keep the focus on the geometric challenge
-    unc_obstacles = SVector{0, UncertainObstacle{dim,T}}()
+    # No uncertain obstacles 
+    unc_obstacles = SVector{0, UncertainObstacle{dim,T,C}}()
 
     bvp = if cost_type == :RDProb
         RDProbSteering(unc_obstacles, T(max_step))
     elseif cost_type == :RDRisk
         RDRiskSteering(unc_obstacles, T(max_step))
-    elseif cost_type == :RDProbHybrid # NEW CASE
+    elseif cost_type == :RDProbHybrid 
         HybridSteering(unc_obstacles, T(lambda), T(max_step))
     else # Fallback to Euclidean
-        SteeringBVP(SingleIntegratorDynamics{2}(), EuclideanLength(), BoundedControlNorm(max_step))
+        SteeringBVP(SingleIntegratorDynamics{dim}(), EuclideanLength(), BoundedControlNorm(max_step))
     end
 
     return PlanningProblem(start_state, goal, workspace, checker, bvp)
@@ -408,12 +413,13 @@ Frontier samplers might get stuck on the risky path, while Dispersed or
 risk-aware samplers might find the safer, globally better one.
 """
 function generate_local_minimum_scenario(;
-    max_step::T=0.3, cost_type=:RDProb, dim::Int=2, lambda = 0.01, inflation=1.0
+    max_step::T=0.3, cost_type=:RDProb, dim::Int=2, lambda = 0.01, inflation=1.0, dist_type=:gaussian
 ) where {T}
     workspace = AxisAlignedBox(SVector{dim,T}(0, 0), SVector{dim,T}(12, 10))
     start_state = SVector{dim,T}(1, 1)
     goal_state = SVector{dim,T}(11, 1)
     goal = GoalState(goal_state, 0.5)
+    C = (dist_type == :gaussian) ? GaussianContext{dim,T} : CauchyContext{dim,T}
 
     det_obstacles = [
         # A large U-shaped obstacle forcing a long detour
@@ -421,13 +427,14 @@ function generate_local_minimum_scenario(;
         AxisAlignedBox(SVector{dim,T}(2, 2), SVector{dim,T}(3, 9)),
         AxisAlignedBox(SVector{dim,T}(9, 2), SVector{dim,T}(10, 9)),
     ]
+
     
     # A single, high-variance uncertain obstacle guarding the direct path
     mean = SVector{dim,T}(6.0, 1.0)
     cov = SMatrix{dim,dim,T}(2.5, 0, 0, 0.5) # High variance horizontally
     radius = 0.2 * inflation
     severity = 10.0 # High severity
-    unc_obstacle = UncertainObstacle(mean, cov, radius, severity)
+    unc_obstacle = UncertainObstacle(mean, cov, radius, severity, dist_type=dist_type)
 
     is_euclidean = cost_type != :RDProb && cost_type != :RDRisk && cost_type != :RDProbHybrid
 
@@ -436,7 +443,7 @@ function generate_local_minimum_scenario(;
         new_det_obstacle = Ball(unc_obstacle.mean, unc_obstacle.radius)
         all_det_obstacles = vcat(det_obstacles, [new_det_obstacle])
         checker = CollisionChecker(all_det_obstacles)
-        unc_obstacles = SVector{0, UncertainObstacle{dim,T}}()
+        unc_obstacles = SVector{0, UncertainObstacle{dim,T,C}}()
     else
         checker = CollisionChecker(det_obstacles)
         unc_obstacles = SVector(unc_obstacle)
@@ -446,10 +453,10 @@ function generate_local_minimum_scenario(;
         RDProbSteering(unc_obstacles, T(max_step))
     elseif cost_type == :RDRisk
         RDRiskSteering(unc_obstacles, T(max_step))
-    elseif cost_type == :RDProbHybrid # NEW CASE
+    elseif cost_type == :RDProbHybrid 
         HybridSteering(unc_obstacles, T(lambda), T(max_step))
     else # Fallback to Euclidean 
-        SteeringBVP(SingleIntegratorDynamics{2}(), EuclideanLength(), BoundedControlNorm(max_step))
+        SteeringBVP(SingleIntegratorDynamics{dim}(), EuclideanLength(), BoundedControlNorm(max_step))
     end
 
     return PlanningProblem(start_state, goal, workspace, checker, bvp)
@@ -470,23 +477,19 @@ side routes, which may be guarded by less severe uncertain obstacles. This is a
 strong test for escaping local cost minima.
 """
 function generate_funnel_trap_scenario(;
-    max_step::T=0.4, cost_type=:RDProb, dim::Int=2, lambda=0.01, inflation=1.0
+    max_step::T=0.4, cost_type=:RDProb, dim::Int=2, lambda=0.01, inflation=1.0, dist_type=:gaussian
 ) where {T}
     workspace = AxisAlignedBox(SVector{dim,T}(0, 0), SVector{dim,T}(10, 16))
     start_state = SVector{dim,T}(5, 1.5)
     goal_state = SVector{dim,T}(5, 15.0)
     goal = GoalState(goal_state, 0.5)
+    C = (dist_type == :gaussian) ? GaussianContext{dim,T} : CauchyContext{dim,T}
 
-    # Use two large boxes to create the V-shaped funnel.
-    # We can approximate the rotated bars with long, thin AxisAlignedBoxes.
     det_obstacles = [
-        # This is an approximation of the user's drawing
         AxisAlignedBox(SVector{dim,T}(1.0, 3.5), SVector{dim,T}(4.0, 13.0)),
         AxisAlignedBox(SVector{dim,T}(6.0, 3.5), SVector{dim,T}(9.0, 13.0)),
     ]
     
-    # Create the cluster of 3 uncertain obstacles blocking the funnel's exit.
-    # Create the 2 uncertain obstacles flanking the entrance.
     unc_obstacles_defs = [
         # Flankers at the bottom (entrance)
         (SVector{dim,T}(2.0, 2.0), SMatrix{dim,dim,T}(1.2, -0.8, -0.8, 1.2), 0.3, 2.0),
@@ -497,7 +500,7 @@ function generate_funnel_trap_scenario(;
         (SVector{dim,T}(3.5, 13.0), SMatrix{dim,dim,T}(0.6, 0.2, 0.2, 0.6), 0.2, 8.0),
         (SVector{dim,T}(6.5, 13.0), SMatrix{dim,dim,T}(0.6, -0.2, -0.2, 0.6), 0.2, 8.0)
     ]
-    unc_obstacles_list = [UncertainObstacle(d[1], d[2], d[3] * inflation, d[4]) for d in unc_obstacles_defs]
+    unc_obstacles_list = [UncertainObstacle(d[1], d[2], d[3] * inflation, d[4], dist_type=dist_type) for d in unc_obstacles_defs]
 
     is_euclidean = cost_type != :RDProb && cost_type != :RDRisk && cost_type != :RDProbHybrid
 
@@ -506,7 +509,7 @@ function generate_funnel_trap_scenario(;
         new_det_obstacles = [Ball(o.mean, o.radius) for o in unc_obstacles_list]
         all_det_obstacles = vcat(det_obstacles, new_det_obstacles)
         checker = CollisionChecker(all_det_obstacles)
-        unc_obstacles = SVector{0, UncertainObstacle{dim,T}}()
+        unc_obstacles = SVector{0, UncertainObstacle{dim,T,C}}()
     else
         checker = CollisionChecker(det_obstacles)
         unc_obstacles = SVector{length(unc_obstacles_list), UncertainObstacle{dim,T}}(unc_obstacles_list)
@@ -516,10 +519,10 @@ function generate_funnel_trap_scenario(;
         RDProbSteering(unc_obstacles, T(max_step))
     elseif cost_type == :RDRisk
         RDRiskSteering(unc_obstacles, T(max_step))
-    elseif cost_type == :RDProbHybrid # NEW CASE
+    elseif cost_type == :RDProbHybrid 
         HybridSteering(unc_obstacles, T(lambda), T(max_step))
     else # Fallback to Euclidean 
-        SteeringBVP(SingleIntegratorDynamics{2}(), EuclideanLength(), BoundedControlNorm(max_step))
+        SteeringBVP(SingleIntegratorDynamics{dim}(), EuclideanLength(), BoundedControlNorm(max_step))
     end
 
     return PlanningProblem(start_state, goal, workspace, checker, bvp)
@@ -538,13 +541,14 @@ The free space is also populated with random clutter, making it a robust test
 for various sampling strategies.
 """
 function generate_cluttered_passage_scenario(;
-    max_step::T=0.3, cost_type=:RDProb, dim::Int=2, n_clutter=15, lambda=0.01, inflation=1.0
+    max_step::T=0.3, cost_type=:RDProb, dim::Int=2, n_clutter=15, lambda=0.01, inflation=1.0, dist_type=:gaussian
 ) where {T}
 
     workspace = AxisAlignedBox(SVector{dim,T}(0, 0), SVector{dim,T}(15, 10))
     start_state = SVector{dim,T}(1, 5)
     goal_state = SVector{dim,T}(14, 5)
     goal = GoalState(goal_state, 0.5)
+    C = (dist_type == :gaussian) ? GaussianContext{dim,T} : CauchyContext{dim,T}
 
     # Central block with the narrow passage
     central_block = [
@@ -565,28 +569,30 @@ function generate_cluttered_passage_scenario(;
     checker = CollisionChecker(all_obstacles)
     
     # Use an empty SVector for the uncertain obstacles in this geometric challenge
-    static_unc_obstacles = SVector{0, UncertainObstacle{dim,T}}()
+    static_unc_obstacles = SVector{0, UncertainObstacle{dim,T,C}}()
     
     bvp = if cost_type == :RDProb
         RDProbSteering(static_unc_obstacles, T(max_step))
     elseif cost_type == :RDRisk
         RDRiskSteering(static_unc_obstacles, T(max_step))
-    elseif cost_type == :RDProbHybrid # NEW CASE
+    elseif cost_type == :RDProbHybrid 
         HybridSteering(static_unc_obstacles, T(lambda), T(max_step))
     else 
-        SteeringBVP(SingleIntegratorDynamics{2}(), EuclideanLength(), BoundedControlNorm(max_step))
+        SteeringBVP(SingleIntegratorDynamics{dim}(), EuclideanLength(), BoundedControlNorm(max_step))
     end
 
     return PlanningProblem(start_state, goal, workspace, checker, bvp)
 end
 
 
-function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e-6)
+function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e-6, dist_type=:gaussian)
     N = 3
     T = Float64
     
     # 1. Workspace: A 10x10x10 cube
     workspace = AxisAlignedBox(SVector{N,T}(0,0,0), SVector{N,T}(10,10,10))
+    C = (dist_type == :gaussian) ? GaussianContext{N,T} : CauchyContext{N,T}
+
     
     # 2. Start and Goal (Opposite corners)
     start_state = SVector{N,T}(1.0, 1.0, 1.0)
@@ -601,50 +607,36 @@ function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e
         Ball(SVector(8.0, 8.0, 6.0), 1.0)
     ]
     
-    # 4. Uncertain Obstacles (Risky clouds)
-    # Define a risky region that blocks the "over the top" route slightly
     mean1 = SVector(5.0, 5.0, 6.0)
-    # 3x3 Covariance Matrix (diagonal for simplicity, ellipsoidal shape)
     cov1  = SMatrix{3,3,T}(
-        0.5, 0.0, 0.0,
-        0.0, 0.5, 0.0,
+        0.6, 0.0, 0.0,
+        0.0, 0.1, 0.0,
         0.0, 0.0, 0.2
     )
-    obs1 = UncertainObstacle(mean1, cov1, 0.5, 2.0) # radius=0.5, severity=2.0
+    obs1 = UncertainObstacle(mean1, cov1, 0.5, 2.0, dist_type=dist_type)
 
     unc_obstacles = [obs1]
-
-    # 5. Setup Collision Checker and Cost Function
-    # (Note: For visualization logic, we usually put unc obstacles in the cost function 
-    # and determinstic ones in the checker, though RDProb handles uncertains as "soft" costs)
     
     if cost_type == :RDProb
-        # Pure Euclidean checker for deterministic obstacles
         checker = CollisionChecker(det_obstacles)
-        
-        # Risk cost for uncertain obstacles
-        static_obst = SVector{1, UncertainObstacle{N,T}}(unc_obstacles)
+        static_obst = SVector{1, UncertainObstacle{N,T,C}}(unc_obstacles)
         bvp = RDProbSteering(static_obst, T(max_step))
     elseif cost_type == :RDRisk
 
         checker = CollisionChecker(det_obstacles)
-        
-        # Risk cost for uncertain obstacles
-        static_obst = SVector{1, UncertainObstacle{N,T}}(unc_obstacles)
+        static_obst = SVector{1, UncertainObstacle{N,T,C}}(unc_obstacles)
         bvp = RDRiskSteering(static_obst, T(max_step))
     elseif cost_type == :RDProbHybrid 
 
         checker = CollisionChecker(det_obstacles)
-        
-        # Risk cost for uncertain obstacles
-        static_obst = SVector{1, UncertainObstacle{N,T}}(unc_obstacles)
+        static_obst = SVector{1, UncertainObstacle{N,T,C}}(unc_obstacles)
         bvp = HybridSteering(static_obst, T(lambda), T(max_step))
     else # Fallback to Standard RRT* (Treat uncertains as deterministic balls)
         extra_balls = [Ball(o.mean, o.radius) for o in unc_obstacles]
         checker = CollisionChecker(vcat(det_obstacles, extra_balls))
         
         bvp = SteeringBVP(
-            SingleIntegratorDynamics{3}(), 
+            SingleIntegratorDynamics{N}(), 
             EuclideanLength(), 
             BoundedControlNorm(T(max_step))
         )
@@ -654,4 +646,4 @@ function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e
 end
 
 
-end # module Scenarios
+end

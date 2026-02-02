@@ -13,9 +13,18 @@ using Infiltrator
 
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
 
+"""
+    get_distribution(obs::UncertainObstacle) -> Distribution
 
-# TODO here we should also modularize the distribution choice with a function dispatched based on the distribution context, so if we have NormalContext --> dist = MvNormal, same stuff for cauchy
-# I think that we can mix the distributions actually
+Factory method to create the appropriate distribution object from Distributions.jl.
+"""
+function get_distribution(obs::UncertainObstacle{N,T}) where {N,T}
+    return _get_dist(obs.context, obs.mean)
+end
+
+_get_dist(ctx::GaussianContext, mean) = MvNormal(mean, Symmetric(ctx.covariance))
+# MvTDist with df=1 is a Multivariate Cauchy
+_get_dist(ctx::CauchyContext, mean)   = MvTDist(1.0, mean, Symmetric(ctx.sigma))
 
 """
     run_monte_carlo_validation(solution::PlannerSolution, validation_cost_func::RiskCosts; n_samples=10000) -> NamedTuple
@@ -67,11 +76,11 @@ function mc_simulation_h2(path::AbstractVector{SVector{N,T}}, cost_func::RiskCos
     length(path) < 2 && return 0.0
     
     # Create distributions once for efficiency
-    distributions = [MvNormal(obs.mean, Symmetric(obs.covariance)) for obs in cost_func.obstacles]
+    distributions = [get_distribution(obs) for obs in cost_func.obstacles]
     radii = [obs.radius for obs in cost_func.obstacles]
 
     # ThreadsX.sum will run each trial in parallel
-    n_collisions = ThreadsX.sum(1 for _ in 1:n_samples if _trial_h2_corrected!(path, distributions, radii))
+    n_collisions = ThreadsX.sum(_trial_h2_corrected!(path, distributions, radii) for _ in 1:n_samples)
     
     return n_collisions / n_samples
 end
@@ -92,7 +101,7 @@ function _trial_h2_corrected!(
     # --- Check for collision on the first segment ---
     for k in 1:num_obstacles
         if sweep_intersecting(sampled_obstacles[k], path[1], path[2])
-            return true # Collision in this trial
+            return 1 # Collision in this trial
         end
     end
 
@@ -125,12 +134,12 @@ function _trial_h2_corrected!(
         
         for k in 1:num_obstacles
             if sweep_intersecting(sampled_obstacles[k], current_segment_start, current_segment_end)
-                return true # A collision occurred in this trial
+                return 1 # A collision occurred in this trial
             end
         end
     end
 
-    return false # No collision occurred in this trial
+    return 0 # No collision occurred in this trial
 end
 
 
@@ -145,10 +154,10 @@ function mc_simulation_h3(path::AbstractVector{SVector{N,T}}, cost_func::RiskCos
     length(path) < 2 && return 0.0
     # Helper function to sample and create a typed Ball TODO -> ugly but w\e for now
     sample_ball(dist, r)  = Ball(SVector{N,T}(rand(dist)), r)
-    distributions = [MvNormal(obs.mean, Symmetric(obs.covariance)) for obs in cost_func.obstacles]
+    distributions = [get_distribution(obs) for obs in cost_func.obstacles]
     radii = [obs.radius for obs in cost_func.obstacles]
 
-    n_collisions = ThreadsX.sum(1 for _ in 1:n_samples if check_collision_h3(path, distributions, radii, sample_ball))
+    n_collisions = ThreadsX.sum(check_collision_h3(path, distributions, radii, sample_ball) for _ in 1:n_samples)
     return n_collisions / n_samples
 end
 
@@ -158,11 +167,11 @@ function check_collision_h3(path, distributions, radii, sample_ball)
     for i in eachindex(path)[2:end]
         for obs in sampled_obstacles
              if sweep_intersecting(obs, path[i-1], path[i])
-                return true 
+                return 1 
             end
         end
     end
-    return false 
+    return 0 
 end
 
 end

@@ -24,8 +24,8 @@ saveplot = false
 
 # --- 2. Define the Planner ---
 planner = RRTStar(
-    n_samples = 10000,
-    search_radius_factor = 0.3,
+    n_samples = 5000,
+    search_radius_factor = 0.5,
     cost_steer_threshold = 0.2,
     sampler = UniformSampler(goal_bias=0.05),
     #sampler = MahalanobisFrontierSampler(λ_dist=0.05, λ_risk=100.0,goal_bias=0.05),
@@ -38,7 +38,7 @@ planner = RRTStar(
 )
 ##
 # --- 3. Run the Planner ---
-solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
+@profview solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
     validation_cost_func = problem.bvp.cost

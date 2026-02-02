@@ -146,7 +146,7 @@ function _min_mahalanobis_dist_sq(sample::SVector, obstacles::Vector{<:Uncertain
     min_dist_sq = Inf
     for obs in obstacles
         d = sample - obs.mean
-        dist_sq = d' * obs.covariance_inv * d
+        dist_sq = d' * get_inv_shape_matrix(obs) * d
         min_dist_sq = min(min_dist_sq, dist_sq)
     end
     return min_dist_sq
@@ -335,7 +335,7 @@ end
 
 function obsquadratic(obs,state) 
     d = state - obs.mean
-    return d' * obs.covariance_inv * d
+    return d' * get_inv_shape_matrix(obs) * d
 end
 
 end

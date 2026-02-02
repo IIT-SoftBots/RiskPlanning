@@ -82,7 +82,7 @@ Draws an uncertainty ellipse and a nominal circle.
 """
 function _render_uncertain_obstacle!(ax::Axis, obs::UncertainObstacle, nominal_color, unc_color)
     # 1. Calculate geometry
-    radii, vecs = _get_uncertainty_params(obs.covariance[1:2, 1:2])
+    radii, vecs = _get_uncertainty_params(get_shape_matrix(obs))
     
     # 2. Generate Ellipse Points
     theta_rot = atan(vecs[2, 1], vecs[1, 1])
@@ -105,7 +105,7 @@ Draws an uncertainty ellipsoid and a nominal sphere.
 """
 function _render_uncertain_obstacle!(ax::Axis3, obs::UncertainObstacle, nominal_color, unc_color)
     # 1. Calculate geometry params
-    radii, vecs = _get_uncertainty_params(obs.covariance[1:3, 1:3])
+    radii, vecs = _get_uncertainty_params(get_shape_matrix(obs))
 
     # 2. Create the Ellipsoid Mesh Manually
     # We start with a high-resolution sphere
@@ -144,7 +144,11 @@ Delegates to internal renderer with standard colors.
 """
 function plot_uncertain_obstacle!(ax, obs::UncertainObstacle, cost_func::CostFunctional)
     nominal_color = (:mediumblue, 0.6)
-    uncertainty_color = (:lightsalmon, 0.3)
+    uncertainty_color = if obs.context isa CauchyContext
+        (:lightskyblue, 0.3) # Blue-ish for Cauchy
+    else
+        (:lightsalmon, 0.3)  # Orange-ish for Gaussian (Default)
+    end
     _render_uncertain_obstacle!(ax, obs, nominal_color, uncertainty_color)
 end
 
@@ -159,7 +163,11 @@ function plot_uncertain_obstacle!(ax, obs::UncertainObstacle, cost_func::RDRisk,
     # Get color from colormap
     base_color = get(sev_cmap_object, norm_sev)
     nominal_color = (base_color, 0.6)
-    uncertainty_color = (:lightsalmon, 0.3)
+    uncertainty_color = if obs.context isa CauchyContext
+        (:lightskyblue, 0.3) # Blue-ish for Cauchy
+    else
+        (:lightsalmon, 0.3)  # Orange-ish for Gaussian (Default)
+    end
     
     _render_uncertain_obstacle!(ax, obs, nominal_color, uncertainty_color)
 end
@@ -281,11 +289,11 @@ function plot_solution(
             colormap = _get_colormap_for_cost(problem.bvp.cost)
             graph_plot_object = plot_graph!(ax, solution, colormap)
             points_for_scatter = [pointinaxes(ax, s) for s in solution.states]
-            scatter!(ax, points_for_scatter, markersize = 3, color = (:gray, 0.5))
+            scatter!(ax, points_for_scatter, markersize = 5, color = (:gray, 0.5))
         end
 
         if is_successful(solution) && show_solution
-            lines!(ax, solution.path, color = solution_color, linewidth = 4)
+            lines!(ax, solution.path, color = solution_color, linewidth = 6)
         end
 
         if show_bound
@@ -365,7 +373,7 @@ function plot_graph!(ax, sol::PlannerSolution, colormap)
         ax, edge_points, color = edge_costs,
         colormap = colormap,
         colorrange = (0, max_cost),
-        linewidth = 1.5
+        linewidth = 1
     )
 end
 
