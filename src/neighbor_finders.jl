@@ -56,9 +56,10 @@ A high-performance finder for 2D problems using a N-tree from `RegionTrees.jl`.
 It supports efficient incremental updates, making it suitable for planners that add
 nodes one by one without rebuilding the entire structure.
 """
-struct NTreeFinder{N,T} <: NeighborFinder{N,T}
-    tree::Cell{Int, N, T} # Stores the index of the state
+struct NTreeFinder{N,T,L} <: NeighborFinder{N,T}
+    tree::Cell{Int, N, T, L} # Stores the index of the state
 end
+NTreeFinder(tree::Cell{I,N,T,L}) where {I<:Integer,N,T,L} = NTreeFinder{N,T,L}(tree)
 
 # --- Finder Factory Functions ---
 
@@ -86,7 +87,8 @@ A factory function that creates and populates a `NTreeFinder` for 2D problems.
 function make_ntree_finder(states::AbstractVector{SVector{N,T}}, workspace::AxisAlignedBox{N,T}) where {N,T}
     # The root cell covers the whole workspace. Data `0` means empty leaf.
     root_cell = Cell(workspace.lo, workspace.hi .- workspace.lo, 0)
-    finder = NTreeFinder{N,T}(root_cell)
+    finder = NTreeFinder(root_cell)
+
     # Insert each initial state into the tree.
     for (i, state) in enumerate(states)
         update_finder!(finder, state, i, states)
@@ -116,14 +118,17 @@ function update_finder!(finder::BruteTreeFinder, new_state, new_idx, all_states)
 end
 
 # Here we can actually update it
-function update_finder!(finder::NTreeFinder, new_state, new_idx, all_states)
+function update_finder!(finder::NTreeFinder{N,T,L},
+                        new_state::SVector{N,T},
+                        new_idx::Int,
+                        all_states::AbstractVector{SVector{N,T}}) where {N,T,L}
     leaf = findleaf(finder.tree, new_state)
     while leaf.data != 0
         old_idx = leaf.data
         old_state = all_states[old_idx]
         new_state == old_state && return finder # Do nothing if point already exists
         leaf.data = 0 # Mark this cell as an internal node
-        split!(leaf, (c, I) -> 0) # Split, making all new children empty
+        split!(leaf, (c, I) -> zero(Int)) # Split, making all new children empty
         findleaf(leaf, old_state).data = old_idx # Re-insert old point
         leaf = findleaf(leaf, new_state) # Find new leaf for current point
     end
@@ -183,7 +188,12 @@ function find_neighbors_in_range!(results::Vector{Int}, finder::NTreeFinder{N,T}
     return
 end
 
-function _query_recursive!(cell, state, r_sq, query_ball, results, all_states)
+function _query_recursive!(cell::Cell{Int, N, T, L},
+                           state::SVector{N, T},
+                           r_sq::T,
+                           query_ball::Ball{N, T},
+                           results::Vector{Int},
+                           all_states::AbstractVector{SVector{N, T}}) where {N, T, L}
 
     # If the ball doesn't hit this cell, ignore it and all its children.
     if !intersects(query_ball, cell.boundary)
@@ -197,7 +207,11 @@ function _query_recursive!(cell, state, r_sq, query_ball, results, all_states)
             @inbounds neighbor_state = all_states[cell.data]
             
             # Use Squared Distance to avoid sqrt()
-            dist_sq = sum(abs2, neighbor_state - state)
+
+            @inbounds begin
+                v = all_states[cell.data] - state
+                dist_sq::T = sum(abs2, v)
+            end
             
             if dist_sq <= r_sq
                 push!(results, cell.data)
@@ -248,10 +262,18 @@ function _dist_sq_to_box(p::SVector{N,T}, box::RegionTrees.HyperRectangle{N,T}) 
     return dist_sq
 end
 
-function _find_nearest_recursive!(cell::Cell, query_point::SVector, all_states::AbstractVector, best_idx::Vector{Int}, min_dist_sq::Vector{T}) where {T}
+function _find_nearest_recursive!(cell::Cell{Int,N,T,L},
+                                  query_point::SVector{N,T},
+                                  all_states::AbstractVector{<:SVector{N,T}},
+                                  best_idx::Vector{Int},
+                                  min_dist_sq::Vector{T}) where {N,T,L}
+
     if isleaf(cell)
-        if cell.data != 0 # If the leaf contains a point
-            dist_sq = sum((all_states[cell.data] - query_point) .^ 2)
+        if cell.data != 0
+            @inbounds begin
+                v = all_states[cell.data] - query_point
+                dist_sq = sum(abs2, v)
+            end
             if dist_sq < min_dist_sq[1]
                 min_dist_sq[1] = dist_sq
                 best_idx[1] = cell.data
@@ -263,17 +285,20 @@ function _find_nearest_recursive!(cell::Cell, query_point::SVector, all_states::
     # Pruning
     _dist_sq_to_box(query_point, cell.boundary) > min_dist_sq[1] && return
 
-    # Heuristic search order
-    cell_children = children(cell)
-    distances_sq = map(c -> sum((query_point - RegionTrees.center(c.boundary)).^2), cell_children)
-    perm = sortperm(vec(distances_sq))
+    # --- Heuristic search order (1D) ---
+    cell_children = vec(children(cell))   # <--- key change: flatten!
 
-    # Iterate using the permutation on the original static array of children.
-    # This avoids `vec` and intermediate allocations.
+    distances_sq = map(cell_children) do c
+        ctr = SVector{N,T}(RegionTrees.center(c.boundary))
+        sum(abs2, query_point - ctr)
+    end
+
+    perm = sortperm(collect(distances_sq))  # now this is a Vector, not a Matrix
+
     for i in perm
-        # Indexing into a StaticArray is efficient.
         _find_nearest_recursive!(cell_children[i], query_point, all_states, best_idx, min_dist_sq)
     end
 end
+
 
 end

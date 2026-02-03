@@ -130,7 +130,7 @@ function PlanningCore.plan!(
 ) where {N,T,GS,WS,CC,BVP}
 
     start_time = time() # Start the timer
-    first_solution_info_ref = Ref{Union{FirstSolutionInfo{N,T}, Nothing}}(nothing)
+    first_solution_info_ref = Ref{Union{Nothing, FirstSolutionInfo{N,T,Vector{SVector{N,T}}}}}(nothing)
     first_solution_found = false
 
 

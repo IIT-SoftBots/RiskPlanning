@@ -12,6 +12,7 @@ using SpecialFunctions
 using SimpleNonlinearSolve
 using LoopVectorization
 using SLEEFPirates
+using Infiltrator
 
 export steer_towards
 
@@ -56,7 +57,7 @@ Much faster than SpecialFunctions.erf for scalar evaluations.
 end
 
 # Fallback for non-Float64 types (like Integers or Float32)
-fast_erf(x::Real) = SpecialFunctions.erf(x)
+#
 
 
 """
@@ -65,14 +66,18 @@ fast_erf(x::Real) = SpecialFunctions.erf(x)
 Internal helper to compute the common quadratic form coefficients for risk density.
 Calculates terms derived from `(x(t) - μ)' Σ⁻¹ (x(t) - μ)`.
 """
-function _get_rd_quadratic_coeffs(x0::S, xf::S, s::T, mean::S, inv_shape_mat::M) where {T, S <: AbstractVector{T}, M <: AbstractMatrix{T}}
+# Dunno why but if I do not put ::T/::S in here, the thing is much slower (x4 slower)
+function _get_rd_quadratic_coeffs(x0::S, xf::S, s::T, mean::S, inv_shape_mat::M) where {T, N, L, S <: SVector{N,T}, M <: SMatrix{N,N,T,L}}
     d = ((xf - x0) * s) ::S
-    diff = x0 - mean ::S
+    diff = (x0 - mean) ::S
     
+    sdiff = (inv_shape_mat * diff) ::S
+    sd = (inv_shape_mat * d) ::S
+
     # These return scalars
-    a = (diff' * inv_shape_mat * diff) ::T
-    b = (diff' * inv_shape_mat * d)   ::T
-    c = (d' * inv_shape_mat * d)  ::T
+    a = dot(diff, sdiff) ::T
+    b = dot(diff, sd) ::T
+    c = dot(d, sd) ::T
     
     return d, a, b, c
 end
@@ -82,15 +87,15 @@ function _get_rd_quadratic_coeffs(x0::AbstractVector, xf::AbstractVector, s::T, 
     d = (xf - x0) * s
     diff = x0 - mean
     
-    # These return scalars
-    a = diff' * inv_shape_mat * diff
-    b = diff' * inv_shape_mat * d
-    c = d' * inv_shape_mat * d
+    # These return scalars/duals
+    a = dot(diff, inv_shape_mat * diff)
+    b = dot(diff, inv_shape_mat * d)
+    c = dot(d, inv_shape_mat * d)
     
     return d, a, b, c
 end
 
-function _get_normalization_coeffs(ctx::GaussianContext{2,T}) where {T}
+function _get_normalization_coeffs(ctx::GaussianContext{2,T,4}) where {T}
 
     pinorm = sqrt(T(pi))
     twonorm = T(1)
@@ -98,9 +103,9 @@ function _get_normalization_coeffs(ctx::GaussianContext{2,T}) where {T}
     return pinorm, twonorm
 end
 
-_get_normalization_coeffs(ctx::GaussianContext{3,T}) where {T} = (T(pi), sqrt(T(2)))
+_get_normalization_coeffs(ctx::GaussianContext{3,T,9}) where {T} = (T(pi), sqrt(T(2)))
 
-_get_normalization_coeffs(ctx::GaussianContext{N,T}) where {T, N} = (sqrt(T(pi)^(N-1)), sqrt(T(2)^(N-2)))
+_get_normalization_coeffs(ctx::GaussianContext{N,T,9}) where {T, N} = (sqrt(T(pi)^(N-1)), sqrt(T(2)^(N-2)))
 
 """
     risk_density_single(x0, xf, s, obs) -> Float64
@@ -110,22 +115,33 @@ Arguments are loosely typed (AbstractVector) to allow passing both SVectors and 
 """
 function risk_density_single(
     x0::V1, 
-    xf::V2, 
+    xf::V1, 
     s::T, 
     obs::UncertainObstacle{N,T,C}
-) where {N, T, C, V1 <: AbstractVector{T}, V2 <: AbstractVector{T}}
+) where {N, T, C, V1 <: SVector{N,T}}
+    return _compute_risk_density(obs.context, x0, xf, s, obs.mean)
+end
+
+function risk_density_single(
+    x0::AbstractVector, 
+    xf::AbstractVector, 
+    s::D, 
+    obs::UncertainObstacle{N,T,C}
+) where {N, T, D, C}
     return _compute_risk_density(obs.context, x0, xf, s, obs.mean)
 end
 
 # --- Gaussian: Optimized Implementation (Float64 only) ---
 # This path uses SLEEFPirates and fast_erf for maximum performance during planning.
 function _compute_risk_density(
-    ctx::GaussianContext, 
+    ctx::GaussianContext{N,T,L}, 
     x0::S, 
     xf::S, 
     s::T, 
     mean::S
-)  where {T, S <: AbstractVector{T}}
+)  where {N, L, T, S <: SVector{N,T}}
+     
+
     d, a, b, c = _get_rd_quadratic_coeffs(x0, xf, s, mean, ctx.covariance_inv)
 
     sqrt_2_c = sqrt(2 * c) # TODO should add eps to not divide by 0
@@ -152,12 +168,12 @@ end
 # This path uses standard exp/erf to support ForwardDiff.Dual types.
 # TODO this probably is not useful anymore and we can pass directly through the subfunction
 function _compute_risk_density(
-    ctx::GaussianContext, 
+    ctx::GaussianContext{N,T,L}, 
     x0::AbstractVector, 
     xf::AbstractVector, 
     s::T, 
     mean::AbstractVector
-) where {T}
+) where {N, T, L}
     d, a, b, c = _get_rd_quadratic_coeffs(x0, xf, s, mean, ctx.covariance_inv)
 
     # Standard math functions
@@ -170,6 +186,42 @@ end
 # TODO check this
 # --- Cauchy Implementation N=2 ---
 # PDF ∝ (1 + x'Σ⁻¹x)^(-3/2). Integral is algebraic.
+function _compute_risk_density(
+    ctx::CauchyContext{2,T}, 
+    x0::S, 
+    xf::S, 
+    s::T, 
+    mean::S
+)  where {T, S <: SVector{2,T}}
+    d, a, b, c = _get_rd_quadratic_coeffs(x0, xf, s, mean, ctx.sigma_inv)
+
+    # K is proportional to the discriminant. K > 0 is guaranteed if Σ is PD.
+    K = c * (a + 1) - b^2
+    
+    if abs(K) < 1e-12
+        return zero(T)
+    end
+
+    # Primitive P(s) = (cs + b) / (K * sqrt(cs^2 + 2bs + a + 1))
+    
+    # Evaluate at s=1
+    numer_1 = c + b
+    denom_sqrt_1 = sqrt(c + 2*b + a + 1)
+    term1 = numer_1 / (K * denom_sqrt_1)
+
+    # Evaluate at s=0
+    numer_0 = b
+    denom_sqrt_0 = sqrt(a + 1)
+    term0 = numer_0 / (K * denom_sqrt_0)
+    
+    integral_val = term1 - term0
+    
+    # 2D Normalization: r_d = (L / (π * sqrt(|Σ|))) * Integral
+    L = norm(d)
+    return (L / (T(π) * ctx.sqrt_det)) * integral_val
+end
+
+# Copy paste AD
 function _compute_risk_density(
     ctx::CauchyContext{2,T}, 
     x0::AbstractVector, 
@@ -259,7 +311,7 @@ end
 _cross_section(radius::T, ::Val{2}) where T = radius          # 2D: width
 _cross_section(radius::T, ::Val{3}) where T = T(π) * radius^2 # 3D: area
 
-function (cost::RDProb{N_OBS, N, T, C})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}, C}
+function (cost::RDProb{N_OBS, N, T, C})(x0::S, xf::S) where {N_OBS, N, T, S <: SVector{N,T}, C}
     total_risk = zero(T)
     for obs in cost.obstacles
         r = risk_density_single(x0, xf, one(T), obs)
@@ -352,7 +404,7 @@ end
 # The `_` is for the unused parameters `p`.
 function (p::InverseCostProblem)(s, _)
     # We solve for s[1], which is the fraction along the direction vector
-    x_new = p.x0 + p.xf_dir * s[1]
+    x_new = p.x0 + p.xf_dir * s
 
     residual = p.cost_function(p.x0, x_new) - p.max_cost
     
@@ -369,23 +421,15 @@ function (p::InverseCostProblem)(s, _)
 end
 
 
-function inverse_problem(
-    cost::C, 
-    x0::S, 
-    xf::S, 
-    max_cost::T, 
-    guess::T = T(0.9)
-) where {C <: RiskCosts, T, S <: AbstractVector{T}}
-    # The cost is monotonic so halley is fine
-    # Defines the function whose root we want to find: cost(s) - max_cost = 0
+function inverse_problem(cost::C, x0::S, xf::S, max_cost::T, guess::T=T(0.9)) where {C<:RiskCosts, T, S<:AbstractVector{T}}
     f = InverseCostProblem(cost, x0, xf - x0, max_cost, Ref(T(NaN)), Ref(T(-Inf)))
 
-    prob = NonlinearProblem(f, guess) # Start guess s=0.9
-    # TODO maybe here set max iterations and figure out a way to get the last feasible point
-    sol = solve(prob, SimpleHalley(), abstol=1e-6, maxiters = 100)
+    nlf  = NonlinearFunction{false}(f)
+    prob = NonlinearProblem{false}(nlf, guess)  # explicitly OOP
 
-    retcode = SciMLBase.successful_retcode(sol.retcode)
-    s_sol = retcode ? sol.u : f.best_s[]
+    sol = solve(prob, SimpleHalley(); abstol=T(1e-6), maxiters=100)
+
+    s_sol = SciMLBase.successful_retcode(sol.retcode) ? sol.u : f.best_s[]
     return T(s_sol)
 end
 
@@ -411,17 +455,17 @@ function steer_towards(bvp::SteeringBVP{D, C, SC}, x0::S, xf::S, max_dist::T, co
     dist = norm(x0 - xf)
     xf_truncated = dist > max_dist ? x0 + (xf - x0) * (max_dist / dist) : xf
 
-    cost_full = bvp.cost(x0, xf_truncated)
+    cost_full = bvp.cost(x0, xf_truncated) ::T
 
     x_new = if cost_full > cost_bound
-        s = inverse_problem(bvp.cost, x0, xf_truncated, cost_bound, cost_bound / cost_full)
+        s = inverse_problem(bvp.cost, x0, xf_truncated, cost_bound, cost_bound / cost_full) ::T #NaN is Float64 anyways
         s_safe = isnan(s) ? zero(T) : clamp(s, zero(T), one(T))
         x0 + (xf_truncated - x0) * s_safe
     else
         xf_truncated
     end
 
-    final_cost = bvp.cost(x0, x_new)
+    final_cost = bvp.cost(x0, x_new) ::T
     return x_new, final_cost
 end
 

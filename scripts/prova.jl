@@ -4,6 +4,7 @@ using DrWatson
 using RiskPlanning
 using GLMakie
 using StaticArrays
+using JET
 
 # --- 1. Define the Planning Problem ---
 #problem = generate_local_minimum_scenario(cost_type = :RDProbHybrid, lambda=0.000000001)
@@ -14,9 +15,9 @@ using StaticArrays
 #problem = get_paper_scenario()
 #problem = generate_complex_scenario(cost_type = :RDProb, n_unc=35)
 
-problem = get_paper_scenario(cost_type = :RDProb)
-
-#problem = get_simple_3d_scenario()
+#problem = get_paper_scenario(cost_type = :RDProb)
+     
+problem = get_simple_3d_scenario(cost_type = :RDProbHybrid, lambda=0.000000001)
 
 saveplot = false
 
@@ -24,9 +25,9 @@ saveplot = false
 
 # --- 2. Define the Planner ---
 planner = RRTStar(
-    n_samples = 5000,
-    search_radius_factor = 0.5,
-    cost_steer_threshold = 0.2,
+    n_samples = 10000,
+    search_radius_factor = 0.7,
+    cost_steer_threshold = 0.05,
     sampler = UniformSampler(goal_bias=0.05),
     #sampler = MahalanobisFrontierSampler(λ_dist=0.05, λ_risk=100.0,goal_bias=0.05),
     #sampler = DispersedSampler(k=3),
@@ -38,16 +39,17 @@ planner = RRTStar(
 )
 ##
 # --- 3. Run the Planner ---
-@profview solution = plan!(planner, problem)#, RiskPlanning.make_brute_tree_finder)
+solution = plan!(planner, problem)
+#, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
     validation_cost_func = problem.bvp.cost
     @info "Flag: $(solution.status). Cost: $(solution.cost). Planning time: $(solution.planning_time)s"
 
     summarize_solution(solution, problem, planner)
-    mc_probs = run_monte_carlo_validation(solution, validation_cost_func; n_samples=5000)
+    
     rd_prob_estimation = evaluate_path_cost(solution.path, validation_cost_func)
-
+    mc_probs = run_monte_carlo_validation(solution, validation_cost_func; n_samples=5000)
 ##
     @info "Generating plot..."
     fig = plot_solution(problem, solution)

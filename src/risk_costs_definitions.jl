@@ -15,38 +15,44 @@ export AbstractDistributionContext, GaussianContext, CauchyContext
 
 abstract type AbstractDistributionContext end
 
-struct GaussianContext{N,T} <: AbstractDistributionContext
-    covariance::SMatrix{N,N,T}
-    covariance_inv::SMatrix{N,N,T}
+# Note: this is very important, the SMatrixes should also have L to be concretely typed. This is stupid but whatever, this is a 2x performance.
+struct GaussianContext{N,T,L} <: AbstractDistributionContext
+    covariance::SMatrix{N,N,T,L}
+    covariance_inv::SMatrix{N,N,T,L}
     sqrt_det_cov::T
 end
 
-function GaussianContext(cov::AbstractMatrix{T}) where T
+function GaussianContext(cov::AbstractMatrix{T}) where {T}
     N = size(cov, 1)
-    cov_mat = convert(SMatrix{N,N,T}, cov)
-    # Ensure covariance matrix is numerically stable before inversion
+    L = N*N
+
+    cov_mat = SMatrix{N,N,T,L}(cov)
+
     cov_stable = cov_mat + eps(T) * I
-    
-    cov_inv = inv(cov_stable)
-    sqrt_det = sqrt(max(det(cov_stable), eps(T)))
-    
-    return GaussianContext{N,T}(cov_stable, cov_inv, sqrt_det)
+    cov_inv    = inv(cov_stable)
+    sqrt_det   = sqrt(max(det(cov_stable), eps(T)))
+
+    return GaussianContext{N,T,L}(cov_stable, cov_inv, sqrt_det)
 end
 
-struct CauchyContext{N,T} <: AbstractDistributionContext
-    sigma::SMatrix{N,N,T}      # Scale matrix
-    sigma_inv::SMatrix{N,N,T}
-    sqrt_det::T                # Precomputed sqrt(|Σ|)
+
+struct CauchyContext{N,T,L} <: AbstractDistributionContext
+    sigma::SMatrix{N,N,T,L}
+    sigma_inv::SMatrix{N,N,T,L}
+    sqrt_det::T
 end
 
-function CauchyContext(sigma::AbstractMatrix{T}) where T
+function CauchyContext(sigma::AbstractMatrix{T}) where {T}
     N = size(sigma, 1)
-    sigma_mat = convert(SMatrix{N,N,T}, sigma)
-    # Ensure stability
+    L = N*N
+
+    sigma_mat = SMatrix{N,N,T,L}(sigma)
+
     sigma_stable = sigma_mat + eps(T) * I
-    sigma_inv = inv(sigma_stable)
-    sqrt_det = sqrt(max(det(sigma_stable), eps(T)))
-    return CauchyContext{N,T}(sigma_stable, sigma_inv, sqrt_det)
+    sigma_inv    = inv(sigma_stable)
+    sqrt_det     = sqrt(max(det(sigma_stable), eps(T)))
+
+    return CauchyContext{N,T,L}(sigma_stable, sigma_inv, sqrt_det)
 end
 
 """

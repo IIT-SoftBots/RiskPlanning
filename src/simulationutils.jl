@@ -10,6 +10,7 @@ using LinearAlgebra
 using Distributions
 using ThreadsX
 using Infiltrator
+using PDMats
 
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
 
@@ -24,7 +25,7 @@ end
 
 _get_dist(ctx::GaussianContext, mean) = MvNormal(mean, Symmetric(ctx.covariance))
 # MvTDist with df=1 is a Multivariate Cauchy
-_get_dist(ctx::CauchyContext, mean)   = MvTDist(1.0, mean, Symmetric(ctx.sigma))
+_get_dist(ctx::CauchyContext, mean)   = MvTDist(1.0, mean, PDMat(Matrix(ctx.sigma)))
 
 """
     run_monte_carlo_validation(solution::PlannerSolution, validation_cost_func::RiskCosts; n_samples=10000) -> NamedTuple

@@ -33,7 +33,7 @@ with hardcoded obstacle locations and parameters, using the new `UncertainObstac
 function get_paper_scenario(; cost_type=:RDProb, max_step=0.3, sev_case=1, lambda=0.01, inflation=1.0, dist_type=:gaussian)
     dim = 2
     T = Float64
-    C = (dist_type == :gaussian) ? GaussianContext{2,T} : CauchyContext{2,T}
+    C = (dist_type == :gaussian) ? GaussianContext{2,T,4} : CauchyContext{2,T,4}
     workspace = AxisAlignedBox(SVector{dim,T}(0.0, 0.0), SVector{dim,T}(8.5, 5.0))
     start_state = SVector{dim,T}(1.0, 4.0)
     goal_state = SVector{dim,T}(8.0, 2.0)
@@ -124,8 +124,9 @@ function generate_random_obstacles(
     dist_type=:gaussian
 ) where {N,T}
 
+    N2 = N^2
     all_obstacles = Vector{SimpleConvexSet}(existing_obstacles)
-    C = (dist_type == :gaussian) ? GaussianContext{N,T} : CauchyContext{N,T}
+    C = (dist_type == :gaussian) ? GaussianContext{N,T,N2} : CauchyContext{N,T,N2}
     det_obstacles_generated = SimpleConvexSet[]
     
     # Generate deterministic obstacles (using Balls for simplicity in random generation)
@@ -186,7 +187,7 @@ function generate_random_scenario(
 ) where {N,T}
     
     det_obstacles, unc_obstacles_gen = generate_random_obstacles(n_det, n_unc, workspace; inflation=inflation, kwargs...)
-    C = (dist_type == :gaussian) ? GaussianContext{N,T} : CauchyContext{N,T}
+    C = (dist_type == :gaussian) ? GaussianContext{N,T,N2} : CauchyContext{N,T,N2}
 
     is_euclidean = cost_type != :RDProb && cost_type != :RDRisk
 
@@ -258,8 +259,9 @@ function generate_complex_scenario(
     dist_type=:gaussian
 ) where {N,T}
     
+    N2 = N^2
     all_det_obstacles = SimpleConvexSet[]
-    C = (dist_type == :gaussian) ? GaussianContext{N,T} : CauchyContext{N,T}
+    C = (dist_type == :gaussian) ? GaussianContext{N,T,N2} : CauchyContext{N,T,N2}
     # --- Generate Deterministic Obstacles (Boxes first, as they are less flexible) ---
     for _ in 1:n_boxes
         for attempt in 1:100 # Try 100 times to place an obstacle
@@ -377,7 +379,7 @@ function generate_narrow_passage_scenario(;
     start_state = SVector{dim,T}(1, 5)
     goal_state = SVector{dim,T}(9, 5)
     goal = GoalState(goal_state, 0.5)
-    C = (dist_type == :gaussian) ? GaussianContext{dim,T} : CauchyContext{dim,T}
+    C = (dist_type == :gaussian) ? GaussianContext{dim,T,dim^2} : CauchyContext{dim,T,dim^2}
 
     det_obstacles = [
         # The two large walls creating the passage
@@ -419,7 +421,7 @@ function generate_local_minimum_scenario(;
     start_state = SVector{dim,T}(1, 1)
     goal_state = SVector{dim,T}(11, 1)
     goal = GoalState(goal_state, 0.5)
-    C = (dist_type == :gaussian) ? GaussianContext{dim,T} : CauchyContext{dim,T}
+    C = (dist_type == :gaussian) ? GaussianContext{dim,T,dim^2} : CauchyContext{dim,T,dim^2}
 
     det_obstacles = [
         # A large U-shaped obstacle forcing a long detour
@@ -483,7 +485,7 @@ function generate_funnel_trap_scenario(;
     start_state = SVector{dim,T}(5, 1.5)
     goal_state = SVector{dim,T}(5, 15.0)
     goal = GoalState(goal_state, 0.5)
-    C = (dist_type == :gaussian) ? GaussianContext{dim,T} : CauchyContext{dim,T}
+    C = (dist_type == :gaussian) ? GaussianContext{dim,T,dim^2} : CauchyContext{dim,T,dim^2}
 
     det_obstacles = [
         AxisAlignedBox(SVector{dim,T}(1.0, 3.5), SVector{dim,T}(4.0, 13.0)),
@@ -548,7 +550,7 @@ function generate_cluttered_passage_scenario(;
     start_state = SVector{dim,T}(1, 5)
     goal_state = SVector{dim,T}(14, 5)
     goal = GoalState(goal_state, 0.5)
-    C = (dist_type == :gaussian) ? GaussianContext{dim,T} : CauchyContext{dim,T}
+    C = (dist_type == :gaussian) ? GaussianContext{dim,T,dim^2} : CauchyContext{dim,T,dim^2}
 
     # Central block with the narrow passage
     central_block = [
@@ -587,11 +589,12 @@ end
 
 function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e-6, dist_type=:gaussian)
     N = 3
+    N2 = 9
     T = Float64
     
     # 1. Workspace: A 10x10x10 cube
     workspace = AxisAlignedBox(SVector{N,T}(0,0,0), SVector{N,T}(10,10,10))
-    C = (dist_type == :gaussian) ? GaussianContext{N,T} : CauchyContext{N,T}
+    C = (dist_type == :gaussian) ? GaussianContext{N,T,N2} : CauchyContext{N,T,N2}
 
     
     # 2. Start and Goal (Opposite corners)
@@ -615,21 +618,40 @@ function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e
     )
     obs1 = UncertainObstacle(mean1, cov1, 0.5, 2.0, dist_type=dist_type)
 
-    unc_obstacles = [obs1]
+    mean2 = SVector(2.0, 2.0, 2.0)
+    cov2  = SMatrix{3,3,T}(
+        0.2, 0.0, 0.0,
+        0.0, 0.8, 0.0,
+        0.0, 0.0, 0.4
+    )
+    obs2 = UncertainObstacle(mean2, cov2, 0.5, 2.0, dist_type=dist_type)
+
+    mean3 = SVector(9.0, 7.5, 7.0)
+    cov3  = SMatrix{3,3,T}(
+        0.6, 0.0, 0.0,
+        0.0, 0.1, 0.0,
+        0.0, 0.0, 0.2
+    )
+    obs3 = UncertainObstacle(mean3, cov3, 0.5, 2.0, dist_type=dist_type)
+
+
+
+    unc_obstacles = [obs1, obs2, obs3]
+    l = length(unc_obstacles)
     
     if cost_type == :RDProb
         checker = CollisionChecker(det_obstacles)
-        static_obst = SVector{1, UncertainObstacle{N,T,C}}(unc_obstacles)
+        static_obst = SVector{l, UncertainObstacle{N,T,C}}(unc_obstacles)
         bvp = RDProbSteering(static_obst, T(max_step))
     elseif cost_type == :RDRisk
 
         checker = CollisionChecker(det_obstacles)
-        static_obst = SVector{1, UncertainObstacle{N,T,C}}(unc_obstacles)
+        static_obst = SVector{l, UncertainObstacle{N,T,C}}(unc_obstacles)
         bvp = RDRiskSteering(static_obst, T(max_step))
     elseif cost_type == :RDProbHybrid 
 
         checker = CollisionChecker(det_obstacles)
-        static_obst = SVector{1, UncertainObstacle{N,T,C}}(unc_obstacles)
+        static_obst = SVector{l, UncertainObstacle{N,T,C}}(unc_obstacles)
         bvp = HybridSteering(static_obst, T(lambda), T(max_step))
     else # Fallback to Standard RRT* (Treat uncertains as deterministic balls)
         extra_balls = [Ball(o.mean, o.radius) for o in unc_obstacles]
