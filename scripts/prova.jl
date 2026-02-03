@@ -13,11 +13,11 @@ using JET
 #problem = generate_funnel_trap_scenario(cost_type=:RDProbHybrid, lambda=0.0000001)
 #problem = generate_complex_scenario(cost_type = :RDRisk)
 #problem = get_paper_scenario()
-#problem = generate_complex_scenario(cost_type = :RDProb, n_unc=35)
+problem = generate_complex_scenario(cost_type = :RDProb, n_unc=25, n_boxes = 15, n_balls = 10)
 
-#problem = get_paper_scenario(cost_type = :RDProb)
+#problem = get_paper_scenario(cost_type = :Euler)
      
-problem = get_simple_3d_scenario(cost_type = :RDProbHybrid, lambda=0.000000001)
+#problem = get_simple_3d_scenario(cost_type = :RDProbHybrid, lambda=0.000000001)
 
 saveplot = false
 
@@ -26,7 +26,7 @@ saveplot = false
 # --- 2. Define the Planner ---
 planner = RRTStar(
     n_samples = 10000,
-    search_radius_factor = 0.7,
+    search_radius_factor = 0.5,
     cost_steer_threshold = 0.05,
     sampler = UniformSampler(goal_bias=0.05),
     #sampler = MahalanobisFrontierSampler(λ_dist=0.05, λ_risk=100.0,goal_bias=0.05),
@@ -39,7 +39,7 @@ planner = RRTStar(
 )
 ##
 # --- 3. Run the Planner ---
-solution = plan!(planner, problem)
+@profview_allocs solution = plan!(planner, problem);
 #, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
@@ -49,6 +49,8 @@ solution = plan!(planner, problem)
     summarize_solution(solution, problem, planner)
     
     rd_prob_estimation = evaluate_path_cost(solution.path, validation_cost_func)
+
+##
     mc_probs = run_monte_carlo_validation(solution, validation_cost_func; n_samples=5000)
 ##
     @info "Generating plot..."

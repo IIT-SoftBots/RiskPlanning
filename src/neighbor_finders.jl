@@ -248,6 +248,17 @@ function rand_dispersed_state(cc::CollisionChecker, ss::AxisAlignedBox, finder::
     return best_sample
 end
 
+@inline function child_key_sq(child, qp::SVector)
+    ctr = SVector(RegionTrees.center(child.boundary))  # make sure this is non-alloc
+    return sum(abs2, qp - ctr)
+end
+
+@inline function child_order(cell::RegionTrees.Cell{Int,N,T,L}, qp::SVector{N,T}) where {N,T,L}
+    ch = children(cell)                               # NTuple{L,Cell}
+    d  = ntuple(i -> child_key_sq(ch[i], qp), Val(L)) # NTuple{L,T}
+    perm = sortperm(SVector{L,T}(d))                  # SVector{L,Int}
+    return ntuple(i -> ch[perm[i]], Val(L))           # NTuple{L,Cell}
+end
 
 # --- Internal N-tree Helpers ---
 function _dist_sq_to_box(p::SVector{N,T}, box::RegionTrees.HyperRectangle{N,T}) where {N,T}
@@ -262,11 +273,13 @@ function _dist_sq_to_box(p::SVector{N,T}, box::RegionTrees.HyperRectangle{N,T}) 
     return dist_sq
 end
 
-function _find_nearest_recursive!(cell::Cell{Int,N,T,L},
-                                  query_point::SVector{N,T},
-                                  all_states::AbstractVector{<:SVector{N,T}},
-                                  best_idx::Vector{Int},
-                                  min_dist_sq::Vector{T}) where {N,T,L}
+@inline function _find_nearest_recursive!(
+    cell::Cell{Int,N,T,L},
+    query_point::SVector{N,T},
+    all_states,
+    best_idx::Vector{Int},
+    min_dist_sq::Vector{T}
+) where {N,T,L}
 
     if isleaf(cell)
         if cell.data != 0
@@ -282,21 +295,11 @@ function _find_nearest_recursive!(cell::Cell{Int,N,T,L},
         return
     end
 
-    # Pruning
     _dist_sq_to_box(query_point, cell.boundary) > min_dist_sq[1] && return
 
-    # --- Heuristic search order (1D) ---
-    cell_children = vec(children(cell))   # <--- key change: flatten!
-
-    distances_sq = map(cell_children) do c
-        ctr = SVector{N,T}(RegionTrees.center(c.boundary))
-        sum(abs2, query_point - ctr)
-    end
-
-    perm = sortperm(collect(distances_sq))  # now this is a Vector, not a Matrix
-
-    for i in perm
-        _find_nearest_recursive!(cell_children[i], query_point, all_states, best_idx, min_dist_sq)
+    ordered = child_order(cell, query_point)  # NTuple{L,...}
+    @inbounds for i in 1:L
+        _find_nearest_recursive!(ordered[i], query_point, all_states, best_idx, min_dist_sq)
     end
 end
 

@@ -51,7 +51,7 @@ Much faster than SpecialFunctions.erf for scalar evaluations.
 
     # A&S formula 7.1.26
     t = 1.0 / (1.0 + p * abs_x)
-    y = 1.0 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * exp(-abs_x^2)
+    y = 1.0 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * SLEEFPirates.exp(-abs_x^2)
 
     return sign_x * y
 end
@@ -158,7 +158,8 @@ function _compute_risk_density(
     val_erf1 = (b + c) * inv_sqrt_2_c
     val_erf2 = b * inv_sqrt_2_c
     erf_term = fast_erf(val_erf1) - fast_erf(val_erf2)
-    
+    #erf_term = erf(val_erf2, val_erf1)
+
     val = norm(d) * exp_term * erf_term
 
     return val / (pinorm * twonorm * sqrt_2_c * ctx.sqrt_det_cov)

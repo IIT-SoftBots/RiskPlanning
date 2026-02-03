@@ -14,11 +14,14 @@ export CollisionChecker, Goal, GoalState, ChanceConstraintChecker, AbstractColli
 export is_free_state, is_free_motion, rand_free_state, intersects, sweep_intersecting, is_probabilistically_feasible
 
 # TODO we could probably find better collision checking algorithms, maybe enven continuous ones
+# For example we could skip checking collisions for some obstacles, for example we could put obstacles in a N-tree aswell and check only those within radius ≈ segment_length + max_obstacle_radius of the segment midpoint
 # TODO also maybe a functor design is better
+
 
 "Abstract supertype for all collision checking strategies."
 abstract type AbstractCollisionChecker end
 
+# TODO we can probably make this better
 """
     CollisionChecker(obstacles::Vector{<:SimpleConvexSet})
 
@@ -124,40 +127,29 @@ function is_probabilistically_feasible(checker::ChanceConstraintChecker, x_mean:
     return total_collision_prob_bound <= checker.safety_threshold
 end
 
-
-"Checks if a single state `x` is in free space."
-function is_free_state(cc::CollisionChecker, x::S) where {S <: AbstractVector{<:Number}}
-    # Iterate over the field names (:boxes, :balls, etc.)
-    for name in fieldnames(typeof(cc))
-        obstacle_vector = getfield(cc, name)
-        for obs in obstacle_vector
-            if is_colliding_state(obs, x)
-                return false 
-            end
-        end
-    end
-    return true
+@generated function obstacle_vectors(cc::CollisionChecker)
+    fields = fieldnames(CollisionChecker)
+    # Build an expression returning a tuple (getfield(cc, :boxes), getfield(cc, :balls), ...)
+    exprs = [:(getfield(cc, $(QuoteNode(f)))) for f in fields]
+    return :(($(exprs...),))
 end
-# Function barrier to specialize
-is_colliding_state(set::SimpleConvexSet, x::AbstractVector) = x in set
 
-"Checks if a straight-line motion between `x0` and `xf` is collision-free."
-function is_free_motion(cc::CollisionChecker, x0::S, xf::S) where {S <: AbstractVector{<:Number}}
-    # Iterate over the field names of the CollisionChecker struct (e.g., :boxes, :balls)
-    for name in fieldnames(typeof(cc))
-        obstacle_vector = getfield(cc, name)
-        for obs in obstacle_vector
-            if _is_motion_colliding(obs, x0, xf)
-                return false
-            end
+@inline function is_free_state(cc::CollisionChecker{N,T}, x::SVector{N,T}) where {N,T}
+    @inbounds for vec in obstacle_vectors(cc)
+        for obs in vec
+            x in obs && return false
         end
     end
     return true
 end
 
-"Checks if a straight-line motion is free by checking against a single obstacle."
-function _is_motion_colliding(obstacle::SimpleConvexSet, x0, xf)
-    return sweep_intersecting(obstacle, x0, xf)
+@inline function is_free_motion(cc::CollisionChecker{N,T}, x0::SVector{N,T}, xf::SVector{N,T}) where {N,T}
+    @inbounds for vec in obstacle_vectors(cc)
+        for obs in vec
+            sweep_intersecting(obs, x0, xf) && return false
+        end
+    end
+    return true
 end
 
 function sweep_intersecting(B::Ball, x0::S, xf::S) where {S <: AbstractVector{<:Number}}
