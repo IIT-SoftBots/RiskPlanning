@@ -34,7 +34,7 @@ end
     fast_erf(x)
 
 Approximation of the error function with maximum error 1.5e-7.
-Much faster than SpecialFunctions.erf for scalar evaluations.
+Much faster than SpecialFunctions.erf for scalar evaluations (cause its a polynomial).
 """
 @inline function fast_erf(x::T) where {T}
     # Save the sign
@@ -42,6 +42,7 @@ Much faster than SpecialFunctions.erf for scalar evaluations.
     abs_x = abs(x)
 
     # Constants for Abramowitz and Stegun approximation
+    # https://personal.math.ubc.ca/%7Ecbm/aands/page_299.htm
     a1 = 0.254829592
     a2 = -0.284496736
     a3 = 1.421413741

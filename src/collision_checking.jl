@@ -126,7 +126,7 @@ function is_probabilistically_feasible(checker::ChanceConstraintChecker, x_mean:
     # The state is feasible if the total upper-bounded probability is within the safety threshold.
     return total_collision_prob_bound <= checker.safety_threshold
 end
-
+#=
 @generated function obstacle_vectors(cc::CollisionChecker)
     fields = fieldnames(CollisionChecker)
     # Build an expression returning a tuple (getfield(cc, :boxes), getfield(cc, :balls), ...)
@@ -151,6 +151,30 @@ end
     end
     return true
 end
+=#
+
+# The above is more general but allocates, we can work on that but it is not pressing
+
+@inline function is_free_state(cc::CollisionChecker{N,T}, x::SVector{N,T}) where {N,T}
+    @inbounds for obs in cc.boxes
+        x in obs && return false
+    end
+    @inbounds for obs in cc.balls
+        x in obs && return false
+    end
+    return true
+end
+
+@inline function is_free_motion(cc::CollisionChecker{N,T}, x0::SVector{N,T}, xf::SVector{N,T}) where {N,T}
+    @inbounds for obs in cc.boxes
+        sweep_intersecting(obs, x0, xf) && return false
+    end
+    @inbounds for obs in cc.balls
+        sweep_intersecting(obs, x0, xf) && return false
+    end
+    return true
+end
+
 
 function sweep_intersecting(B::Ball, x0::S, xf::S) where {S <: AbstractVector{<:Number}}
     x0 in B && return true

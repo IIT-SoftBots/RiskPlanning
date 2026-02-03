@@ -151,10 +151,10 @@ end
 
 function find_nearest_neighbor(finder::NTreeFinder{N,T}, state::SVector{N,T}, all_states::AbstractVector) where {N,T}
     isleaf(finder.tree) && finder.tree.data == 0 && return -1, typemax(T)
-    best_idx = [-1]
-    min_dist_sq = [typemax(T)]
+    best_idx = Ref{Int}(-1) # Reference so that we do not allocate, but we are really splitting hair here
+    min_dist_sq = Ref{T}(typemax(T))
     _find_nearest_recursive!(finder.tree, state, all_states, best_idx, min_dist_sq)
-    return best_idx[1], sqrt(min_dist_sq[1])
+    return best_idx[], sqrt(min_dist_sq[])
 end
 
 # This one is called a lot, we should understand why
@@ -277,8 +277,8 @@ end
     cell::Cell{Int,N,T,L},
     query_point::SVector{N,T},
     all_states,
-    best_idx::Vector{Int},
-    min_dist_sq::Vector{T}
+    best_idx::Base.RefValue{Int},
+    min_dist_sq::Base.RefValue{T}
 ) where {N,T,L}
 
     if isleaf(cell)
@@ -287,17 +287,17 @@ end
                 v = all_states[cell.data] - query_point
                 dist_sq = sum(abs2, v)
             end
-            if dist_sq < min_dist_sq[1]
-                min_dist_sq[1] = dist_sq
-                best_idx[1] = cell.data
+            if dist_sq < min_dist_sq[]
+                min_dist_sq[] = dist_sq
+                best_idx[] = cell.data
             end
         end
         return
     end
 
-    _dist_sq_to_box(query_point, cell.boundary) > min_dist_sq[1] && return
+    _dist_sq_to_box(query_point, cell.boundary) > min_dist_sq[] && return
 
-    ordered = child_order(cell, query_point)  # NTuple{L,...}
+    ordered = child_order(cell, query_point)
     @inbounds for i in 1:L
         _find_nearest_recursive!(ordered[i], query_point, all_states, best_idx, min_dist_sq)
     end
