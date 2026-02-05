@@ -118,7 +118,7 @@ function run_paper_reproduction_benchmark(;
             Random.seed!(hash((:Inflated, χ, i)))
             plan!(planner_geom, geom_problem, finder_factory)
         end
-        ThreadsX.foreach(enumerate(geom_runs)) do (i, sol)
+        foreach(enumerate(geom_runs)) do (i, sol)
             process_solution(sol, :Inflated, χ, i)
         end
     end

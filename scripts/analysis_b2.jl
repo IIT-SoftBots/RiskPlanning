@@ -106,6 +106,7 @@ function plot_convergence_curves_by_samples(df_raw::DataFrame, scenario_name::St
     println("Saved sample-based convergence plot to plots/$filename")
 end
 
+# TODO maybe dont do normalized
 """
     plot_convergence_curves_by_time(df_raw, scenario_name)
 
@@ -191,7 +192,7 @@ function main_analysis()
     println("\n" * "="^120)
     println("SAMPLER PERFORMANCE SUMMARY")
     println("="^120)
-    pretty_table(summary_df; highlighters=(Highlighter((data, i, j) -> (j == 3) && data[i, j] < 1.0, bold=true, foreground=:red),))
+    pretty_table(summary_df; highlighters=[TextHighlighter((data, i, j) -> (j == 3) && data[i, j] < 1.0, bold=true, foreground=:red)])
 
     scenarios = unique(summary_df.Scenario)
     for scenario in scenarios

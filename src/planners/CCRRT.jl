@@ -151,7 +151,7 @@ function PlanningCore.plan!(
     # Provide a correctly typed empty vector for the convergence history
     empty_history = Tuple{Int, T_type, T_type}[]
 
-    return extract_solution(state, problem, planning_time, nothing, finder_name, final_status, empty_history)
+    return extract_solution(state, problem, planning_time, nothing, nothing, finder_name, final_status, empty_history)
 end
 
 

@@ -9,7 +9,7 @@ using ..Geometry
 export UncertainObstacle, EuclideanLength, UncPoly
 export RiskCosts, RDensity, RDProb, RDRisk, RDProbHybrid, CCProb
 export RDSteering, RDProbSteering, RDRiskSteering, HybridSteering, CCProbSteering
-export get_shape_matrix
+export get_inv_shape_matrix, get_shape_matrix
 
 export AbstractDistributionContext, GaussianContext, CauchyContext
 
@@ -92,7 +92,6 @@ function UncertainObstacle(mean::SVector{N,T}, shape_matrix, radius::T=zero(T), 
 end
 
 # --- Accessors ---
-
 """
     get_shape_matrix(obs)
 

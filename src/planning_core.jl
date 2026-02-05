@@ -3,8 +3,10 @@ module PlanningCore
 using ..Dynamics
 using ..CollisionChecking
 using ..Geometry
+using ..TimingMacros
 using StaticArrays
 using Graphs
+using TimerOutputs
 
 export PlanningProblem, PlannerSolution, AbstractPlanner, plan!, FirstSolutionInfo
 
@@ -64,7 +66,7 @@ A comprehensive, type-stable container for all results from a planning query.
 - `planning_time::Float64`: The total time taken by the `plan!` call in seconds.
 """
 struct PlannerSolution{
-    N, T,
+    N, T, TO,
     V_path <: AbstractVector{SVector{N,T}},
     V_states <: AbstractVector{SVector{N,T}},
     V_indices <: AbstractVector{Int},
@@ -81,6 +83,7 @@ struct PlannerSolution{
     path_indices::V_indices
     costs_to_come::V_costs
     planning_time::T
+    time_sections::TO
     finder_name::String
     first_solution_info::FSI
     convergence_history::CH

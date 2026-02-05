@@ -5,6 +5,8 @@ using StaticArrays
 using Graphs
 using Infiltrator
 
+include("timingmacros.jl")
+
 # --- 1. Core Modules: Foundational data structures and mathematics ---
 include("geometry.jl")
 include("dynamics.jl")
@@ -34,6 +36,9 @@ include("reporting_utils.jl")
 
 
 # --- Re-exports ---
+
+using .TimingMacros
+export @maybe_timeit
 
 # Plotting & Reporting
 using .Plotting
@@ -87,7 +92,7 @@ export extract_solution, backtrack_path, find_best_goal_node_cost, recalculate_a
 
 
 export dimension
-export get_shape_matrix
+export get_inv_shape_matrix, get_shape_matrix
 export AbstractDistributionContext, GaussianContext, CauchyContext
 
 

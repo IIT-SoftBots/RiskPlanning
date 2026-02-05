@@ -6,12 +6,15 @@ module RiskComputation
 
 using ..RiskCostsDefinitions
 using ..Dynamics
+using ..TimingMacros
 using StaticArrays
 using LinearAlgebra
 using SpecialFunctions
 using SimpleNonlinearSolve
 using LoopVectorization
 using SLEEFPirates
+using TimerOutputs
+using TimerOutputs: TimerOutput
 using Infiltrator
 
 export steer_towards
@@ -446,21 +449,21 @@ end
 Computes a new state `x_new` by steering from `x0` towards `xf`, respecting
 both a maximum Euclidean distance `max_dist` and a maximum cost `cost_bound`.
 """
-function steer_towards(bvp::SteeringBVP{<:Any, <:EuclideanLength}, x0::S, xf::S, max_dist::T, ::T)  where {T,S <: AbstractVector{T}}
+function steer_towards(bvp::SteeringBVP{<:Any, <:EuclideanLength}, x0::S, xf::S, max_dist::T, ::T, to::Union{TimerOutput, Nothing}=nothing)  where {T,S <: AbstractVector{T}}
     dist = norm(x0 - xf)
     x_new = dist > max_dist ? x0 + (xf - x0) * (max_dist / dist) : xf
     cost = bvp.cost(x0, x_new)
     return x_new, cost
 end
 
-function steer_towards(bvp::SteeringBVP{D, C, SC}, x0::S, xf::S, max_dist::T, cost_bound::T) where {D, C<:RiskCosts, SC, T, S<:AbstractVector{T}}
+function steer_towards(bvp::SteeringBVP{D, C, SC}, x0::S, xf::S, max_dist::T, cost_bound::T, to::Union{TimerOutput, Nothing}=nothing) where {D, C<:RiskCosts, SC, T, S<:AbstractVector{T}}
     dist = norm(x0 - xf)
     xf_truncated = dist > max_dist ? x0 + (xf - x0) * (max_dist / dist) : xf
 
-    cost_full = bvp.cost(x0, xf_truncated) ::T
+    cost_full = @maybe_timeit to "Steer: Cost Eval" bvp.cost(x0, xf_truncated) ::T
 
     x_new = if cost_full > cost_bound
-        s = inverse_problem(bvp.cost, x0, xf_truncated, cost_bound, cost_bound / cost_full) ::T #NaN is Float64 anyways
+        s = @maybe_timeit to "Steer: Inverse Problem" inverse_problem(bvp.cost, x0, xf_truncated, cost_bound, cost_bound / cost_full) ::T #NaN is Float64 anyways
         s_safe = isnan(s) ? zero(T) : clamp(s, zero(T), one(T))
         x0 + (xf_truncated - x0) * s_safe
     else

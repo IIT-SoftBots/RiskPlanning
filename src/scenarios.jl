@@ -243,7 +243,7 @@ This function improves upon simple random generation by:
 """
 function generate_complex_scenario(
     ;
-    workspace::AxisAlignedBox{N,T} = AxisAlignedBox(SVector(0.0, 0.0), SVector(15.0, 10.0)),
+    workspace::AxisAlignedBox{N,T},
     n_boxes::Int = 8,
     n_balls::Int = 8,
     n_unc::Int = 6,
@@ -262,18 +262,16 @@ function generate_complex_scenario(
     N2 = N^2
     all_det_obstacles = SimpleConvexSet[]
     C = (dist_type == :gaussian) ? GaussianContext{N,T,N2} : CauchyContext{N,T,N2}
-    # --- Generate Deterministic Obstacles (Boxes first, as they are less flexible) ---
+     # --- Deterministic Boxes ---
     for _ in 1:n_boxes
-        for attempt in 1:100 # Try 100 times to place an obstacle
-            width = rand() * (box_size_range[2] - box_size_range[1]) + box_size_range[1]
-            height = rand() * (box_size_range[2] - box_size_range[1]) + box_size_range[1]
+        for _attempt in 1:100
+            # random side lengths per axis (works in 2D and 3D)
+            box_dims = rand(SVector{N,T}) .* T(box_size_range[2] - box_size_range[1]) .+ T(box_size_range[1])
             lo = rand(workspace)
-            hi = lo + SVector(width, height)
-            
-            # Ensure the box is within the workspace
+            hi = lo + box_dims
+
             if all(hi .<= workspace.hi)
                 new_box = AxisAlignedBox(lo, hi)
-                # Check for overlap with existing obstacles
                 if !any(obs -> intersects(new_box, obs), all_det_obstacles)
                     push!(all_det_obstacles, new_box)
                     break
@@ -281,13 +279,14 @@ function generate_complex_scenario(
             end
         end
     end
-    
+
+    # --- Deterministic Balls ---
     for _ in 1:n_balls
-        for attempt in 1:100
-            radius = rand() * (ball_radius_range[2] - ball_radius_range[1]) + ball_radius_range[1]
+        for _attempt in 1:100
+            radius = T(rand() * (ball_radius_range[2] - ball_radius_range[1]) + ball_radius_range[1])
             center = rand(workspace)
             new_ball = Ball(center, radius)
-            
+
             if !any(obs -> intersects(new_ball, obs), all_det_obstacles)
                 push!(all_det_obstacles, new_ball)
                 break
@@ -300,19 +299,20 @@ function generate_complex_scenario(
     # For checking overlaps, we'll use bounding balls for all deterministic obstacles
     bounding_balls_for_check = [_get_bounding_ball(obs) for obs in all_det_obstacles]
 
+    scale_choices = collect(T(0.3):T(0.05):T(unc_covariance_scale))
+
     for _ in 1:n_unc
-        for attempt in 1:100
-            radius = (rand() * (unc_radius_range[2] - unc_radius_range[1]) + unc_radius_range[1]) * inflation
+        for _attempt in 1:100
+            radius = T((rand() * (unc_radius_range[2] - unc_radius_range[1]) + unc_radius_range[1]) * inflation)
             mean = rand(workspace)
-            
-            # Check for overlaps with deterministic and other uncertain obstacles
+
             if !any(b -> intersects(Ball(mean, radius), b), bounding_balls_for_check)
-                A = randn(SMatrix{N, N, T})
-                cov = A' * A * rand(collect(0.3:0.05:unc_covariance_scale))
-                sev = 1.0 # Default severity
-                
+                A = randn(SMatrix{N,N,T,N2})
+                cov = (A' * A) * rand(scale_choices)
+                sev = T(1.0)
+
                 push!(unc_obstacles_vec, UncertainObstacle(mean, cov, radius, sev; dist_type=dist_type))
-                push!(bounding_balls_for_check, Ball(mean, radius)) # Add for next checks
+                push!(bounding_balls_for_check, Ball(mean, radius))
                 break
             end
         end
@@ -360,12 +360,11 @@ function generate_complex_scenario(
     elseif cost_type == :RDProbHybrid 
         HybridSteering(static_unc_obstacles, T(lambda), T(max_step))
     else # Fallback to Euclidean 
-        SteeringBVP(SingleIntegratorDynamics{2}(), EuclideanLength(), BoundedControlNorm(max_step))
+        SteeringBVP(SingleIntegratorDynamics{N}(), EuclideanLength(), BoundedControlNorm(max_step))
     end
 
     return PlanningProblem(start_state, goal, workspace, checker, bvp)
 end
-
 
 """
 Generates a 'bug trap' scenario with a narrow passage, a classic challenge for RRTs.
@@ -514,7 +513,7 @@ function generate_funnel_trap_scenario(;
         unc_obstacles = SVector{0, UncertainObstacle{dim,T,C}}()
     else
         checker = CollisionChecker(det_obstacles)
-        unc_obstacles = SVector{length(unc_obstacles_list), UncertainObstacle{dim,T}}(unc_obstacles_list)
+        unc_obstacles = SVector{length(unc_obstacles_list), UncertainObstacle{dim,T,C}}(unc_obstacles_list)
     end
 
     bvp = if cost_type == :RDProb

@@ -4,6 +4,7 @@ using StaticArrays
 using Graphs
 using NearestNeighbors
 using LinearAlgebra
+using TimerOutputs
 using Infiltrator
 using ..Dynamics
 using ..CollisionChecking
@@ -13,6 +14,7 @@ using ..NeighborFinders
 using ..RiskComputation
 using ..SamplingUtils
 using ..SolutionUtils
+using ..TimingMacros
 
 export RRTStar, constant_radius_fn, shrinking_radius_fn, linear_decay_fn, exponential_decay_fn, RRTStarState
 
@@ -126,9 +128,11 @@ The main entry point for running a motion planner.
 function PlanningCore.plan!(
     planner::RRTStar, 
     problem::PlanningProblem{N,T,GS,WS,CC,BVP}, 
-    finder_factory = make_ntree_finder
+    finder_factory = make_ntree_finder;
+    instrument::Bool = false
 ) where {N,T,GS,WS,CC,BVP}
 
+    to = instrument ? TimerOutput() : nothing
     start_time = time() # Start the timer
     first_solution_info_ref = Ref{Union{Nothing, FirstSolutionInfo{N,T,Vector{SVector{N,T}}}}}(nothing)
     first_solution_found = false
@@ -174,7 +178,7 @@ function PlanningCore.plan!(
 
 
     # --- Main Loop ---
-    for i in 1:planner.n_samples
+    @maybe_timeit to "Main Loop" for i in 1:planner.n_samples
 
         if (time() - start_time) > planner.max_time
             final_status = :timed_out_graceful
@@ -185,23 +189,26 @@ function PlanningCore.plan!(
          
 
         # 1. Sample
-        x_rand = sample(planner.sampler,state,problem)
+        @maybe_timeit to "Sample" x_rand = sample(planner.sampler,state,problem)
 
         # 2. Find nearest node in the tree
-        nearest_idx, nearest_dist = find_nearest_neighbor(state.finder, x_rand, view(state.states, 1:state.node_count))
+        @maybe_timeit to "Find Nearest" nearest_idx, nearest_dist = find_nearest_neighbor(state.finder, x_rand, view(state.states, 1:state.node_count))
         # Handle case where tree is empty or nn fails
         nearest_idx == -1 && continue
         x_nearest = state.states[nearest_idx]
 
         # 3. Steer towards the random sample
-        x_new::SVector{N,T}, _ = steer_towards(bvp, x_nearest, x_rand, steering_dist, risk_radius)
+        @maybe_timeit to "Steer" x_new, _ = steer_towards(bvp, x_nearest, x_rand, steering_dist, risk_radius, to)
         # Skip if steer produced no meaningful movement
         norm(x_new - x_nearest) < 1.0e-6 && continue
 
         # 4. Check for collision on the new edge
-        if is_free_motion(problem.checker, x_nearest, x_new)
+        # Moved outside of the if to time it
+        @maybe_timeit to "Collision Check" free = is_free_motion(problem.checker, x_nearest, x_new)
+
+        if free
             # Find candidate neighbors 
-            find_neighbors_in_range!(
+            @maybe_timeit to "Find Neighbors in Range" find_neighbors_in_range!(
                 candidate_indices_buffer,
                 state.finder,
                 x_new,
@@ -217,7 +224,7 @@ function PlanningCore.plan!(
             end
 
             # --- Choose Parent (Connect Step) ---
-            parent_idx, min_cost_to_new = choose_best_parent(
+            @maybe_timeit to "Best Parent" parent_idx, min_cost_to_new = choose_best_parent(
                 state, x_new, nearest_idx, candidate_indices_buffer,
                 problem.bvp, problem.checker
             )
@@ -244,7 +251,7 @@ function PlanningCore.plan!(
                 end
             end
 
-            rewire_status = rewire_neighbors!(
+            @maybe_timeit to "Rewire" rewire_status = rewire_neighbors!(
                 state, planner, new_idx, candidate_indices_buffer, # Use the buffer again
                 parent_idx, problem.bvp, problem.checker, start_time, planner.max_time
             )
@@ -276,8 +283,8 @@ function PlanningCore.plan!(
             push!(convergence_history, (state.node_count - 1, planning_time, final_best_cost))
         end
     end
-
-    return extract_solution(state, problem, planning_time, first_solution_info_ref[], finder_name, final_status, convergence_history)
+    instrument ? disable_timer!(to) : nothing
+    return extract_solution(state, problem, planning_time, to, first_solution_info_ref[], finder_name, final_status, convergence_history)
 end
 
 function add_node!(state::RRTStarState, new_state, parent_idx, cost_to_come)

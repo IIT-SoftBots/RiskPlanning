@@ -7,6 +7,8 @@ using ..NeighborFinders
 using Graphs
 using LinearAlgebra
 using StaticArrays
+using TimerOutputs
+
 
 export is_successful, get_path, get_path_indices, get_graph, get_states, get_costs_to_come
 export get_parent, get_children, get_edge_cost, get_cost_from_parent, calculate_path_length, evaluate_path_cost
@@ -122,6 +124,7 @@ function extract_solution(
     state, # Can be RRTStarState or CCRRTStarState
     problem::PlanningProblem, 
     planning_time::T, 
+    timer_output,
     first_solution_info, 
     finder_name::String, 
     final_status::Symbol, 
@@ -158,6 +161,7 @@ function extract_solution(
             path_indices,
             view(state.costs, 1:state.node_count),
             planning_time,
+            timer_output,
             finder_name,
             first_solution_info,
             convergence_history
@@ -170,6 +174,7 @@ function extract_solution(
             view(state.states, 1:state.node_count), [1],
             view(state.costs, 1:state.node_count),
             planning_time,
+            timer_output,
             finder_name,
             first_solution_info,
             convergence_history
@@ -269,6 +274,43 @@ function evaluate_path_cost(path::AbstractVector{SVector{N,T}}, cost_func::CostF
         total_cost += cost_func(path[i-1], path[i])
     end
     return total_cost
+end
+
+
+"""
+    flatten_timer(to::TimerOutput) -> Dict{String, Float64}
+
+Converts a nested TimerOutput tree into a flat dictionary of { "SectionName" => Seconds }.
+Entries are namespaced, e.g., "Main Loop/Steer/Inverse Problem".
+Returns an empty dict if `to` is nothing.
+"""
+function flatten_timer(to::Nothing)
+    return Dict{String, Float64}()
+end
+
+function flatten_timer(to::TimerOutput)
+    results = Dict{String, Float64}()
+    
+    # Recursive helper
+    function _traverse(section, prefix)
+        name = TimerOutputs.name(section)
+        # TimerOutputs stores time in nanoseconds (Int64)
+        t_sec = TimerOutputs.time(section) / 1e9
+        
+        # Build the key: "Main Loop/Steer"
+        full_key = isempty(prefix) ? name : "$prefix/$name"
+        
+        results[full_key] = t_sec
+        
+        # Recurse into children
+        for child in values(TimerOutputs.children(section))
+            _traverse(child, full_key)
+        end
+    end
+
+    # Start traversal
+    _traverse(to, "")
+    return results
 end
 
 end # module SolutionUtils

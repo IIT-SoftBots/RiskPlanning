@@ -27,7 +27,7 @@ function analyze_sensitivity_results()
     data = wload(results_path)
     df_raw = data["results_df"]
 
-    set_theme!(theme_latexfonts(), fontsize=20)
+    set_theme!(theme_latexfonts(), fontsize=25)
 
     # --- 2. Aggregate Data ---
     # We only need one aggregation, grouping by all factors.

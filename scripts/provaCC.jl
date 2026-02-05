@@ -6,15 +6,12 @@ using GLMakie
 using StaticArrays
 
 
-scenario_generator = RiskPlanning.generate_funnel_trap_scenario
-# scenario_generator = RiskPlanning.generate_local_minimum_scenario
-# scenario_generator = RiskPlanning.get_paper_scenario
-# scenario_generator = () -> RiskPlanning.generate_complex_scenario(n_unc=10)
 
-base_problem = scenario_generator(cost_type=:RDProb) # cost_type doesn't matter here
+
+base_problem = get_paper_scenario(cost_type=:RDProb) # cost_type doesn't matter here
 validation_cost_func = base_problem.bvp.cost
 # Step B: Define the safety threshold for the chance constraint
-safety_threshold = 0.1 # Prune if P(collision) > 5%
+safety_threshold = 0.2 # Prune if P(collision) > 10%
 
 # Step C: Create the specialized ChanceConstraintChecker
 # This checker will handle both deterministic and probabilistic collision checks.
