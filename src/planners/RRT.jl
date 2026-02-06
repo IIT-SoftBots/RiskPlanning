@@ -5,6 +5,7 @@ using Graphs
 using NearestNeighbors
 using LinearAlgebra
 using TimerOutputs
+using TimerOutputs: TimerOutput
 using Infiltrator
 using ..Dynamics
 using ..CollisionChecking
@@ -129,11 +130,19 @@ function PlanningCore.plan!(
     planner::RRTStar, 
     problem::PlanningProblem{N,T,GS,WS,CC,BVP}, 
     finder_factory = make_ntree_finder;
-    instrument::Bool = false
+    instrument::Union{Bool, TimerOutput} = false
 ) where {N,T,GS,WS,CC,BVP}
 
-    to = instrument ? TimerOutput() : nothing
-    start_time = time() # Start the timer
+    # 1. Timer Setup Logic
+    to = if instrument isa TimerOutput
+        instrument
+    elseif instrument === true
+        TimerOutput()
+    else
+        nothing
+    end
+
+    start_time = time() # Start the global timer (needed to )
     first_solution_info_ref = Ref{Union{Nothing, FirstSolutionInfo{N,T,Vector{SVector{N,T}}}}}(nothing)
     first_solution_found = false
 
@@ -174,8 +183,9 @@ function PlanningCore.plan!(
     # --- Pre-allocate a buffer for neighbor searches ---
     # This vector will be reused in every iteration, regardless of the finder type.
     candidate_indices_buffer = Int[]
-    sizehint!(candidate_indices_buffer, 50) # Optional: for performance
-
+    sizehint!(candidate_indices_buffer, 100) # Optional: for performance
+    edge_cost_cache = Dict{Int, T}() 
+    sizehint!(edge_cost_cache, length(candidate_indices_buffer)) 
 
     # --- Main Loop ---
     @maybe_timeit to "Main Loop" for i in 1:planner.n_samples
@@ -207,6 +217,8 @@ function PlanningCore.plan!(
         @maybe_timeit to "Collision Check" free = is_free_motion(problem.checker, x_nearest, x_new)
 
         if free
+
+            empty!(edge_cost_cache)
             # Find candidate neighbors 
             @maybe_timeit to "Find Neighbors in Range" find_neighbors_in_range!(
                 candidate_indices_buffer,
@@ -226,7 +238,7 @@ function PlanningCore.plan!(
             # --- Choose Parent (Connect Step) ---
             @maybe_timeit to "Best Parent" parent_idx, min_cost_to_new = choose_best_parent(
                 state, x_new, nearest_idx, candidate_indices_buffer,
-                problem.bvp, problem.checker
+                problem.bvp, problem.checker, edge_cost_cache, to
             )
             new_idx = add_node!(state, x_new, parent_idx, min_cost_to_new)
 
@@ -253,7 +265,7 @@ function PlanningCore.plan!(
 
             @maybe_timeit to "Rewire" rewire_status = rewire_neighbors!(
                 state, planner, new_idx, candidate_indices_buffer, # Use the buffer again
-                parent_idx, problem.bvp, problem.checker, start_time, planner.max_time
+                parent_idx, problem.bvp, problem.checker, start_time, planner.max_time, edge_cost_cache, to
             )
 
             if rewire_status != :ok
@@ -283,7 +295,12 @@ function PlanningCore.plan!(
             push!(convergence_history, (state.node_count - 1, planning_time, final_best_cost))
         end
     end
-    instrument ? disable_timer!(to) : nothing
+    
+    # If passed externally, keep it alive for the caller.
+    if instrument === true
+        disable_timer!(to)
+    end
+
     return extract_solution(state, problem, planning_time, to, first_solution_info_ref[], finder_name, final_status, convergence_history)
 end
 
@@ -303,10 +320,19 @@ function add_node!(state::RRTStarState, new_state, parent_idx, cost_to_come)
     return new_idx
 end
 
-function choose_best_parent(state, x_new, nearest_idx, candidates, bvp, checker)
+function choose_best_parent(state, x_new, nearest_idx, candidates, bvp, checker, edge_cost_cache, to::Union{Nothing,TimerOutput})
     parent_idx = nearest_idx
     # This cost_of_edge assumes the steer was from nearest_idx. We need to recalculate.
-    min_cost_to_new = state.costs[nearest_idx] + bvp(state.states[nearest_idx], x_new)
+
+    @maybe_timeit to "Steer: Cost Eval" cost_nearest_edge = bvp(state.states[nearest_idx], x_new)
+
+
+    min_cost_to_new = state.costs[nearest_idx] + cost_nearest_edge
+
+    # Cache it (symmetry)
+    # TODO this is true only if we have an holonomic Dynamics
+    # But whatever this is ok in the paper
+    edge_cost_cache[nearest_idx] = cost_nearest_edge
 
     for idx in candidates
         # If the neighbor's cost-to-come is already worse than the best total cost found so far,
@@ -315,24 +341,34 @@ function choose_best_parent(state, x_new, nearest_idx, candidates, bvp, checker)
             continue
         end
 
-        cost_from_neighbor = bvp(state.states[idx], x_new)
+        @maybe_timeit to "Collision Check" free = is_free_motion(checker, state.states[idx], x_new)
 
-        if is_free_motion(checker, state.states[idx], x_new) && (state.costs[idx] + cost_from_neighbor < min_cost_to_new)
+        if !free
+            continue
+        end
+
+        @maybe_timeit to "Steer: Cost Eval" cost_from_neighbor = bvp(state.states[idx], x_new)
+
+        # STORE IN CACHE
+        edge_cost_cache[idx] = cost_from_neighbor
+
+        if (state.costs[idx] + cost_from_neighbor < min_cost_to_new)
             min_cost_to_new = state.costs[idx] + cost_from_neighbor
             parent_idx = idx
         end
+
     end
     return parent_idx, min_cost_to_new
 end
 
-function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candidates, parent_idx, bvp, checker, start_time::T, max_time::T) where {T}
+function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candidates, parent_idx, bvp, checker, start_time::T, max_time::T, edge_cost_cache, to::Union{Nothing,TimerOutput}) where {T}
     x_new = state.states[new_idx]
 
     if (time() - start_time) > max_time
         return :timed_out_graceful  
     end
 
-    for idx in candidates
+    @maybe_timeit to "Rewire Loop" for idx in candidates
         if idx == parent_idx
             continue
         end
@@ -341,10 +377,22 @@ function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candi
             return :timed_out_graceful 
         end
 
-        cost_through_new = bvp(x_new, state.states[idx])
+        #Check cache
+        if haskey(edge_cost_cache, idx)
+            cost_through_new = edge_cost_cache[idx]
+        else
+            # Again outside to time it
+            @maybe_timeit to "Collision Check" free = is_free_motion(checker, x_new, state.states[idx])
 
-        if is_free_motion(checker, x_new, state.states[idx]) && (state.costs[new_idx] + cost_through_new < state.costs[idx])
+            if !free
+                continue
+            end
 
+            @maybe_timeit to "Steer: Cost Eval" cost_through_new = bvp(x_new, state.states[idx])
+
+        end
+
+        @maybe_timeit to "Graph Update" if (state.costs[new_idx] + cost_through_new < state.costs[idx])
             # This node `idx` is being rewired to have `x_new` as its parent.
             old_parent = inneighbors(state.graph, idx)[1]
 

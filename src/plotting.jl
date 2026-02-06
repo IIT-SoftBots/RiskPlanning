@@ -10,6 +10,7 @@ using GLMakie
 using ColorSchemes
 using StaticArrays
 using LinearAlgebra
+using Colors
 using Graphs
 using GeometryBasics
 using ..Geometry: dimension
@@ -196,14 +197,27 @@ function plot_scenario!(ax, problem::PlanningProblem)
     
     for obs in deterministic_checker.boxes
         if ax isa Axis3
-             mesh!(ax, obs, color = :black)
+             mesh!(ax, obs, color = (:grey20, 0.7), transparency = true,
+                   shading = true,
+                   specular = Vec3f(0.7), # Strong white reflection
+                   shininess = 10f0       # "Plastic" look
+             )
         else
              poly!(ax, obs, color = :black, strokecolor = :black, strokewidth = 1)
         end
     end
+
+    # 3. Plot Obstacles (Balls)
     for obs in deterministic_checker.balls
         if ax isa Axis3
-            mesh!(ax, obs, color = :black)
+            # Same treatment for balls
+            mesh!(ax, obs, color = (:grey20, 0.7), transparency = true, 
+                  shading = true,
+                  specular = Vec3f(0.7), 
+                  shininess = 10f0
+            )
+            # Wireframe on spheres can look messy, maybe skip it or make it very transparent
+            # wireframe!(ax, obs, color = (:black, 0.3), linewidth = 0.5, transparency=true)
         else
             poly!(ax, obs, color = :black, strokecolor = :black, strokewidth = 1)
         end

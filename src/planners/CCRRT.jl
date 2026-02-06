@@ -96,7 +96,7 @@ function PlanningCore.plan!(
     steering_dist = bvp.constraints.b
     euclidean_search_radius = planner.search_radius_factor
     candidate_indices_buffer = Int[]
-    sizehint!(candidate_indices_buffer, 50)
+    sizehint!(candidate_indices_buffer, 50)   
 
     # --- Main Loop ---
     for i in 1:planner.n_samples

@@ -14,6 +14,9 @@ export is_successful, get_path, get_path_indices, get_graph, get_states, get_cos
 export get_parent, get_children, get_edge_cost, get_cost_from_parent, calculate_path_length, evaluate_path_cost
 export extract_solution, backtrack_path, find_best_goal_node_cost, recalculate_all_costs!, evaluate_path_cost
 
+export flatten_timer, analyze_timing_data
+
+
 """
     is_successful(sol::PlannerSolution) -> Bool
 
@@ -291,26 +294,110 @@ end
 function flatten_timer(to::TimerOutput)
     results = Dict{String, Float64}()
     
-    # Recursive helper
+    # Recursive helper to walk the tree
     function _traverse(section, prefix)
-        name = TimerOutputs.name(section)
-        # TimerOutputs stores time in nanoseconds (Int64)
-        t_sec = TimerOutputs.time(section) / 1e9
-        
-        # Build the key: "Main Loop/Steer"
-        full_key = isempty(prefix) ? name : "$prefix/$name"
-        
-        results[full_key] = t_sec
-        
-        # Recurse into children
-        for child in values(TimerOutputs.children(section))
+        # Iterate over (key=Name, value=TimerSection)
+        for (name, child) in TimerOutputs.children(section)
+            # TimerOutputs stores time in nanoseconds
+            t_sec = TimerOutputs.time(child) / 1e9
+            
+            # Build the namespaced key
+            full_key = isempty(prefix) ? name : "$prefix/$name"
+            results[full_key] = t_sec
+            
+            # Recurse
             _traverse(child, full_key)
         end
     end
 
-    # Start traversal
     _traverse(to, "")
     return results
 end
 
-end # module SolutionUtils
+"""
+    analyze_timing_data(to::TimerOutput)
+
+Analyzes the timer data to produce a summarized breakdown of High-Level (structural)
+vs. Low-Level (computational) performance.
+
+Returns a NamedTuple containing dictionaries of `(calls, percent_of_main_loop)`.
+"""
+function analyze_timing_data(to::TimerOutput)
+    # 1. Locate Main Loop
+    main_loop_section = nothing
+    
+    # Try finding "Main Loop" at root or one level deep
+    if haskey(TimerOutputs.children(to), "Main Loop")
+        main_loop_section = TimerOutputs.children(to)["Main Loop"]
+    else
+        for child in values(TimerOutputs.children(to))
+            if haskey(TimerOutputs.children(child), "Main Loop")
+                main_loop_section = TimerOutputs.children(child)["Main Loop"]
+                break
+            end
+        end
+    end
+
+    if isnothing(main_loop_section)
+        # If running just a sub-part or unit test, handle gracefully
+        return nothing
+    end
+
+    total_time_ns = TimerOutputs.time(main_loop_section)
+    total_time_sec = total_time_ns / 1e9
+
+    # 2. Define Categories
+    high_level_keys = ["Rewire", "Best Parent", "Find Neighbors in Range", "Steer", "Find Nearest", "Sample"]
+    low_level_keys  = ["Steer: Cost Eval", "Steer: Inverse Problem", "Collision Check", "Constraint Check"]
+
+    high_level_stats = Dict{String, Tuple{Int, Float64}}() # Name -> (Calls, %Time)
+    low_level_accum  = Dict{String, Tuple{Int, Int64}}()   # Name -> (Calls, TotalNS)
+
+    # 3. Recursive helper to find low level kernels anywhere in the subtree
+    function _aggregate_low_level!(parent_section)
+        for (name, child) in TimerOutputs.children(parent_section)
+            # If this child IS a low level kernel, accumulate stats
+            if name in low_level_keys
+                curr = get(low_level_accum, name, (0, 0))
+                low_level_accum[name] = (curr[1] + TimerOutputs.ncalls(child), curr[2] + TimerOutputs.time(child))
+            end
+            # Continue recursing down
+            _aggregate_low_level!(child)
+        end
+    end
+
+    # 4. Process Main Loop Children
+    # We iterate the direct children of Main Loop to find High Level steps
+    for (name, section) in TimerOutputs.children(main_loop_section)
+        
+        # A. High Level Stats
+        if name in high_level_keys
+            perc = 100.0 * TimerOutputs.time(section) / total_time_ns
+            high_level_stats[name] = (TimerOutputs.ncalls(section), round(perc, digits=2))
+        end
+        
+        # B. Low Level Stats (Direct children case, e.g., Collision Check in Main Loop)
+        if name in low_level_keys
+            curr = get(low_level_accum, name, (0, 0))
+            low_level_accum[name] = (curr[1] + TimerOutputs.ncalls(section), curr[2] + TimerOutputs.time(section))
+        end
+
+        # C. Recurse to find nested low level kernels (e.g., Cost Eval inside Rewire)
+        _aggregate_low_level!(section)
+    end
+    
+    # 5. Finalize Low Level Percentages
+    low_level_stats = Dict{String, Tuple{Int, Float64}}()
+    for (name, (calls, ns)) in low_level_accum
+        perc = 100.0 * ns / total_time_ns
+        low_level_stats[name] = (calls, round(perc, digits=2))
+    end
+
+    return (
+        total_time_sec = total_time_sec,
+        high_level = high_level_stats,
+        low_level = low_level_stats
+    )
+end
+
+end
