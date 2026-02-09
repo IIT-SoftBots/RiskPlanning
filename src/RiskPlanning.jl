@@ -33,7 +33,6 @@ include("simulationutils.jl")
 include("plotting.jl")
 include("plottingutils.jl")
 include("reporting_utils.jl")
-include("profileanalyzer.jl")
 
 # --- Re-exports ---
 
@@ -95,7 +94,5 @@ export dimension
 export get_inv_shape_matrix, get_shape_matrix
 export AbstractDistributionContext, GaussianContext, CauchyContext
 export flatten_timer, analyze_timing_data
-export get_profile_stats
-
 
 end 
