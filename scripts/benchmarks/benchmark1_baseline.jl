@@ -66,7 +66,7 @@ function run_paper_reproduction_benchmark(;
         ))
     end
 
-    # --- 1. Run RD-RRT* (RDProb) ---
+    # --- Run RD-RRT* (RDProb) ---
     @info "Running RD-RRT* with RDProb cost..."
     planner_prob = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
     prob_runs = map(1:n_runs) do i
@@ -77,7 +77,7 @@ function run_paper_reproduction_benchmark(;
         process_solution(sol, :RDProb, 0.0, i)
     end
 
-    # --- 2. Run RD-RRT* (RDRisk) ---
+    # --- Run RD-RRT* (RDRisk) ---
     for case in severity_cases
         @info "Running RD-RRT* with RDRisk cost (Severity Case $case)..."
         problem_risk = get_paper_scenario(cost_type=:RDRisk, sev_case=case, max_step=max_step)
@@ -91,7 +91,7 @@ function run_paper_reproduction_benchmark(;
         end
     end
 
-    # --- 3. Run RD-RRT* (Hybrid) ---
+    # --- Run RD-RRT* (Hybrid) ---
     for λ in lambdas
         @info "Running RD-RRT* with Hybrid cost (λ = $(@sprintf("%.1e", λ)))..."
         problem_hybrid = get_paper_scenario(cost_type=:RDProbHybrid, lambda=λ, max_step=max_step)
@@ -105,7 +105,7 @@ function run_paper_reproduction_benchmark(;
         end
     end
 
-    # --- 4. Run Standard RRT* with Inflated Obstacles ---
+    # --- Run Standard RRT* with Inflated Obstacles ---
     for χ in inflation_factors
         @info "Running RRT* with Inflated Obstacles (χ = $χ)..."
         inflated_obstacles = [Ball(obs.mean, obs.radius * χ) for obs in validation_cost_func.obstacles]
@@ -123,13 +123,18 @@ function run_paper_reproduction_benchmark(;
         end
     end
 
-    # --- 5. NEW: Run CC-RRT* ---
+    # --- Run CC-RRT* ---
     for δ in safety_thresholds
         @info "Running CC-RRT* with Safety Threshold (δ = $δ)..."
-        cc_checker = ChanceConstraintChecker(base_rd_problem.checker, validation_cost_func.obstacles, δ)
-        euclidean_bvp = SteeringBVP(base_rd_problem.bvp.dynamics, EuclideanLength(), base_rd_problem.bvp.constraints)
-        problem_cc = PlanningProblem(base_rd_problem.start, base_rd_problem.goal, base_rd_problem.workspace, cc_checker, euclidean_bvp)
-        planner_cc = CCRRTStar(n_samples=n_samples, sampler=sampler_factory(), search_radius_factor=planner_defaults[:search_radius_factor])
+        
+        problem_cc = make_cc_problem(base_rd_problem, δ)
+        
+        # The CCRRTstar is just RRTstar + Chance Constraint Collision Checker (defined in the problem)
+        planner_cc = RRTStar(
+            n_samples = n_samples, 
+            sampler = sampler_factory(), 
+            search_radius_factor = planner_defaults[:search_radius_factor]
+        )
 
         cc_runs = map(1:n_runs) do i
             Random.seed!(hash((:CCRRT, δ, i)))
