@@ -25,7 +25,7 @@ include("sampling_utils.jl") # MUST be included before the planner
 
 # --- 3. Planner Implementations: The core search algorithm ---
 include("planners/RRT.jl")
-include("planners/CCRRT.jl") 
+#include("planners/CCRRT.jl") 
 
 # --- 4. High-Level Utilities: Tools for running experiments and analyzing results ---
 include("scenarios.jl")
@@ -69,8 +69,6 @@ export is_probabilistically_feasible
 # Planners & Components
 using .RRTPlanner
 export RRTStar
-using .CCRRTStarPlanner
-export CCRRTStar
 using .NeighborFinders
 export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder
 using .SamplingUtils
@@ -94,5 +92,6 @@ export dimension
 export get_inv_shape_matrix, get_shape_matrix
 export AbstractDistributionContext, GaussianContext, CauchyContext
 export flatten_timer, analyze_timing_data
+export make_cc_problem
 
 end 

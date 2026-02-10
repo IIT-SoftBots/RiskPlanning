@@ -15,6 +15,7 @@ export get_paper_scenario, generate_random_scenario
 export generate_narrow_passage_scenario, generate_local_minimum_scenario
 export generate_complex_scenario, generate_funnel_trap_scenario, generate_cluttered_passage_scenario
 export get_simple_3d_scenario
+export make_cc_problem
 
 
 # TODO this file is a mess, but w/e, function here get called just at the setup phase
@@ -22,6 +23,52 @@ export get_simple_3d_scenario
 
 _get_bounding_ball(b::Ball) = b
 _get_bounding_ball(b::AxisAlignedBox) = Ball((b.lo + b.hi) / 2, norm(b.hi - b.lo) / 2)
+
+
+"""
+    make_cc_problem(problem::PlanningProblem, safety_threshold::Float64) -> PlanningProblem
+
+Transforms a risk-aware planning problem (e.g., set up with `RDProb`) into a 
+Chance-Constrained problem.
+
+1. Extracts uncertain obstacles from the original cost function.
+2. Wraps the original collision checker in a `ChanceConstraintChecker`.
+3. Replaces the cost function with `EuclideanLength`.
+"""
+function make_cc_problem(problem::PlanningProblem, safety_threshold::Float64)
+    # 1. Validation: Ensure we have uncertainty data to work with
+    if !(problem.bvp.cost isa RiskCosts)
+        error("Input problem must have a RiskCosts cost function (e.g., RDProb) containing uncertain obstacles.")
+    end
+
+    # 2. Extract uncertain obstacles from the risk cost
+    uncertain_obstacles = problem.bvp.cost.obstacles
+
+    # 3. Create the ChanceConstraintChecker
+    # This wraps the existing deterministic checker and adds the uncertainty check
+    cc_checker = ChanceConstraintChecker(
+        problem.checker, 
+        uncertain_obstacles, 
+        safety_threshold
+    )
+
+    # 4. Create a Euclidean BVP
+    # CC-RRT* minimizes path length, not risk density
+    euclidean_bvp = SteeringBVP(
+        problem.bvp.dynamics,
+        EuclideanLength(),
+        problem.bvp.constraints
+    )
+
+    # 5. Return the new problem definition
+    return PlanningProblem(
+        problem.start,
+        problem.goal,
+        problem.workspace,
+        cc_checker,
+        euclidean_bvp
+    )
+end
 
 
 """
