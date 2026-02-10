@@ -38,7 +38,7 @@ planner = RRTStar(
 )
 ##
 # --- 3. Run the Planner ---
-solution = plan!(planner, problem, instrument=false);
+solution = plan!(planner, problem, instrument=true);
 #, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
@@ -66,3 +66,11 @@ solution = plan!(planner, problem, instrument=false);
     display(GLMakie.Screen(),fig)
 
 
+## Profiling 
+
+ex=exclusive_map(solution.time_sections)
+
+rollup = rollup_level(ex,2)
+# print_rollup(rollup)
+
+per_kernel, per_parent = kernel_rollup(solution.time_sections)
