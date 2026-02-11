@@ -95,4 +95,9 @@ export get_inv_shape_matrix, get_shape_matrix
 export AbstractDistributionContext, GaussianContext, CauchyContext
 export flatten_timer, analyze_timing_data
 
+export collect_nodes, exclusive_map, kernel_rollup, rollup_level, print_rollup, print_top, print_kernel, rollup_level2_minus
+
+export EdgeCostCache, reset!, hascost, cost, setcost!, ensure_capacity!
+
+
 end 

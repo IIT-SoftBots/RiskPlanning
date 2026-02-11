@@ -182,10 +182,12 @@ function PlanningCore.plan!(
 
     # --- Pre-allocate a buffer for neighbor searches ---
     # This vector will be reused in every iteration, regardless of the finder type.
+    # TODO a lot of this stuff could be moved to the state struct
     candidate_indices_buffer = Int[]
     sizehint!(candidate_indices_buffer, 100) # Optional: for performance
-    edge_cost_cache = Dict{Int, T}() 
-    sizehint!(edge_cost_cache, length(candidate_indices_buffer)) 
+    edge_cost_cache = EdgeCostCache{T}(max_nodes)  # array-backed cache, no Dict
+    qbuf = Int[]
+    sizehint!(qbuf, 256)   # guess; grows if needed
 
     # --- Main Loop ---
     @maybe_timeit to "Main Loop" for i in 1:planner.n_samples
@@ -218,7 +220,7 @@ function PlanningCore.plan!(
 
         if free
 
-            empty!(edge_cost_cache)
+            reset!(edge_cost_cache)
             # Find candidate neighbors 
             @maybe_timeit to "Find Neighbors in Range" find_neighbors_in_range!(
                 candidate_indices_buffer,
@@ -265,7 +267,7 @@ function PlanningCore.plan!(
 
             @maybe_timeit to "Rewire" rewire_status = rewire_neighbors!(
                 state, planner, new_idx, candidate_indices_buffer, # Use the buffer again
-                parent_idx, problem.bvp, problem.checker, start_time, planner.max_time, edge_cost_cache, to
+                parent_idx, problem.bvp, problem.checker, start_time, planner.max_time, edge_cost_cache, qbuf, to
             )
 
             if rewire_status != :ok
@@ -320,7 +322,7 @@ function add_node!(state::RRTStarState, new_state, parent_idx, cost_to_come)
     return new_idx
 end
 
-function choose_best_parent(state, x_new, nearest_idx, candidates, bvp, checker, edge_cost_cache, to::Union{Nothing,TimerOutput})
+function choose_best_parent(state, x_new, nearest_idx, candidates, bvp, checker, edge_cost_cache::EdgeCostCache{T}, to::Union{Nothing,TimerOutput}) where {T}
     parent_idx = nearest_idx
     # This cost_of_edge assumes the steer was from nearest_idx. We need to recalculate.
 
@@ -332,7 +334,7 @@ function choose_best_parent(state, x_new, nearest_idx, candidates, bvp, checker,
     # Cache it (symmetry)
     # TODO this is true only if we have an holonomic Dynamics
     # But whatever this is ok in the paper
-    edge_cost_cache[nearest_idx] = cost_nearest_edge
+    setcost!(edge_cost_cache, nearest_idx, cost_nearest_edge)
 
     for idx in candidates
         # If the neighbor's cost-to-come is already worse than the best total cost found so far,
@@ -350,7 +352,7 @@ function choose_best_parent(state, x_new, nearest_idx, candidates, bvp, checker,
         @maybe_timeit to "Steer: Cost Eval" cost_from_neighbor = bvp(state.states[idx], x_new)
 
         # STORE IN CACHE
-        edge_cost_cache[idx] = cost_from_neighbor
+        setcost!(edge_cost_cache, idx, cost_from_neighbor)
 
         if (state.costs[idx] + cost_from_neighbor < min_cost_to_new)
             min_cost_to_new = state.costs[idx] + cost_from_neighbor
@@ -361,14 +363,14 @@ function choose_best_parent(state, x_new, nearest_idx, candidates, bvp, checker,
     return parent_idx, min_cost_to_new
 end
 
-function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candidates, parent_idx, bvp, checker, start_time::T, max_time::T, edge_cost_cache, to::Union{Nothing,TimerOutput}) where {T}
+function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candidates, parent_idx, bvp, checker, start_time::T, max_time::T, edge_cost_cache::EdgeCostCache{T}, qbuf::Vector{Int}, to::Union{Nothing,TimerOutput}) where {T}
     x_new = state.states[new_idx]
 
     if (time() - start_time) > max_time
         return :timed_out_graceful  
     end
 
-    @maybe_timeit to "Rewire Loop" for idx in candidates
+    for idx in candidates
         if idx == parent_idx
             continue
         end
@@ -378,18 +380,15 @@ function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candi
         end
 
         #Check cache
-        if haskey(edge_cost_cache, idx)
-            cost_through_new = edge_cost_cache[idx]
+        if hascost(edge_cost_cache, idx)
+            cost_through_new = cost(edge_cost_cache, idx)
         else
-            # Again outside to time it
             @maybe_timeit to "Collision Check" free = is_free_motion(checker, x_new, state.states[idx])
-
             if !free
                 continue
             end
-
             @maybe_timeit to "Steer: Cost Eval" cost_through_new = bvp(x_new, state.states[idx])
-
+            setcost!(edge_cost_cache, idx, cost_through_new)
         end
 
         @maybe_timeit to "Graph Update" if (state.costs[new_idx] + cost_through_new < state.costs[idx])
@@ -408,18 +407,27 @@ function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candi
 
             # Use a queue for a Breadth-First-Search traversal of all descendants
             if planner.propagate_cost
-                q = [idx]
-                while !isempty(q)
+                empty!(qbuf)
+                push!(qbuf, idx)
+                front = 1
+                while front <= length(qbuf)
                     if (time() - start_time) > max_time
-                        return :timed_out_corrupted # A timeout occurred during cost propagation
+                        return :timed_out_corrupted
                     end
-                    curr_node = popfirst!(q)
-                    for child in outneighbors(state.graph, curr_node)
-                        # Apply the same cost reduction to the child
+                    curr_node = qbuf[front]; front += 1
+
+                    for child in outneighbors(state.graph, curr_node)  # still allocates, but no popfirst!
                         state.costs[child] -= cost_difference
-                        # Add the child to the queue to continue the traversal
-                        push!(q, child)
+                        push!(qbuf, child)
                     end
+
+                    #=
+                    # Maybe this ? Accessing directly the adjacency list to avoid allocations from outneighbors() iterator. This is a hot loop, so maybe worth it.
+                        @inbounds for child in state.graph.fadjlist[curr_node]
+                            state.costs[child] -= cost_difference
+                            push!(qbuf, child)
+                        end
+                    =#
                 end
             end
         end

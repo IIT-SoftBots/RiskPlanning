@@ -8,6 +8,9 @@ using Graphs
 using LinearAlgebra
 using StaticArrays
 using TimerOutputs
+using AbstractTrees
+using Printf
+
 
 
 export is_successful, get_path, get_path_indices, get_graph, get_states, get_costs_to_come
@@ -15,6 +18,8 @@ export get_parent, get_children, get_edge_cost, get_cost_from_parent, calculate_
 export extract_solution, backtrack_path, find_best_goal_node_cost, recalculate_all_costs!, evaluate_path_cost
 
 export flatten_timer, analyze_timing_data
+
+export collect_nodes, exclusive_map, kernel_rollup, rollup_level, print_rollup, print_top, print_kernel, rollup_level2_minus
 
 
 """
@@ -280,6 +285,8 @@ function evaluate_path_cost(path::AbstractVector{SVector{N,T}}, cost_func::CostF
 end
 
 
+# Much of the following is generated and could be bad, so dont be harsh
+
 """
     flatten_timer(to::TimerOutput) -> Dict{String, Float64}
 
@@ -398,6 +405,220 @@ function analyze_timing_data(to::TimerOutput)
         high_level = high_level_stats,
         low_level = low_level_stats
     )
+end
+
+"""
+Return a vector of (path, name, ncalls, time_ns, alloc_bytes) for every node.
+`path` is like "Main Loop/Rewire/Graph Update".
+"""
+function collect_nodes(to::TimerOutput)
+    out = Vector{NamedTuple{(:path,:name,:ncalls,:time_ns,:alloc),Tuple{String,String,Int,Int64,Int64}}}()
+
+    function walk(section, prefix::String)
+        for (name, child) in AbstractTrees.children(section)
+            path = isempty(prefix) ? name : string(prefix, "/", name)
+            push!(out, (path=path, name=name,
+                        ncalls=TimerOutputs.ncalls(child),
+                        time_ns=TimerOutputs.time(child),
+                        alloc=TimerOutputs.allocated(child)))
+            walk(child, path)
+        end
+    end
+
+    walk(to, "")
+    return out
+end
+
+"""
+Compute exclusive time/alloc for each node: exclusive = node - sum(children).
+Returns Dict(path => (exclusive_ns, exclusive_alloc)).
+"""
+function exclusive_map(to::TimerOutput)
+    root = TimerOutputs.todict(to)
+    out = Dict{String, NTuple{4, Int}}()
+
+    function walk(node::Dict{String,Any}, path::String)
+        inner = get(node, "inner_timers", Dict{String,Any}())
+
+        t_incl = node["time_ns"]::Int
+        a_incl = node["allocated_bytes"]::Int
+
+        child_t = 0
+        child_a = 0
+        for child in values(inner)
+            child_t += child["time_ns"]::Int
+            child_a += child["allocated_bytes"]::Int
+        end
+
+        t_excl = t_incl - child_t
+        a_excl = a_incl - child_a
+
+        # store for this node (skip empty root path if you prefer)
+        if !isempty(path)
+            out[path] = (t_excl, a_excl, t_incl, a_incl)
+        end
+
+        for (name, child) in inner
+            child_path = isempty(path) ? name : string(path, "/", name)
+            walk(child, child_path)
+        end
+    end
+
+    for (name, child) in get(root, "inner_timers", Dict{String,Any}())
+        walk(child, name)
+    end
+
+    return out
+end
+
+"""
+Kernel-only rollup. `kernels` is a Set of timer names you consider "low level".
+Returns Dict(kernel_name => total_ns) and Dict(high_level_name => total_kernel_ns_inside_it).
+"""
+function kernel_rollup(to::TimerOutput; drop_tilde=true)
+    d = TimerOutputs.todict(to)
+
+    per_kernel = Dict{String,Tuple{Int,Int}}() # leaf_name => (time_ex_ns, alloc_ex_bytes)
+    per_parent = Dict{String,Dict{String,Tuple{Int,Int}}}() # parent_path => Dict(leaf_name => totals)
+
+    function walk(node::Dict{String,Any}, path::String)
+        inner = get(node, "inner_timers", Dict{String,Any}())
+
+        # if leaf: treat as kernel
+        if isempty(inner)
+            leaf_name = split(path, "/")[end]
+            parent_path = join(split(path, "/")[1:end-1], "/")
+
+            if drop_tilde && (startswith(leaf_name, "~") || endswith(leaf_name, "~") || occursin("~", leaf_name))
+                return
+            end
+
+            t = node["time_ns"]::Int
+            a = node["allocated_bytes"]::Int
+            per_kernel[leaf_name] = get(per_kernel, leaf_name, (0,0)) .+ (t,a)
+
+            pd = get!(per_parent, parent_path, Dict{String,Tuple{Int,Int}}())
+            pd[leaf_name] = get(pd, leaf_name, (0,0)) .+ (t,a)
+            return
+        end
+
+        for (name, child) in inner
+            child_path = isempty(path) ? name : string(path, "/", name)
+            walk(child, child_path)
+        end
+    end
+
+    for (name, child) in get(d, "inner_timers", Dict{String,Any}())
+        walk(child, name)
+    end
+
+    return per_kernel, per_parent
+end
+
+function print_kernel(per_kernel::Dict{String,Tuple{Int,Int}}; top=20)
+    items = collect(per_kernel)
+    sort!(items, by = x -> x[2][1], rev=true)
+    println(rpad("Kernel (leaf name)", 30), rpad("time", 18), "alloc")
+    println("-"^65)
+    for (k,(t,a)) in Iterators.take(items, top)
+        @printf("%-30s %-18s %s\n", k, fmt_time(t), fmt_bytes(a))
+    end
+end
+
+function rollup_level(excl::Dict{String,NTuple{4,Int}}, level::Int)
+    # level=1 => "Main Loop"
+    # level=2 => "Main Loop/Rewire" etc.
+    out = Dict{String,Tuple{Int,Int}}()
+    for (path, (t_ex, a_ex, _, _)) in excl
+        parts = split(path, "/")
+        if length(parts) >= level
+            key = join(parts[1:level], "/")
+            out[key] = get(out, key, (0,0)) .+ (t_ex, a_ex)
+        end
+    end
+    out
+end
+
+function print_rollup(roll::Dict{String,Tuple{Int,Int}}; top=20)
+    items = collect(roll)
+    sort!(items, by = x -> x[2][1], rev=true)
+    println(rpad("Group", 35), rpad("exclusive time", 18), "exclusive alloc")
+    println("-"^75)
+    for (k,(t,a)) in Iterators.take(items, top)
+        @printf("%-35s %-18s %s\n", k, fmt_time(t), fmt_bytes(a))
+    end
+end
+
+
+
+## Nice printing 
+
+fmt_time(ns::Integer) = ns < 1_000 ? @sprintf("%d ns", ns) :
+                        ns < 1_000_000 ? @sprintf("%.2f μs", ns/1e3) :
+                        ns < 1_000_000_000 ? @sprintf("%.2f ms", ns/1e6) :
+                        @sprintf("%.2f s", ns/1e9)
+
+fmt_bytes(b::Integer) = b < 1024 ? @sprintf("%d B", b) :
+                        b < 1024^2 ? @sprintf("%.2f KiB", b/1024) :
+                        b < 1024^3 ? @sprintf("%.2f MiB", b/1024^2) :
+                        @sprintf("%.2f GiB", b/1024^3)
+
+function print_top(excl::Dict{String,NTuple{4,Int}};
+                   by::Symbol = :exclusive_time, top::Int=15, drop_tilde::Bool=true)
+    # by: :exclusive_time, :exclusive_alloc, :inclusive_time, :inclusive_alloc
+    idx = by === :exclusive_time ? 1 :
+          by === :exclusive_alloc ? 2 :
+          by === :inclusive_time ? 3 : 4
+
+    items = collect(excl)
+    if drop_tilde
+        filter!(((k,_),)->!occursin("/~", k) && !startswith(basename(k), "~") && !occursin("~", split(k, "/")[end]), items)
+    end
+    sort!(items, by = x -> x[2][idx], rev=true)
+
+    println(rpad("Section", 45), rpad(string(by), 18), "alloc")
+    println("-"^80)
+    for (k,(t_ex,a_ex,t_in,a_in)) in Iterators.take(items, top)
+        t = (idx==1 ? t_ex : idx==2 ? a_ex : idx==3 ? t_in : a_in)
+        # show time + alloc together (exclusive time/alloc is usually what you want)
+        @printf("%-45s %-18s %s\n", k, fmt_time(t_ex), fmt_bytes(a_ex))
+    end
+end
+
+"""
+Make a level-2 rollup, but subtract known-overhead child paths from their parent.
+
+Example: subtract "Main Loop/Rewire/Graph Update" from the "Main Loop/Rewire" bucket.
+"""
+function rollup_level2_minus(ex::Dict{String,<:NTuple{4,Int64}};
+                             subtract_children::Vector{String}=String[])
+    # rollup at level 2: Dict("Main Loop/Rewire" => (t,a), ...)
+    lvl2 = rollup_level(ex, 2)
+
+    # Helper: add/subtract (time,alloc)
+    add2((t1,a1),(t2,a2)) = (t1+t2, a1+a2)
+    sub2((t1,a1),(t2,a2)) = (t1-t2, a1-a2)
+
+    # Build a dict of level-2 child totals we want to subtract
+    # child path like "Main Loop/Rewire/Graph Update" maps to parent "Main Loop/Rewire"
+    to_sub = Dict{String,Tuple{Int64,Int64}}()
+    for child in subtract_children
+        # child must exist in ex (exclusive_map), otherwise it's already zero/absent
+        haskey(ex, child) || continue
+        parent = join(split(child, "/")[1:2], "/")
+        # ex stores (t_ex, a_ex, t_inc, a_inc) — we want inclusive for that child subtree?
+        # BUT: your ex already has inclusive in slots 3,4. For overhead removal we want inclusive.
+        t = ex[child][3]
+        a = ex[child][4]
+        to_sub[parent] = haskey(to_sub, parent) ? add2(to_sub[parent], (t,a)) : (t,a)
+    end
+
+    # Apply subtraction
+    out = Dict{String,Tuple{Int64,Int64}}()
+    for (k, v) in lvl2
+        out[k] = haskey(to_sub, k) ? sub2(v, to_sub[k]) : v
+    end
+    return out
 end
 
 end

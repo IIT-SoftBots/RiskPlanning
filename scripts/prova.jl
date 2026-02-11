@@ -24,7 +24,7 @@ saveplot = false
 
 # --- 2. Define the Planner ---
 planner = RRTStar(
-    n_samples = 10000,
+    n_samples = 3000,
     search_radius_factor = 0.5,
     cost_steer_threshold = 0.1,
     sampler = UniformSampler(goal_bias=0.05),
