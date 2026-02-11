@@ -12,11 +12,11 @@ using Profile
 #problem = generate_local_minimum_scenario()
 #problem = generate_cluttered_passage_scenario()
 #problem = generate_funnel_trap_scenario(cost_type=:RDProbHybrid, lambda=0.0000001)
-#problem = generate_complex_scenario(workspace = AxisAlignedBox(SVector(0.0, 0.0, 0.0), SVector(10.0, 10.0, 10.0)), cost_type = :RDProbHybrid, lambda=0.00001, n_unc=35, n_boxes = 35, n_balls = 18)
+problem = generate_complex_scenario(workspace = AxisAlignedBox(SVector(0.0, 0.0, 0.0), SVector(10.0, 10.0, 10.0)), cost_type = :RDProbHybrid, lambda=0.000001, n_unc=35, n_boxes = 35, n_balls = 18)
 
-problem = get_paper_scenario(cost_type = :RDProb)#, dist_type = :cauchy)
+#problem = get_paper_scenario(cost_type = :RDProb, dist_type = :cauchy)
      
-#problem = get_simple_3d_scenario(cost_type = :RDProbHybrid, lambda=0.0001)
+#problem = get_simple_3d_scenario(cost_type = :RDProbHybrid, lambda=0.00000001)
 
 saveplot = false
 
@@ -24,7 +24,7 @@ saveplot = false
 
 # --- 2. Define the Planner ---
 planner = RRTStar(
-    n_samples = 3000,
+    n_samples = 10000,
     search_radius_factor = 0.5,
     cost_steer_threshold = 0.1,
     sampler = UniformSampler(goal_bias=0.05),
@@ -38,7 +38,7 @@ planner = RRTStar(
 )
 ##
 # --- 3. Run the Planner ---
-@profview_allocs solution = plan!(planner, problem, instrument=false);
+solution = plan!(planner, problem, instrument=false);
 #, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
@@ -51,7 +51,7 @@ planner = RRTStar(
     mc_probs = run_monte_carlo_validation(solution, validation_cost_func; n_samples=5000)
 ##
     @info "Generating plot..."
-    fig = plot_solution(problem, solution)
+    fig = plot_solution(problem, solution, graph_edge_alpha=1.0)
 
     #save(plotsdir("default_Risk.pdf"), fig)
     if saveplot
@@ -66,3 +66,17 @@ planner = RRTStar(
     display(GLMakie.Screen(),fig)
 
 
+## Profiling stuff (only if instrumentation is on)
+# Can also use show(solution.time_sections) to get a nice breakdown of where time is spent
+# and show(TimerOutputs.complement!(solution.time_sections))
+
+ex=exclusive_map(solution.time_sections)
+
+rollup = rollup_level(ex,2)
+# print_rollup gives a nice hierarchical view of where time is spent, with indentation representing call hierarchy
+
+print_rollup(rollup; top=20)
+
+per_kernel, per_parent = kernel_rollup(solution.time_sections)
+
+print_kernel(per_kernel; top=15)

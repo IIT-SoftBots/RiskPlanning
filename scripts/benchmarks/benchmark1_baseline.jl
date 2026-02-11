@@ -126,13 +126,16 @@ function run_paper_reproduction_benchmark(;
     # --- 5. NEW: Run CC-RRT* ---
     for δ in safety_thresholds
         @info "Running CC-RRT* with Safety Threshold (δ = $δ)..."
-        cc_checker = ChanceConstraintChecker(base_rd_problem.checker, validation_cost_func.obstacles, δ)
-        euclidean_bvp = SteeringBVP(base_rd_problem.bvp.dynamics, EuclideanLength(), base_rd_problem.bvp.constraints)
-        problem_cc = PlanningProblem(base_rd_problem.start, base_rd_problem.goal, base_rd_problem.workspace, cc_checker, euclidean_bvp)
-        planner_cc = CCRRTStar(n_samples=n_samples, sampler=sampler_factory(), search_radius_factor=planner_defaults[:search_radius_factor])
+        problem_cc = make_cc_problem(base_rd_problem, δ)
+        planner_cc = RRTStar(
+            n_samples = n_samples, 
+            sampler = sampler_factory(), 
+            search_radius_factor = planner_defaults[:search_radius_factor]
+        )
 
         cc_runs = map(1:n_runs) do i
             Random.seed!(hash((:CCRRT, δ, i)))
+            # The planner is now just RRTStar, so plan! works automatically
             plan!(planner_cc, problem_cc, finder_factory)
         end
         ThreadsX.foreach(enumerate(cc_runs)) do (i, sol)

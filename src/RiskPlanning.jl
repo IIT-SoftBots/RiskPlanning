@@ -25,7 +25,6 @@ include("sampling_utils.jl") # MUST be included before the planner
 
 # --- 3. Planner Implementations: The core search algorithm ---
 include("planners/RRT.jl")
-include("planners/CCRRT.jl") 
 
 # --- 4. High-Level Utilities: Tools for running experiments and analyzing results ---
 include("scenarios.jl")
@@ -70,8 +69,6 @@ export is_probabilistically_feasible
 # Planners & Components
 using .RRTPlanner
 export RRTStar
-using .CCRRTStarPlanner
-export CCRRTStar
 using .NeighborFinders
 export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder
 using .SamplingUtils
@@ -99,6 +96,11 @@ export flatten_timer, analyze_timing_data
 export collect_nodes, exclusive_map, kernel_rollup, rollup_level, print_rollup, print_top, print_kernel, rollup_level2_minus
 
 export EdgeCostCache, reset!, hascost, cost, setcost!, ensure_capacity!
+
+export rollup_percent, kernel_percent, add_other_bucket!
+
+
+export make_cc_problem
 
 
 end 

@@ -10,34 +10,14 @@ using StaticArrays
 
 base_problem = get_paper_scenario(cost_type=:RDProb) # cost_type doesn't matter here
 validation_cost_func = base_problem.bvp.cost
-# Step B: Define the safety threshold for the chance constraint
 safety_threshold = 0.2 # Prune if P(collision) > 10%
 
-# Step C: Create the specialized ChanceConstraintChecker
-# This checker will handle both deterministic and probabilistic collision checks.
-cc_checker = ChanceConstraintChecker(
-    base_problem.checker, # The deterministic obstacles
-    base_problem.bvp.cost.obstacles, # The uncertain obstacles
-    safety_threshold      # The hard constraint δ
-)
-
-# Step D: Create a BVP that uses EuclideanLength for cost, as required by CC-RRT*
-euclidean_bvp = SteeringBVP(
-    base_problem.bvp.dynamics,
-    EuclideanLength(),
-    base_problem.bvp.constraints
-)
-
-# Step E: Assemble the final PlanningProblem for CCRRT*
-problem = PlanningProblem(
-    base_problem.start, base_problem.goal, base_problem.workspace,
-    cc_checker, euclidean_bvp
-)
+problem = make_cc_problem(base_problem, safety_threshold)
 
 @info "CC-RRT* problem ready. Safety threshold δ = $safety_threshold"
 
 # --- 3. Define the Planner ---
-planner = CCRRTStar(
+planner = RRTStar(
     n_samples = 5000,
     search_radius_factor = 0.4,
     sampler = UniformSampler(goal_bias=0.1),
@@ -58,5 +38,3 @@ rd_prob_estimation = evaluate_path_cost(solution.path, validation_cost_func)
 fig = plot_solution(problem, solution)
 
 display(fig)
-
-save(plotsdir("ccrrt_star_funnel_10.pdf"), fig)

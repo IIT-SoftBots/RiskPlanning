@@ -18,6 +18,7 @@ export get_parent, get_children, get_edge_cost, get_cost_from_parent, calculate_
 export extract_solution, backtrack_path, find_best_goal_node_cost, recalculate_all_costs!, evaluate_path_cost
 
 export flatten_timer, analyze_timing_data
+export rollup_percent, kernel_percent, add_other_bucket!
 
 export collect_nodes, exclusive_map, kernel_rollup, rollup_level, print_rollup, print_top, print_kernel, rollup_level2_minus
 
@@ -405,6 +406,50 @@ function analyze_timing_data(to::TimerOutput)
         high_level = high_level_stats,
         low_level = low_level_stats
     )
+end
+
+"""
+    rollup_percent(roll::Dict{String,Tuple{Int,Int}}, total_seconds::Real)
+
+Convert a rollup dict (time in ns) into a vector of (Label, TimeNS, Percent)
+normalized by total wall time in seconds.
+"""
+function rollup_percent(roll::Dict{String,Tuple{Int,Int}}, total_seconds::Real)
+	out = NamedTuple[]
+	total_seconds <= 0 && return out
+	for (label, (t_ns, _)) in roll
+		percent = 100.0 * (t_ns / 1e9) / total_seconds
+		push!(out, (Label=label, TimeNS=Int64(t_ns), Percent=percent))
+	end
+	return out
+end
+
+"""
+    kernel_percent(per_kernel::Dict{String,Tuple{Int,Int}}, total_seconds::Real)
+
+Convert a kernel rollup dict (time in ns) into a vector of (Label, TimeNS, Percent)
+normalized by total wall time in seconds.
+"""
+function kernel_percent(per_kernel::Dict{String,Tuple{Int,Int}}, total_seconds::Real)
+	out = NamedTuple[]
+	total_seconds <= 0 && return out
+	for (label, (t_ns, _)) in per_kernel
+		percent = 100.0 * (t_ns / 1e9) / total_seconds
+		push!(out, (Label=label, TimeNS=Int64(t_ns), Percent=percent))
+	end
+	return out
+end
+
+"""
+    add_other_bucket!(entries::Vector{<:NamedTuple}; label="Other")
+
+Append an "Other" bucket so percentages sum to 100.
+"""
+function add_other_bucket!(entries::Vector{<:NamedTuple}; label::String="Other")
+	percent_sum = sum(entry.Percent for entry in entries)
+	other = max(0.0, 100.0 - percent_sum)
+	push!(entries, (Label=label, TimeNS=0, Percent=other))
+	return entries
 end
 
 """

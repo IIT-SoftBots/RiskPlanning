@@ -89,13 +89,7 @@ This function implements a standard chance-constrained check using two key princ
     (though conservative) upper bound on the probability of colliding with *any* obstacle.
 """
 function is_probabilistically_feasible(checker::ChanceConstraintChecker, x_mean::SVector)
-    # 1. Quick check against deterministic obstacles
-    if !is_free_state(checker.deterministic_checker, x_mean)
-        return false
-    end
 
-    # TODO this assumes gaussianity, but it's not a problem of mine lmao
-    # 2. Sum violation probabilities for uncertain obstacles using Boole's inequality
     total_collision_prob_bound = 0.0
     for obs in checker.uncertain_obstacles
         # Combined covariance of the relative position (robot - obstacle)
@@ -173,6 +167,24 @@ end
         sweep_intersecting(obs, x0, xf) && return false
     end
     return true
+end
+
+"""
+    is_free_motion(checker::ChanceConstraintChecker, x0, xf)
+
+For CC-RRT*, a motion is free if:
+1. The path from x0 to xf is geometrically free (deterministic).
+2. The destination state xf is probabilistically safe (chance constraint).
+"""
+function is_free_motion(cc::ChanceConstraintChecker, x0::S, xf::S) where {S}
+    # 1. Deterministic Geometric Check (Sweep)
+    if !is_free_motion(cc.deterministic_checker, x0, xf)
+        return false
+    end
+
+    # 2. Probabilistic Feasibility Check (Endpoint Only)
+    # The original CCRRT logic checks if the *new* node is feasible.
+    return is_probabilistically_feasible(cc, xf)
 end
 
 

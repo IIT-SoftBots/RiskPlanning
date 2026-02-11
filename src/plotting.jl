@@ -195,31 +195,20 @@ function plot_scenario!(ax, problem::PlanningProblem)
         lines!(ax, problem.workspace, color = :black, linewidth = 3)
     end
     
-    for obs in deterministic_checker.boxes
+    for obs in Iterators.flatten((deterministic_checker.boxes, deterministic_checker.balls))
         if ax isa Axis3
-             mesh!(ax, obs, color = (:grey20, 0.7), transparency = true,
-                   shading = true,
-                   specular = Vec3f(0.7), # Strong white reflection
-                   shininess = 10f0       # "Plastic" look
+             mesh!(ax, obs, 
+                   color = (:grey20, 0.5),
+                   shading = false,
+                   backlight = 0.3, 
+                   transparency = true,
+                   diffuse = Vec3f(0.9, 0.9, 0.9),
+                   specular = Vec3f(0.7, 0.7, 0.7),
+                   fxaa = false,
+                   shininess = 1.0f0
              )
         else
              poly!(ax, obs, color = :black, strokecolor = :black, strokewidth = 1)
-        end
-    end
-
-    # 3. Plot Obstacles (Balls)
-    for obs in deterministic_checker.balls
-        if ax isa Axis3
-            # Same treatment for balls
-            mesh!(ax, obs, color = (:grey20, 0.7), transparency = true, 
-                  shading = true,
-                  specular = Vec3f(0.7), 
-                  shininess = 10f0
-            )
-            # Wireframe on spheres can look messy, maybe skip it or make it very transparent
-            # wireframe!(ax, obs, color = (:black, 0.3), linewidth = 0.5, transparency=true)
-        else
-            poly!(ax, obs, color = :black, strokecolor = :black, strokewidth = 1)
         end
     end
 
@@ -275,6 +264,7 @@ function plot_solution(
         show_bound = true,
         show_scenario = true,
         solution_color = :crimson,
+        graph_edge_alpha = 0.5,
         figure = nothing,
         axis = nothing
     )
@@ -301,9 +291,9 @@ function plot_solution(
         graph_plot_object = nothing
         if show_graph && !isempty(solution.states)
             colormap = _get_colormap_for_cost(problem.bvp.cost)
-            graph_plot_object = plot_graph!(ax, solution, colormap)
+            graph_plot_object = plot_graph!(ax, solution, colormap, graph_edge_alpha)
             points_for_scatter = [pointinaxes(ax, s) for s in solution.states]
-            scatter!(ax, points_for_scatter, markersize = 5, color = (:gray, 0.5))
+            scatter!(ax, points_for_scatter, markersize = 5, color = (:gray, 0.5), overdraw = true)
         end
 
         if is_successful(solution) && show_solution
@@ -364,7 +354,7 @@ function plot_solution(
 end
 
 # --- Graph Plotting Helper ---
-function plot_graph!(ax, sol::PlannerSolution, colormap)
+function plot_graph!(ax, sol::PlannerSolution, colormap, edge_alpha::Float64 = 1.0)
     costs = sol.costs_to_come
     finite_costs = filter(isfinite, costs)
     max_cost = isempty(finite_costs) ? 1.0 : maximum(finite_costs)
@@ -383,11 +373,16 @@ function plot_graph!(ax, sol::PlannerSolution, colormap)
         end
     end
 
+    # Apply alpha transparency only in 3D
+    alpha_value = ax isa Axis3 ? edge_alpha : 1.0
+
     return linesegments!(
         ax, edge_points, color = edge_costs,
+        overdraw = true,
         colormap = colormap,
         colorrange = (0, max_cost),
-        linewidth = 1
+        linewidth = 1,
+        alpha = alpha_value
     )
 end
 
@@ -399,7 +394,12 @@ Makie.convert_arguments(P::Type{<:Makie.Poly}, b::AxisAlignedBox{2}) = (Makie.Re
 
 # 3D
 Makie.convert_arguments(P::Type{<:Makie.Mesh}, b::Ball{3}) = (normal_mesh(Sphere(Point3f(b.c), b.r)),)
-Makie.convert_arguments(P::Type{<:Makie.Mesh}, b::AxisAlignedBox{3}) = (normal_mesh(Makie.Rect3d(b.lo, b.hi - b.lo)),)
+Makie.convert_arguments(::Type{<:Makie.Mesh}, b::AxisAlignedBox{3}) = begin
+    lo = Point3f(b.lo)                 # force Float32
+    sz = Vec3f(b.hi .- b.lo)           # force Float32
+    rect = GeometryBasics.Rect3f(lo, sz)
+    (normal_mesh(rect),)
+end
 
 function Makie.convert_arguments(P::Type{<:Makie.LineSegments}, b::AxisAlignedBox{3})
     lo, hi = b.lo, b.hi
