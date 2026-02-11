@@ -38,7 +38,7 @@ planner = RRTStar(
 )
 ##
 # --- 3. Run the Planner ---
-solution = plan!(planner, problem, instrument=false);
+@profview_allocs solution = plan!(planner, problem, instrument=false);
 #, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
