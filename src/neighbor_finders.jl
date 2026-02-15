@@ -119,6 +119,9 @@ function update_finder!(finder::BruteTreeFinder, new_state, new_idx, all_states)
     return BruteTreeFinder(view(all_states, 1:new_idx))
 end
 
+# Named function to avoid anonymous closure re-compilation in split!()
+_zero_child_data(::Any, ::Any) = zero(Int)
+
 # Here we can actually update it
 function update_finder!(finder::NTreeFinder{N,T,L},
                         new_state::SVector{N,T},
@@ -130,7 +133,7 @@ function update_finder!(finder::NTreeFinder{N,T,L},
         old_state = all_states[old_idx]
         new_state == old_state && return finder # Do nothing if point already exists
         leaf.data = 0 # Mark this cell as an internal node
-        split!(leaf, (c, I) -> zero(Int)) # Split, making all new children empty
+        split!(leaf, _zero_child_data) # Split, making all new children empty
         findleaf(leaf, old_state).data = old_idx # Re-insert old point
         leaf = findleaf(leaf, new_state) # Find new leaf for current point
     end
@@ -153,10 +156,8 @@ end
 
 function find_nearest_neighbor(finder::NTreeFinder{N,T}, state::SVector{N,T}, all_states::AbstractVector) where {N,T}
     isleaf(finder.tree) && finder.tree.data == 0 && return -1, typemax(T)
-    best_idx = Ref{Int}(-1) # Reference so that we do not allocate, but we are really splitting hair here
-    min_dist_sq = Ref{T}(typemax(T))
-    _find_nearest_recursive!(finder.tree, state, all_states, best_idx, min_dist_sq)
-    return best_idx[], sqrt(min_dist_sq[])
+    best_idx, min_dist_sq = _find_nearest_recursive(finder.tree, state, all_states, -1, typemax(T))
+    return best_idx, sqrt(min_dist_sq)
 end
 
 # This one is called a lot, we should understand why
@@ -168,10 +169,24 @@ The indices of the neighbors are pushed into the `results` vector.
 """
 function find_neighbors_in_range! end # Forward declaration
 
-function find_neighbors_in_range!(results::Vector{Int}, finder::Union{KDTreeFinder, BruteTreeFinder}, state::SVector, radius::Real, all_states::AbstractVector)
+function find_neighbors_in_range!(results::Vector{Int}, finder::KDTreeFinder, state::SVector, radius::Real, all_states::AbstractVector)
     empty!(results)
     neighbors = inrange(finder.tree, state, radius)
     append!(results, neighbors)
+    return
+end
+
+# In-place linear scan for BruteTree: avoids the allocation from inrange()
+function find_neighbors_in_range!(results::Vector{Int}, finder::BruteTreeFinder{N,T}, state::SVector{N,T}, radius::Real, all_states::AbstractVector) where {N,T}
+    empty!(results)
+    r_sq = T(radius)^2
+    data = finder.tree.data
+    @inbounds for i in eachindex(data)
+        dist_sq = sum(abs2, data[i] - state)
+        if dist_sq <= r_sq
+            push!(results, i)
+        end
+    end
     return
 end
 
@@ -275,12 +290,18 @@ function _dist_sq_to_box(p::SVector{N,T}, box::RegionTrees.HyperRectangle{N,T}) 
     return dist_sq
 end
 
-@inline function _find_nearest_recursive!(
+"""
+    _find_nearest_recursive(cell, query_point, all_states, best_idx, min_dist_sq) -> (best_idx, min_dist_sq)
+
+Returns a tuple to avoid heap-allocating Ref objects. The compiler keeps
+the returned tuple on the stack across recursive calls.
+"""
+@inline function _find_nearest_recursive(
     cell::Cell{Int,N,T,L},
     query_point::SVector{N,T},
     all_states,
-    best_idx::Base.RefValue{Int},
-    min_dist_sq::Base.RefValue{T}
+    best_idx::Int,
+    min_dist_sq::T
 ) where {N,T,L}
 
     if isleaf(cell)
@@ -289,19 +310,20 @@ end
                 v = all_states[cell.data] - query_point
                 dist_sq = sum(abs2, v)
             end
-            if dist_sq < min_dist_sq[]
-                min_dist_sq[] = dist_sq
-                best_idx[] = cell.data
+            if dist_sq < min_dist_sq
+                min_dist_sq = dist_sq
+                best_idx = cell.data
             end
         end
-        return
+        return best_idx, min_dist_sq
     end
 
-    _dist_sq_to_box(query_point, cell.boundary) > min_dist_sq[] && return
+    _dist_sq_to_box(query_point, cell.boundary) > min_dist_sq && return best_idx, min_dist_sq
 
     for child in children(cell)
-        _find_nearest_recursive!(child, query_point, all_states, best_idx, min_dist_sq)
+        best_idx, min_dist_sq = _find_nearest_recursive(child, query_point, all_states, best_idx, min_dist_sq)
     end
+    return best_idx, min_dist_sq
 end
 
 # Dense (array-backed) cache for edge costs keyed by node index (Int)

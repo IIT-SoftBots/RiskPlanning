@@ -2,7 +2,8 @@ module RiskPlanning
 
 using LinearAlgebra
 using StaticArrays
-using Graphs
+# NOTE: Previously used Graphs.jl (SimpleDiGraph) for the search tree.
+# Replaced with PlanningTree in PlanningCore — no longer needed at top level.
 using Infiltrator
 
 include("timingmacros.jl")
@@ -58,6 +59,7 @@ export CollisionChecker, GoalState, ChanceConstraintChecker, AbstractCollisionCh
 export is_free_state, is_free_motion, rand_free_state
 using .PlanningCore
 export PlanningProblem, PlannerSolution, AbstractPlanner, plan!
+export PlanningTree, tree_add_node!, tree_rewire!, tree_get_parent, tree_get_children, tree_is_leaf, tree_edges
 
 # Risk & Cost Definitions
 using .RiskCostsDefinitions
@@ -83,7 +85,7 @@ export generate_complex_scenario, generate_funnel_trap_scenario, generate_clutte
 using .Simulation
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
 using .SolutionUtils
-export is_successful, get_path, get_path_indices, get_graph, get_states, get_costs_to_come, evaluate_path_cost
+export is_successful, get_path, get_path_indices, get_tree, get_states, get_costs_to_come, evaluate_path_cost
 export get_parent, get_children, get_edge_cost, get_cost_from_parent
 export extract_solution, backtrack_path, find_best_goal_node_cost, recalculate_all_costs!
 

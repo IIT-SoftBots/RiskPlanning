@@ -12,9 +12,9 @@ using Profile
 #problem = generate_local_minimum_scenario()
 #problem = generate_cluttered_passage_scenario()
 #problem = generate_funnel_trap_scenario(cost_type=:RDProbHybrid, lambda=0.0000001)
-problem = generate_complex_scenario(workspace = AxisAlignedBox(SVector(0.0, 0.0, 0.0), SVector(10.0, 10.0, 10.0)), cost_type = :RDProbHybrid, lambda=0.000001, n_unc=35, n_boxes = 35, n_balls = 18)
+#problem = generate_complex_scenario(workspace = AxisAlignedBox(SVector(0.0, 0.0, 0.0), SVector(10.0, 10.0, 10.0)), cost_type = :RDProbHybrid, lambda=0.000001, n_unc=35, n_boxes = 35, n_balls = 18)
 
-#problem = get_paper_scenario(cost_type = :RDProb, dist_type = :cauchy)
+problem = get_paper_scenario(cost_type = :RDProb)#, dist_type = :cauchy)
      
 #problem = get_simple_3d_scenario(cost_type = :RDProbHybrid, lambda=0.00000001)
 
@@ -24,14 +24,14 @@ saveplot = false
 
 # --- 2. Define the Planner ---
 planner = RRTStar(
-    n_samples = 10000,
+    n_samples = 5000,
     search_radius_factor = 0.5,
-    cost_steer_threshold = 0.1,
+    cost_steer_threshold = 0.2,
     sampler = UniformSampler(goal_bias=0.05),
     #sampler = MahalanobisFrontierSampler(λ_dist=0.05, λ_risk=100.0,goal_bias=0.05),
     #sampler = DispersedSampler(k=3, goal_bias=0.01),
     propagate_cost = true,
-    #radius_computer = RiskPlanning.linear_decay_fn,
+    radius_computer = RiskPlanning.linear_decay_fn,
     max_neighbors = -1,
     convergence_log_frequency = -1,
     max_time = 15.0

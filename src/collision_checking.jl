@@ -18,6 +18,10 @@ export is_free_state, is_free_motion, rand_free_state, intersects, sweep_interse
 # TODO also maybe a functor design is better
 
 
+# TODO: Add spatial index for obstacles (e.g., N-tree or grid) to accelerate
+# collision checking in cluttered environments. Currently all obstacles are
+# checked linearly in is_free_state / is_free_motion.
+
 "Abstract supertype for all collision checking strategies."
 abstract type AbstractCollisionChecker end
 
@@ -276,16 +280,21 @@ intersects(box::AxisAlignedBox, ball::Ball) = intersects(ball, box)
 """
     intersects(ball::Ball, rect::HyperRectangle) -> Bool
 
-An adapter method that allows checking for intersections between our custom `Ball`
-and the `HyperRectangle` type used by `RegionTrees.jl`. It works by converting
-the `HyperRectangle` to our internal `AxisAlignedBox` and reusing the existing logic.
+Checks if a sphere and a `HyperRectangle` (from `RegionTrees.jl`) overlap.
+Inlined to avoid constructing an intermediate `AxisAlignedBox` on every call,
+since this is invoked thousands of times during recursive N-tree queries.
 """
 function intersects(ball::Ball{N,T}, rect::HyperRectangle{N,T}) where {N,T}
-    # Convert the HyperRectangle's {origin, widths} representation
-    # to our {lo, hi} representation.
-    box = AxisAlignedBox(rect.origin, rect.origin .+ rect.widths)
-    
-    return intersects(ball, box)
+    # Compute squared distance from ball center to nearest point in the rect,
+    # using the HyperRectangle's {origin, widths} representation directly.
+    dist_squared = zero(T)
+    @inbounds for i in 1:N
+        lo_i = rect.origin[i]
+        hi_i = lo_i + rect.widths[i]
+        box_coord = max(lo_i, min(ball.c[i], hi_i))
+        dist_squared += (ball.c[i] - box_coord)^2
+    end
+    return dist_squared <= ball.r^2
 end
 
 """

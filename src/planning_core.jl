@@ -5,10 +5,105 @@ using ..CollisionChecking
 using ..Geometry
 using ..TimingMacros
 using StaticArrays
-using Graphs
+# NOTE: Previously used Graphs.jl (SimpleDiGraph) for the search tree.
+# Replaced with a lightweight PlanningTree for lower allocation overhead.
 using TimerOutputs
 
 export PlanningProblem, PlannerSolution, AbstractPlanner, plan!, FirstSolutionInfo
+export PlanningTree, tree_add_node!, tree_rewire!, tree_get_parent, tree_get_children, tree_is_leaf, tree_edges
+
+# --- Lightweight Tree Data Structure ---
+# Replaces Graphs.jl SimpleDiGraph for the RRT* search tree.
+# A rooted tree where each node has exactly one parent (except the root)
+# and zero or more children. Stores parent and children indices in flat vectors,
+# avoiding the overhead of SimpleDiGraph's dual adjacency lists.
+
+"""
+	PlanningTree
+
+A mutable, pre-allocated rooted tree for RRT*-like planners.
+
+Nodes are identified by integer indices `1:node_count`. Node 1 is always the root.
+- `parents[i]`:   parent index of node `i`; `0` for the root.
+- `children[i]`:  vector of child indices of node `i`.
+- `node_count`:   number of nodes currently in the tree.
+"""
+mutable struct PlanningTree
+	parents::Vector{Int}
+	children::Vector{Vector{Int}}
+	node_count::Int
+end
+
+"""
+	PlanningTree(max_nodes::Int)
+
+Pre-allocate a tree with capacity for `max_nodes`. The root (node 1) is created
+automatically with `parent = 0` and an empty children list.
+"""
+function PlanningTree(max_nodes::Int)
+	parents = Vector{Int}(undef, max_nodes)
+	parents[1] = 0  # root has no parent
+	children = [Int[] for _ in 1:max_nodes]
+	return PlanningTree(parents, children, 1)
+end
+
+"""
+	tree_add_node!(tree, parent_idx) -> new_idx
+
+Append a new node as a child of `parent_idx`. Returns the index of the new node.
+"""
+@inline function tree_add_node!(tree::PlanningTree, parent_idx::Int)
+	tree.node_count += 1
+	idx = tree.node_count
+	tree.parents[idx] = parent_idx
+	push!(tree.children[parent_idx], idx)
+	return idx
+end
+
+"""
+	tree_rewire!(tree, node_idx, new_parent_idx)
+
+Change the parent of `node_idx` from its current parent to `new_parent_idx`.
+Uses swap-remove (O(1)) to delete from the old parent's children list, since
+child ordering is irrelevant in an RRT* tree.
+"""
+function tree_rewire!(tree::PlanningTree, node_idx::Int, new_parent_idx::Int)
+	old_parent = tree.parents[node_idx]
+
+	# Remove node_idx from old parent's children list (swap-remove for O(1))
+	ch = tree.children[old_parent]
+	i = findfirst(==(node_idx), ch)
+	if i !== nothing
+		# Swap with last element and pop — avoids shifting
+		ch[i] = ch[end]
+		pop!(ch)
+	end
+
+	# Set new parent and add to new parent's children
+	tree.parents[node_idx] = new_parent_idx
+	push!(tree.children[new_parent_idx], node_idx)
+	return nothing
+end
+
+"Return the parent index of node `idx`. Root returns 0."
+@inline tree_get_parent(tree::PlanningTree, idx::Int) = @inbounds tree.parents[idx]
+
+"Return the children vector of node `idx` (no copy, direct reference)."
+@inline tree_get_children(tree::PlanningTree, idx::Int) = @inbounds tree.children[idx]
+
+"Return `true` if node `idx` is a leaf (has no children)."
+@inline tree_is_leaf(tree::PlanningTree, idx::Int) = @inbounds isempty(tree.children[idx])
+
+"""
+	tree_edges(tree::PlanningTree)
+
+Return an iterator over `(parent, child)` pairs for all edges in the tree.
+Useful for visualization. Iterates `1:node_count`, skipping the root.
+"""
+function tree_edges(tree::PlanningTree)
+	return ((tree.parents[i], i) for i in 2:tree.node_count)
+end
+
 
 """
     PlanningProblem{N,T}
@@ -57,12 +152,13 @@ A comprehensive, type-stable container for all results from a planning query.
 - `status::Symbol`: `:success` or `:failed`.
 - `path::Vector{SVector{N,T}}`: The final sequence of states from start to goal.
 - `cost::T`: The total cost of the final path.
-- `graph::SimpleDiGraph`: The entire search graph. Use `Graphs.jl` functions
-  like `inneighbors(g, v)` (to get parent) and `outneighbors(g, v)` (to get children).
+- `tree::PlanningTree`: The search tree. Use `tree_get_parent(tree, v)` for the parent
+  of node `v`, `tree_get_children(tree, v)` for its children, and `tree_edges(tree)` to
+  iterate all `(parent, child)` pairs.
 - `states::Vector{SVector{N,T}}`: A vector where `states[i]` is the state
-  corresponding to vertex `i` in the `graph`.
-- `path_indices::Vector{Int}`: The sequence of vertex indices forming the final path.
-- `costs_to_come::Vector{T}`: `costs_to_come[i]` is the cost from the start to vertex `i`.
+  corresponding to node `i` in the `tree`.
+- `path_indices::Vector{Int}`: The sequence of node indices forming the final path.
+- `costs_to_come::Vector{T}`: `costs_to_come[i]` is the cost from the start to node `i`.
 - `planning_time::Float64`: The total time taken by the `plan!` call in seconds.
 """
 struct PlannerSolution{
@@ -78,7 +174,7 @@ struct PlannerSolution{
     path::V_path
     cost::T
     euclidean_length::T
-    graph::SimpleDiGraph
+    tree::PlanningTree
     states::V_states
     path_indices::V_indices
     costs_to_come::V_costs

@@ -73,7 +73,9 @@ function run_timing_breakdown_benchmark(;
 					for steer_threshold in cost_steer_thresholds
 						@info "Timing benchmark: $(scenario.name) | sampler=$sampler_name | n_samples=$n_samples | r=$search_radius_factor | steer=$steer_threshold"
 
-						solutions = ThreadsX.map(1:n_runs) do _
+						# Extract only the metrics we need per run to avoid retaining
+						# all full PlannerSolution objects in memory simultaneously.
+						run_metrics = ThreadsX.map(1:n_runs) do _
 							problem = scenario.builder()
 							sampler = sampler_factory()
 							planner = RRTStar(
@@ -82,21 +84,30 @@ function run_timing_breakdown_benchmark(;
 								cost_steer_threshold = steer_threshold,
 								sampler = sampler
 							)
-							return plan!(planner, problem, scenario.finder_factory; instrument=true)
+							sol = plan!(planner, problem, scenario.finder_factory; instrument=true)
+							# Extract only what we need, let the full solution be GC'd
+							return (
+								success = is_successful(sol),
+								planning_time = sol.planning_time,
+								timer = sol.time_sections
+							)
 						end
 
-						success_count = count(is_successful, solutions)
-						planning_times = [sol.planning_time for sol in solutions]
+						success_count = count(m -> m.success, run_metrics)
+						planning_times = [m.planning_time for m in run_metrics]
 						mean_planning_time = mean(planning_times)
 						mean_planning_time <= 0 && (@warn "Non-positive planning time for $(scenario.name)"; continue)
 
-						timers = [sol.time_sections for sol in solutions if sol.time_sections !== nothing]
-						isempty(timers) && (@warn "No timers recorded for $(scenario.name)"; continue)
-
+						# Iteratively merge TimerOutputs to avoid holding all n_runs
+						# TimerOutput objects in memory after the metrics vector is
+						# processed. Each timer is merged then dereferenced.
 						merged = TimerOutput()
-						for to in timers
-							merge!(merged, to)
+						for m in run_metrics
+							m.timer === nothing && continue
+							merge!(merged, m.timer)
 						end
+						# Release the run_metrics vector (timers included) for GC
+						run_metrics = nothing
 
 						excl = exclusive_map(merged)
 						high_rollup = rollup_level(excl, 2)
@@ -132,7 +143,7 @@ function run_timing_breakdown_benchmark(;
 								TimeNS = entry.TimeNS,
 								Percent = entry.Percent,
 								TotalPlanningTime = mean_planning_time,
-								RunCount = length(solutions),
+								RunCount = length(run_metrics),
 								SuccessCount = success_count,
 								ConfigID = config_id
 							))
@@ -151,7 +162,7 @@ function run_timing_breakdown_benchmark(;
 								TimeNS = entry.TimeNS,
 								Percent = entry.Percent,
 								TotalPlanningTime = mean_planning_time,
-								RunCount = length(solutions),
+								RunCount = length(run_metrics),
 								SuccessCount = success_count,
 								ConfigID = config_id
 							))

@@ -11,7 +11,8 @@ using ColorSchemes
 using StaticArrays
 using LinearAlgebra
 using Colors
-using Graphs
+# NOTE: Previously used Graphs.jl (edges, src, dst) for graph iteration.
+# Now uses tree_edges from PlanningCore which yields (parent, child) tuples.
 using GeometryBasics
 using ..Geometry: dimension
 
@@ -362,14 +363,11 @@ function plot_graph!(ax, sol::PlannerSolution, colormap, edge_alpha::Float64 = 1
     edge_points = pointinaxes(ax)
     edge_costs = Float64[]
 
-    if !isempty(edges(sol.graph))
-        for edge in edges(sol.graph)
-            u, v = src(edge), dst(edge)
-            if 1 <= u <= length(sol.states) && 1 <= v <= length(sol.states)
-                push!(edge_points, sol.states[u])
-                push!(edge_points, sol.states[v])
-                push!(edge_costs, costs[v])
-            end
+    for (u, v) in tree_edges(sol.tree)
+        if 1 <= u <= length(sol.states) && 1 <= v <= length(sol.states)
+            push!(edge_points, sol.states[u])
+            push!(edge_points, sol.states[v])
+            push!(edge_costs, costs[v])
         end
     end
 

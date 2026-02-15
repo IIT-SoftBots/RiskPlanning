@@ -396,13 +396,13 @@ function (cost::CCProb{N_OBS, N, T, C})(x0::S, xf::S) where {N_OBS, N, T, S <: A
     end
 end
 
-struct InverseCostProblem{C <: RiskCosts, S <: SVector, T}
+mutable struct InverseCostProblem{C <: RiskCosts, S <: SVector, T}
     cost_function::C
     x0::S
     xf_dir::S # Pre-calculate the direction vector (xf - x0)
     max_cost::T
-    best_s::Base.RefValue{T}
-    best_res::Base.RefValue{T}
+    best_s::T
+    best_res::T
 end
 
 # Make the struct callable, matching the signature needed by the SciML solver.
@@ -417,9 +417,9 @@ function (p::InverseCostProblem)(s, _)
     val_res = SciMLBase.value(residual)
     
     # Logic: If we are feasible (res <= 0) and better than previous best feasible
-    if val_res <= 0 && val_res > p.best_res[]
-        p.best_s[] = val_s
-        p.best_res[] = val_res
+    if val_res <= 0 && val_res > p.best_res
+        p.best_s = val_s
+        p.best_res = val_res
     end
     
     return residual
@@ -427,14 +427,14 @@ end
 
 
 function inverse_problem(cost::C, x0::S, xf::S, max_cost::T, guess::T=T(0.9)) where {C<:RiskCosts, T, S<:AbstractVector{T}}
-    f = InverseCostProblem(cost, x0, xf - x0, max_cost, Ref(T(NaN)), Ref(T(-Inf)))
+    f = InverseCostProblem(cost, x0, xf - x0, max_cost, T(NaN), T(-Inf))
 
     nlf  = NonlinearFunction{false}(f)
     prob = NonlinearProblem{false}(nlf, guess)  # explicitly OOP
 
     sol = solve(prob, SimpleHalley(); abstol=T(1e-6), maxiters=100)
 
-    s_sol = SciMLBase.successful_retcode(sol.retcode) ? sol.u : f.best_s[]
+    s_sol = SciMLBase.successful_retcode(sol.retcode) ? sol.u : f.best_s
     return T(s_sol)
 end
 
@@ -462,15 +462,20 @@ function steer_towards(bvp::SteeringBVP{D, C, SC}, x0::S, xf::S, max_dist::T, co
 
     cost_full = @maybe_timeit to "Steer: Cost Eval" bvp.cost(x0, xf_truncated) ::T
 
-    x_new = if cost_full > cost_bound
-        s = @maybe_timeit to "Steer: Inverse Problem" inverse_problem(bvp.cost, x0, xf_truncated, cost_bound, cost_bound / cost_full) ::T #NaN is Float64 anyways
-        s_safe = isnan(s) ? zero(T) : clamp(s, zero(T), one(T))
-        x0 + (xf_truncated - x0) * s_safe
-    else
-        xf_truncated
+    if cost_full <= cost_bound
+        return xf_truncated, cost_full
     end
 
-    final_cost = bvp.cost(x0, x_new) ::T
+    # Cost exceeds bound — solve the inverse problem to find the max feasible step
+    s = @maybe_timeit to "Steer: Inverse Problem" inverse_problem(bvp.cost, x0, xf_truncated, cost_bound, cost_bound / cost_full) ::T
+    s_safe = isnan(s) ? zero(T) : clamp(s, zero(T), one(T))
+    x_new = x0 + (xf_truncated - x0) * s_safe
+
+    # Recompute cost for the shortened segment. The inverse solver targets cost_bound
+    # but solver tolerance means exact cost may differ slightly. The caller (RRT*)
+    # typically recomputes the edge cost anyway during choose_best_parent, so this
+    # is mainly for correctness of the returned value.
+    final_cost = @maybe_timeit to "Steer: Cost Eval" bvp.cost(x0, x_new) ::T
     return x_new, final_cost
 end
 

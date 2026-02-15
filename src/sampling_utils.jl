@@ -12,7 +12,8 @@ using ..NeighborFinders
 using ..Geometry
 using StaticArrays
 using LinearAlgebra
-using Graphs
+# NOTE: Previously used Graphs.jl (outneighbors) to check leaf status.
+# Now uses tree_is_leaf from PlanningCore.
 using Distributions: MvNormal, pdf
 using DataStructures
 
@@ -265,7 +266,7 @@ function _sample_internal(s::FrontierSampler, state, problem::PlanningProblem)
     while !isempty(s.pq)
         candidate_idx = peek(s.pq)[1] # Look at the best one
         # If it's still a leaf, use it. Otherwise, discard from PQ.
-        if isempty(outneighbors(state.graph, candidate_idx))
+        if tree_is_leaf(state.tree, candidate_idx)
             best_node_idx = candidate_idx
             break
         else

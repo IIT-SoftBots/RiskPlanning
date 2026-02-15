@@ -1,7 +1,9 @@
 module RRTPlanner
 
 using StaticArrays
-using Graphs
+# NOTE: Previously used Graphs.jl (SimpleDiGraph) for the search tree.
+# Now uses PlanningTree from PlanningCore — a flat parent/children vector pair
+# with lower allocation overhead and simpler mutation semantics.
 using NearestNeighbors
 using LinearAlgebra
 using TimerOutputs
@@ -62,7 +64,7 @@ function exponential_decay_fn(gamma, n_total, n_current, dim; min_factor=0.1, de
     start_factor = gamma
     end_factor = gamma * min_factor
     progress = n_current / n_total
-    
+
     scale = end_factor + (start_factor - end_factor) * exp(-decay_rate * progress)
     return scale
 end
@@ -90,25 +92,26 @@ struct RRTStar{T,S <: AbstractSampler, F<:Function} <: AbstractPlanner
     steer_threshold::T
     n_samples::Int
     max_time::T
-    radius_computer::F      
+    radius_computer::F
     max_neighbors::Int
     convergence_log_frequency::Int
 end
-RRTStar(; 
-n_samples = 1000, 
-search_radius_factor = 1.5, 
-cost_steer_threshold = 1.0, 
-sampler = UniformSampler(), 
-propagate_cost = true, 
+RRTStar(;
+n_samples = 1000,
+search_radius_factor = 1.5,
+cost_steer_threshold = 1.0,
+sampler = UniformSampler(),
+propagate_cost = true,
 max_time = 30.0,
 radius_computer = constant_radius_fn,
 max_neighbors = -1,
-convergence_log_frequency = -1) = 
+convergence_log_frequency = -1) =
 RRTStar(sampler, propagate_cost, search_radius_factor, cost_steer_threshold, n_samples, max_time, radius_computer, max_neighbors, convergence_log_frequency)
 
-# Internal mutable state for a running planner instance
+# Internal mutable state for a running planner instance.
+# Uses PlanningTree instead of SimpleDiGraph for lower overhead (see planning_core.jl).
 mutable struct RRTStarState{N, T, F <: NeighborFinder{N, T}}
-    graph::SimpleDiGraph{Int}
+    tree::PlanningTree
     states::Vector{SVector{N, T}}
     costs::Vector{T} # Cost-to-come for each node
     finder::F
@@ -127,8 +130,8 @@ The main entry point for running a motion planner.
 """
 
 function PlanningCore.plan!(
-    planner::RRTStar, 
-    problem::PlanningProblem{N,T,GS,WS,CC,BVP}, 
+    planner::RRTStar,
+    problem::PlanningProblem{N,T,GS,WS,CC,BVP},
     finder_factory = make_ntree_finder;
     instrument::Union{Bool, TimerOutput} = false
 ) where {N,T,GS,WS,CC,BVP}
@@ -142,7 +145,7 @@ function PlanningCore.plan!(
         nothing
     end
 
-    start_time = time() # Start the global timer (needed to )
+    start_time = time()
     first_solution_info_ref = Ref{Union{Nothing, FirstSolutionInfo{N,T,Vector{SVector{N,T}}}}}(nothing)
     first_solution_found = false
 
@@ -162,8 +165,11 @@ function PlanningCore.plan!(
     finder_name = string(nameof(typeof(initial_finder)))
 
     # --- Initialization ---
+    # PlanningTree replaces SimpleDiGraph: flat parent/children vectors with O(1) rewire.
+    tree = PlanningTree(max_nodes)
+
     state = RRTStarState(
-        SimpleDiGraph(1),
+        tree,
         states_vec,
         costs_vec,
         initial_finder,
@@ -182,9 +188,8 @@ function PlanningCore.plan!(
 
     # --- Pre-allocate a buffer for neighbor searches ---
     # This vector will be reused in every iteration, regardless of the finder type.
-    # TODO a lot of this stuff could be moved to the state struct
     candidate_indices_buffer = Int[]
-    sizehint!(candidate_indices_buffer, 100) # Optional: for performance
+    sizehint!(candidate_indices_buffer, 100)
     edge_cost_cache = EdgeCostCache{T}(max_nodes)  # array-backed cache, no Dict
     qbuf = Int[]
     sizehint!(qbuf, 256)   # guess; grows if needed
@@ -192,13 +197,14 @@ function PlanningCore.plan!(
     # --- Main Loop ---
     @maybe_timeit to "Main Loop" for i in 1:planner.n_samples
 
-        if (time() - start_time) > planner.max_time
+        # Check timeout every 64 iterations to reduce time() syscall overhead
+        if (i & 63) == 0 && (time() - start_time) > planner.max_time
             final_status = :timed_out_graceful
-            break # Exit the loop
+            break
         end
 
         euclidean_search_radius = planner.radius_computer(planner.search_radius_factor, planner.n_samples, i, N)
-         
+
 
         # 1. Sample
         @maybe_timeit to "Sample" x_rand = sample(planner.sampler,state,problem)
@@ -211,17 +217,16 @@ function PlanningCore.plan!(
 
         # 3. Steer towards the random sample
         @maybe_timeit to "Steer" x_new, _ = steer_towards(bvp, x_nearest, x_rand, steering_dist, risk_radius, to)
-        # Skip if steer produced no meaningful movement
-        norm(x_new - x_nearest) < 1.0e-6 && continue
+        # Skip if steer produced no meaningful movement (squared norm avoids sqrt)
+        sum(abs2, x_new - x_nearest) < 1.0e-12 && continue
 
         # 4. Check for collision on the new edge
-        # Moved outside of the if to time it
         @maybe_timeit to "Collision Check" free = is_free_motion(problem.checker, x_nearest, x_new)
 
         if free
 
             reset!(edge_cost_cache)
-            # Find candidate neighbors 
+            # Find candidate neighbors
             @maybe_timeit to "Find Neighbors in Range" find_neighbors_in_range!(
                 candidate_indices_buffer,
                 state.finder,
@@ -231,9 +236,9 @@ function PlanningCore.plan!(
             )
 
             if planner.max_neighbors > 0 && length(candidate_indices_buffer) > planner.max_neighbors
-                # Sort by distance to find the closest neighbors. This is crucial.
-                sort!(candidate_indices_buffer, by=idx -> norm(state.states[idx] - x_new))
-                # Truncate the buffer to the desired size.
+                # Partial sort: O(n) instead of O(n log n) for selecting k nearest
+                # Uses squared distance since we only need relative ordering
+                partialsort!(candidate_indices_buffer, 1:planner.max_neighbors, by=idx -> sum(abs2, state.states[idx] - x_new))
                 resize!(candidate_indices_buffer, planner.max_neighbors)
             end
 
@@ -249,8 +254,8 @@ function PlanningCore.plan!(
 
             if !first_solution_found && (x_new in problem.goal)
                 # Save first solution to benchmark these
-                first_path, _ = backtrack_path(state.graph, state.states, new_idx)
-                
+                first_path, _ = backtrack_path(state.tree, state.states, new_idx)
+
                 first_solution_info_ref[] = FirstSolutionInfo(
                     first_path,
                     min_cost_to_new,
@@ -259,19 +264,18 @@ function PlanningCore.plan!(
                     state.node_count
                 )
                 first_solution_found = true
-                if planner.convergence_log_frequency > 0 
+                if planner.convergence_log_frequency > 0
                     fsi = first_solution_info_ref[]
                     push!(convergence_history, (i, fsi.time_found, fsi.cost))
                 end
             end
 
             @maybe_timeit to "Rewire" rewire_status = rewire_neighbors!(
-                state, planner, new_idx, candidate_indices_buffer, # Use the buffer again
+                state, planner, new_idx, candidate_indices_buffer,
                 parent_idx, problem.bvp, problem.checker, start_time, planner.max_time, edge_cost_cache, qbuf, to
             )
 
             if rewire_status != :ok
-                #@infiltrate
                 final_status = rewire_status   # Either graceful or corrupted
                 break
             end
@@ -279,7 +283,7 @@ function PlanningCore.plan!(
 
         if planner.convergence_log_frequency > 0 && i % planner.convergence_log_frequency == 0
             _, current_best_cost = find_best_goal_node_cost(state, problem.goal)
-            
+
             # Log only if a solution exists and it's better than the last logged cost
             if isfinite(current_best_cost) && (isempty(convergence_history) || current_best_cost < convergence_history[end][2])
                 push!(convergence_history, (i, time() - start_time, current_best_cost))
@@ -297,7 +301,7 @@ function PlanningCore.plan!(
             push!(convergence_history, (state.node_count - 1, planning_time, final_best_cost))
         end
     end
-    
+
     # If passed externally, keep it alive for the caller.
     if instrument === true
         disable_timer!(to)
@@ -306,17 +310,21 @@ function PlanningCore.plan!(
     return extract_solution(state, problem, planning_time, to, first_solution_info_ref[], finder_name, final_status, convergence_history)
 end
 
+"""
+	add_node!(state, new_state, parent_idx, cost_to_come) -> new_idx
+
+Add a new node to the tree as a child of `parent_idx`, store its state and cost,
+and update the spatial finder.
+"""
 function add_node!(state::RRTStarState, new_state, parent_idx, cost_to_come)
-    state.node_count += 1
-    new_idx = state.node_count
+    # Add to PlanningTree (sets parent, appends to parent's children list)
+    new_idx = tree_add_node!(state.tree, parent_idx)
+    state.node_count = state.tree.node_count
 
     state.states[new_idx] = new_state
     state.costs[new_idx] = cost_to_come
 
-    add_vertex!(state.graph)
-    add_edge!(state.graph, parent_idx, new_idx)
-
-    # Update the finder. This mutates N-tree or rebuilds KDTree/BruteTree.
+    # Update the spatial finder. This mutates N-tree or rebuilds KDTree/BruteTree.
     state.finder = update_finder!(state.finder, new_state, new_idx, state.states)
 
     return new_idx
@@ -324,7 +332,6 @@ end
 
 function choose_best_parent(state, x_new, nearest_idx, candidates, bvp, checker, edge_cost_cache::EdgeCostCache{T}, to::Union{Nothing,TimerOutput}) where {T}
     parent_idx = nearest_idx
-    # This cost_of_edge assumes the steer was from nearest_idx. We need to recalculate.
 
     @maybe_timeit to "Steer: Cost Eval" cost_nearest_edge = bvp(state.states[nearest_idx], x_new)
 
@@ -366,8 +373,9 @@ end
 function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candidates, parent_idx, bvp, checker, start_time::T, max_time::T, edge_cost_cache::EdgeCostCache{T}, qbuf::Vector{Int}, to::Union{Nothing,TimerOutput}) where {T}
     x_new = state.states[new_idx]
 
+    # Single timeout check at the top of the rewire phase
     if (time() - start_time) > max_time
-        return :timed_out_graceful  
+        return :timed_out_graceful
     end
 
     for idx in candidates
@@ -375,11 +383,13 @@ function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candi
             continue
         end
 
-        if (time() - start_time) > max_time
-            return :timed_out_graceful 
+        # Cost-based pruning: if new_idx's cost is already >= idx's cost,
+        # then no edge from new_idx to idx can improve idx (costs are non-negative).
+        if state.costs[new_idx] >= state.costs[idx]
+            continue
         end
 
-        #Check cache
+        # Check cache for pre-computed edge cost
         if hascost(edge_cost_cache, idx)
             cost_through_new = cost(edge_cost_cache, idx)
         else
@@ -392,20 +402,16 @@ function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candi
         end
 
         @maybe_timeit to "Graph Update" if (state.costs[new_idx] + cost_through_new < state.costs[idx])
-            # This node `idx` is being rewired to have `x_new` as its parent.
-            old_parent = inneighbors(state.graph, idx)[1]
-
-            # Update graph topology
-            rem_edge!(state.graph, old_parent, idx)
-            add_edge!(state.graph, new_idx, idx)
+            # Rewire: change idx's parent from old_parent to new_idx.
+            # tree_rewire! uses swap-remove (O(1)) on the old parent's children list.
+            tree_rewire!(state.tree, idx, new_idx)
 
             # --- Start Cost Propagation from this rewired node ---
-            # The cost reduction at this node is the starting point.
             new_cost_for_idx = state.costs[new_idx] + cost_through_new
             cost_difference = state.costs[idx] - new_cost_for_idx
             state.costs[idx] = new_cost_for_idx
 
-            # Use a queue for a Breadth-First-Search traversal of all descendants
+            # BFS traversal to propagate cost reduction to all descendants
             if planner.propagate_cost
                 empty!(qbuf)
                 push!(qbuf, idx)
@@ -416,18 +422,11 @@ function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candi
                     end
                     curr_node = qbuf[front]; front += 1
 
-                    for child in outneighbors(state.graph, curr_node)  # still allocates, but no popfirst!
+                    # Direct access to children vector (no allocation, unlike outneighbors)
+                    @inbounds for child in tree_get_children(state.tree, curr_node)
                         state.costs[child] -= cost_difference
                         push!(qbuf, child)
                     end
-
-                    #=
-                    # Maybe this ? Accessing directly the adjacency list to avoid allocations from outneighbors() iterator. This is a hot loop, so maybe worth it.
-                        @inbounds for child in state.graph.fadjlist[curr_node]
-                            state.costs[child] -= cost_difference
-                            push!(qbuf, child)
-                        end
-                    =#
                 end
             end
         end
