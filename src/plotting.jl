@@ -199,7 +199,7 @@ function plot_scenario!(ax, problem::PlanningProblem)
     for obs in Iterators.flatten((deterministic_checker.boxes, deterministic_checker.balls))
         if ax isa Axis3
              mesh!(ax, obs, 
-                   color = (:grey20, 0.5),
+                   color = (:grey20, 0.8),
                    shading = false,
                    backlight = 0.3, 
                    transparency = true,
@@ -265,7 +265,7 @@ function plot_solution(
         show_bound = true,
         show_scenario = true,
         solution_color = :crimson,
-        graph_edge_alpha = 0.5,
+        graph_edge_alpha = 0.8,
         figure = nothing,
         axis = nothing
     )

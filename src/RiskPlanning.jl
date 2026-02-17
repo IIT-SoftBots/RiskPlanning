@@ -82,8 +82,11 @@ using .Scenarios
 export get_paper_scenario, generate_random_scenario, generate_random_obstacles
 export generate_narrow_passage_scenario, generate_local_minimum_scenario
 export generate_complex_scenario, generate_funnel_trap_scenario, generate_cluttered_passage_scenario, get_simple_3d_scenario
+export decompose_shape, decompose_composite, build_lshape_boxes, get_lshape_decomposition_scenario
+export decorate_borders
 using .Simulation
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
+export mc_simulation_composite_h2, mc_simulation_composite_h3, run_composite_mc_validation
 using .SolutionUtils
 export is_successful, get_path, get_path_indices, get_tree, get_states, get_costs_to_come, evaluate_path_cost
 export get_parent, get_children, get_edge_cost, get_cost_from_parent

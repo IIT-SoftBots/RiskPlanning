@@ -13,6 +13,7 @@ using Infiltrator
 using PDMats
 
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
+export mc_simulation_composite_h2, mc_simulation_composite_h3, run_composite_mc_validation
 
 """
     get_distribution(obs::UncertainObstacle) -> Distribution
@@ -67,8 +68,6 @@ function run_monte_carlo_validation(
     
     return (h2 = prob_h2, h3 = prob_h3)
 end
-
-
 
 """
 Performs a Monte Carlo simulation for H2, corrected to match the paper's logic.
@@ -174,5 +173,253 @@ function check_collision_h3(path, distributions, radii, sample_ball)
     end
     return 0 
 end
+
+
+# =============================================================================
+# Composite obstacle Monte Carlo (generic over Vector{Vector{<:SimpleConvexSet}})
+# =============================================================================
+
+"""
+	translate_shape(shape, δ)
+
+Translate a `SimpleConvexSet` by offset `δ`. Returns a new shape of the same type.
+"""
+translate_shape(b::AxisAlignedBox{N,T}, δ::SVector{N,T}) where {N,T} = AxisAlignedBox(b.lo + δ, b.hi + δ)
+translate_shape(b::Ball{N,T}, δ::SVector{N,T}) where {N,T} = Ball(b.c + δ, b.r)
+
+"""
+	_get_composite_distribution(covariance, center; dist_type=:gaussian)
+
+Create a distribution centered at `center` with the given covariance, dispatching
+on `dist_type`. Used internally by composite MC simulations.
+"""
+function _get_composite_distribution(
+	covariance::SMatrix{N,N,T}, center::SVector{N,T};
+	dist_type::Symbol = :gaussian
+) where {N,T}
+	if dist_type == :gaussian
+		return MvNormal(center, Symmetric(Matrix(covariance)))
+	else # :cauchy
+		return MvTDist(1.0, center, PDMat(Matrix(covariance)))
+	end
+end
+
+"""
+	mc_simulation_composite_h3(path, composite_obstacles, covariances; n_samples, dist_type) -> Float64
+
+Monte Carlo simulation under H3 (obstacles sampled once, remain static for entire path)
+for composite obstacles. Each composite obstacle is a `Vector{<:SimpleConvexSet}` whose
+constituent shapes move together as a rigid body with an uncertain center.
+
+# Arguments
+- `path`: sequence of waypoints `SVector{N,T}`
+- `composite_obstacles`: `Vector{Vector{S}}` where each inner vector is a rigid body
+- `covariances`: `Vector{<:SMatrix{N,N,T}}`, one per composite obstacle
+- `n_samples`: number of MC trials
+- `dist_type`: `:gaussian` or `:cauchy`
+"""
+function mc_simulation_composite_h3(
+	path::AbstractVector{SVector{N,T}},
+	composite_obstacles::Vector{<:Vector{<:SimpleConvexSet}},
+	covariances::Vector{<:SMatrix{N,N,T}};
+	n_samples::Int = 10000,
+	dist_type::Symbol = :gaussian
+) where {N,T}
+	length(path) < 2 && return 0.0
+	n_composites = length(composite_obstacles)
+	@assert length(covariances) == n_composites "Must have one covariance per composite obstacle"
+
+	# Compute the nominal center of each composite (centroid of all constituent shape centers)
+	nominal_centers = [_composite_center(SVector{N,T}, shapes) for shapes in composite_obstacles]
+	distributions = [_get_composite_distribution(covariances[i], nominal_centers[i]; dist_type=dist_type) for i in 1:n_composites]
+
+	n_collisions = ThreadsX.sum(_trial_composite_h3(path, composite_obstacles, nominal_centers, distributions) for _ in 1:n_samples)
+	return n_collisions / n_samples
+end
+
+"""
+Compute the centroid of a composite obstacle's constituent shape centers.
+"""
+function _composite_center(::Type{SVector{N,T}}, shapes::Vector{<:SimpleConvexSet}) where {N,T}
+	c = zeros(SVector{N,T})
+	for s in shapes
+		c = c + _shape_center(s)
+	end
+	return c / length(shapes)
+end
+
+_shape_center(b::AxisAlignedBox) = (b.lo + b.hi) / 2
+_shape_center(b::Ball) = b.c
+
+"""
+Internal: single H3 trial for composite obstacles.
+"""
+function _trial_composite_h3(
+	path::AbstractVector{SVector{N,T}},
+	composite_obstacles,
+	nominal_centers,
+	distributions
+) where {N,T}
+	n_composites = length(composite_obstacles)
+
+	# Sample all composite obstacle offsets once
+	translated_shapes = Vector{Vector{SimpleConvexSet}}()
+	for i in 1:n_composites
+		sampled_center = SVector{N,T}(rand(distributions[i]))
+		δ = sampled_center - nominal_centers[i]
+		shapes_i = SimpleConvexSet[translate_shape(s, δ) for s in composite_obstacles[i]]
+		push!(translated_shapes, shapes_i)
+	end
+
+	# Check all path segments against all translated shapes
+	for seg in eachindex(path)[2:end]
+		x0 = path[seg-1]
+		xf = path[seg]
+		for shapes in translated_shapes
+			for s in shapes
+				if sweep_intersecting(s, x0, xf)
+					return 1
+				end
+			end
+		end
+	end
+	return 0
+end
+
+
+"""
+	mc_simulation_composite_h2(path, composite_obstacles, covariances; n_samples, dist_type) -> Float64
+
+Monte Carlo simulation under H2 (obstacles re-sampled per segment, conditioned on
+survival of prior segments) for composite obstacles.
+
+Each composite obstacle is a `Vector{<:SimpleConvexSet}` whose constituent shapes
+move together as a rigid body with an uncertain center.
+"""
+function mc_simulation_composite_h2(
+	path::AbstractVector{SVector{N,T}},
+	composite_obstacles::Vector{<:Vector{<:SimpleConvexSet}},
+	covariances::Vector{<:SMatrix{N,N,T}};
+	n_samples::Int = 10000,
+	dist_type::Symbol = :gaussian
+) where {N,T}
+	length(path) < 2 && return 0.0
+	n_composites = length(composite_obstacles)
+	@assert length(covariances) == n_composites "Must have one covariance per composite obstacle"
+
+	nominal_centers = [_composite_center(SVector{N,T}, shapes) for shapes in composite_obstacles]
+	distributions = [_get_composite_distribution(covariances[i], nominal_centers[i]; dist_type=dist_type) for i in 1:n_composites]
+
+	n_collisions = ThreadsX.sum(_trial_composite_h2(path, composite_obstacles, nominal_centers, distributions) for _ in 1:n_samples)
+	return n_collisions / n_samples
+end
+
+"""
+Internal: single H2 trial for composite obstacles with rejection sampling.
+"""
+function _trial_composite_h2(
+	path::AbstractVector{SVector{N,T}},
+	composite_obstacles,
+	nominal_centers,
+	distributions
+) where {N,T}
+	n_composites = length(composite_obstacles)
+
+	# Sample initial offsets and translate shapes
+	offsets = [SVector{N,T}(rand(distributions[i])) - nominal_centers[i] for i in 1:n_composites]
+	current_shapes = [SimpleConvexSet[translate_shape(s, offsets[i]) for s in composite_obstacles[i]] for i in 1:n_composites]
+
+	# Check first segment
+	x0, xf = path[1], path[2]
+	for shapes in current_shapes
+		for s in shapes
+			if sweep_intersecting(s, x0, xf)
+				return 1
+			end
+		end
+	end
+
+	# Iterate through subsequent segments
+	for seg in eachindex(path)[3:end]
+		prev_start = path[seg-2]
+		prev_end = path[seg-1]
+
+		# Rejection sampling: find which composites collide with the PREVIOUS segment
+		would_collide = [_composite_collides(current_shapes[i], prev_start, prev_end) for i in 1:n_composites]
+
+		while any(would_collide)
+			for i in 1:n_composites
+				if would_collide[i]
+					# Re-sample only the conflicting composite
+					offsets[i] = SVector{N,T}(rand(distributions[i])) - nominal_centers[i]
+					current_shapes[i] = SimpleConvexSet[translate_shape(s, offsets[i]) for s in composite_obstacles[i]]
+				end
+			end
+			would_collide = [_composite_collides(current_shapes[i], prev_start, prev_end) for i in 1:n_composites]
+		end
+
+		# Check current segment
+		x0 = path[seg-1]
+		xf = path[seg]
+		for shapes in current_shapes
+			for s in shapes
+				if sweep_intersecting(s, x0, xf)
+					return 1
+				end
+			end
+		end
+	end
+
+	return 0
+end
+
+"""
+Internal: check if any shape in a composite obstacle collides with a segment.
+"""
+function _composite_collides(shapes, x0, xf)
+	for s in shapes
+		if sweep_intersecting(s, x0, xf)
+			return true
+		end
+	end
+	return false
+end
+
+
+"""
+	run_composite_mc_validation(solution, composite_data; n_samples=10000, dist_type=:gaussian)
+
+Convenience wrapper that runs both H2 and H3 composite Monte Carlo simulations.
+
+- `solution`: a `PlannerSolution` (must have a `.path` field)
+- `composite_data`: a tuple `(composite_obstacles, covariances)` as returned by
+  `get_lshape_decomposition_scenario`
+
+Returns a named tuple `(h2=..., h3=...)` with collision probabilities.
+"""
+function run_composite_mc_validation(
+	solution::PlannerSolution,
+	composite_data::Tuple;
+	n_samples::Int = 10000,
+	dist_type::Symbol = :gaussian
+)
+	if !is_successful(solution)
+		return (h2 = 1.0, h3 = 1.0)
+	end
+
+	composites, covariances = composite_data
+
+	if isempty(composites)
+		return (h2 = 0.0, h3 = 0.0)
+	end
+
+	prob_h2 = mc_simulation_composite_h2(solution.path, composites, covariances;
+		n_samples=n_samples, dist_type=dist_type)
+	prob_h3 = mc_simulation_composite_h3(solution.path, composites, covariances;
+		n_samples=n_samples, dist_type=dist_type)
+
+	return (h2 = prob_h2, h3 = prob_h3)
+end
+
 
 end

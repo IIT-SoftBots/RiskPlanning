@@ -64,7 +64,7 @@ function summarize_solution(sol::PlannerSolution, prob::PlanningProblem, planner
         "Goal"                   string(prob.goal.region.c);
         "Max Euclidean Step"     string(prob.bvp.constraints.b);
         "# Deterministic Obstacles"  string(length(prob.checker.balls) + length(prob.checker.boxes));
-        #"# Uncertain Obstacles"  string(length(prob.bvp.cost.obstacles));
+        "# Uncertain Obstacles"  string(length(prob.bvp.cost.obstacles));
         "Status"                 status_string;
         "Final Cost"             @sprintf("%.4f", sol.cost);
         "Final Euclidean Length" @sprintf("%.4f", sol.euclidean_length);
