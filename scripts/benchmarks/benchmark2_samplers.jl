@@ -5,9 +5,8 @@ using RiskPlanning
 using DataFrames
 using Random
 using Printf
-using ThreadsX # For parallel execution
+using OhMyThreads: tmap
 using JLD2
-using ProgressMeter
 
 """
     run_sampler_benchmark(; ...)
@@ -26,6 +25,7 @@ function run_sampler_benchmark(;
     n_runs::Int = 30,
     max_time::Float64 = 200.0,
     n_samples_limit::Int = 15000, # A fallback limit
+    max_tasks::Int = Threads.nthreads(), # For parallel execution
     
     # --- Factors to Test ---
     scenarios::Dict = Dict(
@@ -67,7 +67,7 @@ function run_sampler_benchmark(;
     @info "Termination: max_time = $(max_time)s OR max_samples = $n_samples_limit"
 
     # --- Main Execution Loop (Parallelized) ---
-    results_list = @showprogress map(all_runs_to_do) do (scenario_name, sampler_name, run_id)
+    results_list = tmap(all_runs_to_do; scheduler=:dynamic, ntasks=max_tasks) do (scenario_name, sampler_name, run_id)
         # Setup for this specific run (inside the parallel task)
         problem = scenarios[scenario_name](cost_type=cost_type, max_step=max_step, lambda=1e-8)
         sampler = samplers[sampler_name]()

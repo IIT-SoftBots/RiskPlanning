@@ -31,13 +31,14 @@ planner = RRTStar(
     #sampler = DispersedSampler(k=3, goal_bias=0.01),
     propagate_cost = true,
     #radius_computer = RiskPlanning.linear_decay_fn,
+    #radius_computer = RiskPlanning.linear_decay_fn,
     max_neighbors = -1,
     convergence_log_frequency = -1,
     max_time = 15.0
 )
 ##
 # --- 3. Run the Planner ---
-solution = plan!(planner, problem, instrument=false);
+solution = plan!(planner, problem, instrument=true);
 #, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---

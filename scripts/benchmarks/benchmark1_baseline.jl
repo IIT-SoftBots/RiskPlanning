@@ -5,7 +5,7 @@ using RiskPlanning
 using DataFrames
 using Random
 using Printf
-using ThreadsX
+using OhMyThreads: tforeach, tmap
 
 """
     run_paper_reproduction_benchmark(; ...)
@@ -27,6 +27,7 @@ function run_paper_reproduction_benchmark(;
     n_samples::Int = 5000,
     n_mc_samples::Int = 10000,
     max_step::Float64 = 0.3,
+    max_tasks::Int = Threads.nthreads(), # For parallel execution
 
     # --- Variant-Specific Parameters ---
     lambdas = 10. .^ range(-4, 0, length=2),
@@ -69,11 +70,11 @@ function run_paper_reproduction_benchmark(;
     # --- 1. Run RD-RRT* (RDProb) ---
     @info "Running RD-RRT* with RDProb cost..."
     planner_prob = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
-    prob_runs = map(1:n_runs) do i
+    prob_runs = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
         Random.seed!(hash((:RDProb, i)))
         plan!(planner_prob, base_rd_problem, finder_factory)
     end
-    ThreadsX.foreach(enumerate(prob_runs)) do (i, sol)
+    tforeach(enumerate(prob_runs); scheduler=:dynamic, ntasks=max_tasks) do (i, sol)
         process_solution(sol, :RDProb, 0.0, i)
     end
 
@@ -82,11 +83,11 @@ function run_paper_reproduction_benchmark(;
         @info "Running RD-RRT* with RDRisk cost (Severity Case $case)..."
         problem_risk = get_paper_scenario(cost_type=:RDRisk, sev_case=case, max_step=max_step)
         planner_risk = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
-        risk_runs = map(1:n_runs) do i
+        risk_runs = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
             Random.seed!(hash((:RDRisk, case, i)))
             plan!(planner_risk, problem_risk, finder_factory)
         end
-        ThreadsX.foreach(enumerate(risk_runs)) do (i, sol)
+        tforeach(enumerate(risk_runs); scheduler=:dynamic, ntasks=max_tasks) do (i, sol)
             process_solution(sol, :RDRisk, Float64(case), i)
         end
     end
@@ -96,11 +97,11 @@ function run_paper_reproduction_benchmark(;
         @info "Running RD-RRT* with Hybrid cost (λ = $(@sprintf("%.1e", λ)))..."
         problem_hybrid = get_paper_scenario(cost_type=:RDProbHybrid, lambda=λ, max_step=max_step)
         planner_hybrid = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
-        hybrid_runs = map(1:n_runs) do i
+        hybrid_runs = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
             Random.seed!(hash((:Hybrid, λ, i)))
             plan!(planner_hybrid, problem_hybrid, finder_factory)
         end
-        ThreadsX.foreach(enumerate(hybrid_runs)) do (i, sol)
+        tforeach(enumerate(hybrid_runs); scheduler=:dynamic, ntasks=max_tasks) do (i, sol)
             process_solution(sol, :Hybrid, λ, i)
         end
     end
@@ -114,11 +115,11 @@ function run_paper_reproduction_benchmark(;
         geom_problem = PlanningProblem(base_rd_problem.start, base_rd_problem.goal, base_rd_problem.workspace, geom_checker, geom_bvp)
         planner_geom = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
         
-        geom_runs = map(1:n_runs) do i
+        geom_runs = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
             Random.seed!(hash((:Inflated, χ, i)))
             plan!(planner_geom, geom_problem, finder_factory)
         end
-        foreach(enumerate(geom_runs)) do (i, sol)
+        tforeach(enumerate(geom_runs); scheduler=:dynamic, ntasks=max_tasks) do (i, sol)
             process_solution(sol, :Inflated, χ, i)
         end
     end
@@ -133,12 +134,12 @@ function run_paper_reproduction_benchmark(;
             search_radius_factor = planner_defaults[:search_radius_factor]
         )
 
-        cc_runs = map(1:n_runs) do i
+        cc_runs = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
             Random.seed!(hash((:CCRRT, δ, i)))
             # The planner is now just RRTStar, so plan! works automatically
             plan!(planner_cc, problem_cc, finder_factory)
         end
-        ThreadsX.foreach(enumerate(cc_runs)) do (i, sol)
+        tforeach(enumerate(cc_runs); scheduler=:dynamic, ntasks=max_tasks) do (i, sol)
             process_solution(sol, :CCRRT, δ, i)
         end
     end

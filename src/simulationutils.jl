@@ -8,7 +8,7 @@ using ..SolutionUtils
 using StaticArrays
 using LinearAlgebra
 using Distributions
-using ThreadsX
+using OhMyThreads: tmapreduce
 using Infiltrator
 using PDMats
 
@@ -79,8 +79,8 @@ function mc_simulation_h2(path::AbstractVector{SVector{N,T}}, cost_func::RiskCos
     distributions = [get_distribution(obs) for obs in cost_func.obstacles]
     radii = [obs.radius for obs in cost_func.obstacles]
 
-    # ThreadsX.sum will run each trial in parallel
-    n_collisions = ThreadsX.sum(_trial_h2_corrected!(path, distributions, radii) for _ in 1:n_samples)
+    # Run trials in parallel across all available threads
+    n_collisions = tmapreduce(_ -> _trial_h2_corrected!(path, distributions, radii), +, 1:n_samples; init=0)
     
     return n_collisions / n_samples
 end
@@ -157,7 +157,7 @@ function mc_simulation_h3(path::AbstractVector{SVector{N,T}}, cost_func::RiskCos
     distributions = [get_distribution(obs) for obs in cost_func.obstacles]
     radii = [obs.radius for obs in cost_func.obstacles]
 
-    n_collisions = ThreadsX.sum(check_collision_h3(path, distributions, radii, sample_ball) for _ in 1:n_samples)
+    n_collisions = tmapreduce(_ -> check_collision_h3(path, distributions, radii, sample_ball), +, 1:n_samples; init=0)
     return n_collisions / n_samples
 end
 

@@ -5,7 +5,7 @@ using RiskPlanning
 using DataFrames
 using Random
 using Printf
-using ThreadsX
+using OhMyThreads: tmap
 using JLD2
 using ProgressMeter
 
@@ -28,6 +28,7 @@ function run_sensitivity_benchmark(;
     n_runs::Int = 30,
     max_time::Float64 = 15.0,
     n_samples_limit::Int = 3000,
+    max_tasks::Int = Threads.nthreads(), # For parallel execution
 
     # --- Independent Variables (Factors to Test) ---
     scenarios::Dict = Dict(
@@ -67,7 +68,7 @@ function run_sensitivity_benchmark(;
     @info "Runs per combination: $n_runs | Total simulations: $total_runs"
 
     # --- Main Execution Loop (Parallelized) ---
-    results_list = ThreadsX.map(all_runs_to_do) do (scenario_name, rc_name, rc_func, rfactor, steer, run_id)
+    results_list = tmap(all_runs_to_do; scheduler=:dynamic, ntasks=max_tasks) do (scenario_name, rc_name, rc_func, rfactor, steer, run_id)
         problem = scenarios[scenario_name]()
         sampler = sampler_factory()
 
