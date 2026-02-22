@@ -61,35 +61,34 @@ function run_paper_reproduction_benchmark(;
         mc_probs = run_monte_carlo_validation(sol, validation_cost_func; n_samples=n_mc_samples)
         rd_approx = is_successful(sol) ? evaluate_path_cost(sol.path, validation_cost_func) : Inf
         
-        push!(results_list, (
+        return (
             variant_name, param_value, run_id, sol.status, sol.cost, 
             sol.euclidean_length, sol.planning_time, mc_probs.h2, mc_probs.h3, rd_approx
-        ))
+        )
     end
 
     # --- 1. Run RD-RRT* (RDProb) ---
     @info "Running RD-RRT* with RDProb cost..."
     planner_prob = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
-    prob_runs = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
+    prob_results = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
         Random.seed!(hash((:RDProb, i)))
-        plan!(planner_prob, base_rd_problem, finder_factory)
+        sol = plan!(planner_prob, base_rd_problem, finder_factory)
+        process_solution(sol, :RDProb, 0.0, i) # Returns the tuple directly into the tmap array
     end
-    tforeach(enumerate(prob_runs); scheduler=:dynamic, ntasks=max_tasks) do (i, sol)
-        process_solution(sol, :RDProb, 0.0, i)
-    end
+    append!(results_list, prob_results)
 
     # --- 2. Run RD-RRT* (RDRisk) ---
     for case in severity_cases
         @info "Running RD-RRT* with RDRisk cost (Severity Case $case)..."
         problem_risk = get_paper_scenario(cost_type=:RDRisk, sev_case=case, max_step=max_step)
         planner_risk = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
-        risk_runs = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
+        
+        risk_results = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
             Random.seed!(hash((:RDRisk, case, i)))
-            plan!(planner_risk, problem_risk, finder_factory)
-        end
-        tforeach(enumerate(risk_runs); scheduler=:dynamic, ntasks=max_tasks) do (i, sol)
+            sol = plan!(planner_risk, problem_risk, finder_factory)
             process_solution(sol, :RDRisk, Float64(case), i)
         end
+        append!(results_list, risk_results)
     end
 
     # --- 3. Run RD-RRT* (Hybrid) ---
@@ -97,13 +96,13 @@ function run_paper_reproduction_benchmark(;
         @info "Running RD-RRT* with Hybrid cost (λ = $(@sprintf("%.1e", λ)))..."
         problem_hybrid = get_paper_scenario(cost_type=:RDProbHybrid, lambda=λ, max_step=max_step)
         planner_hybrid = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
-        hybrid_runs = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
+        
+        hybrid_results = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
             Random.seed!(hash((:Hybrid, λ, i)))
-            plan!(planner_hybrid, problem_hybrid, finder_factory)
-        end
-        tforeach(enumerate(hybrid_runs); scheduler=:dynamic, ntasks=max_tasks) do (i, sol)
+            sol = plan!(planner_hybrid, problem_hybrid, finder_factory)
             process_solution(sol, :Hybrid, λ, i)
         end
+        append!(results_list, hybrid_results)
     end
 
     # --- 4. Run Standard RRT* with Inflated Obstacles ---
@@ -115,16 +114,15 @@ function run_paper_reproduction_benchmark(;
         geom_problem = PlanningProblem(base_rd_problem.start, base_rd_problem.goal, base_rd_problem.workspace, geom_checker, geom_bvp)
         planner_geom = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
         
-        geom_runs = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
+        geom_results = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
             Random.seed!(hash((:Inflated, χ, i)))
-            plan!(planner_geom, geom_problem, finder_factory)
-        end
-        tforeach(enumerate(geom_runs); scheduler=:dynamic, ntasks=max_tasks) do (i, sol)
+            sol = plan!(planner_geom, geom_problem, finder_factory)
             process_solution(sol, :Inflated, χ, i)
         end
+        append!(results_list, geom_results)
     end
 
-    # --- 5. NEW: Run CC-RRT* ---
+    # --- 5. Run CC-RRT* ---
     for δ in safety_thresholds
         @info "Running CC-RRT* with Safety Threshold (δ = $δ)..."
         problem_cc = make_cc_problem(base_rd_problem, δ)
@@ -134,14 +132,12 @@ function run_paper_reproduction_benchmark(;
             search_radius_factor = planner_defaults[:search_radius_factor]
         )
 
-        cc_runs = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
+        cc_results = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
             Random.seed!(hash((:CCRRT, δ, i)))
-            # The planner is now just RRTStar, so plan! works automatically
-            plan!(planner_cc, problem_cc, finder_factory)
-        end
-        tforeach(enumerate(cc_runs); scheduler=:dynamic, ntasks=max_tasks) do (i, sol)
+            sol = plan!(planner_cc, problem_cc, finder_factory)
             process_solution(sol, :CCRRT, δ, i)
         end
+        append!(results_list, cc_results)
     end
 
     # --- Finalize and Save ---

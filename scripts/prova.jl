@@ -12,10 +12,10 @@ using Profile
 #problem = generate_local_minimum_scenario()
 #problem = generate_funnel_trap_scenario(cost_type=:RDProbHybrid, lambda=0.0000001)
 #problem = generate_complex_scenario(workspace = AxisAlignedBox(SVector(0.0, 0.0, 0.0), SVector(10.0, 10.0, 10.0)), cost_type = :RDProbHybrid, lambda=0.000001, n_unc=35, n_boxes = 35, n_balls = 18)
-problem = get_paper_scenario(cost_type = :RDProb)#, dist_type = :cauchy)
+#problem = get_paper_scenario(cost_type = :RDProb)#, dist_type = :cauchy)
 #problem = decorate_borders(get_paper_scenario(cost_type = :RDProb))#, dist_type = :cauchy)    
 #problem = get_simple_3d_scenario(cost_type = :RDProbHybrid, lambda=0.00000001)
-#problem, decomposed = get_lshape_decomposition_scenario(cost_type = :RDProbHybrid, lambda=0.00000001)
+problem, decomposed = get_lshape_decomposition_scenario(cost_type = :RDProbHybrid, lambda=0.0000000001)
 
 saveplot = false
 
@@ -23,7 +23,7 @@ saveplot = false
 
 # --- 2. Define the Planner ---
 planner = RRTStar(
-    n_samples = 5000,
+    n_samples = 10000,
     search_radius_factor = 0.5,
     cost_steer_threshold = 0.2,
     sampler = UniformSampler(goal_bias=0.01),
@@ -38,7 +38,7 @@ planner = RRTStar(
 )
 ##
 # --- 3. Run the Planner ---
-solution = plan!(planner, problem, instrument=true);
+solution = plan!(planner, problem, instrument=false);
 #, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
@@ -51,7 +51,7 @@ summarize_solution(solution, problem, planner)
 mc_probs = run_monte_carlo_validation(solution, validation_cost_func; n_samples=5000)
 ##
 # Just for L scenario
-#mc_L_probs = run_composite_mc_validation(solution, decomposed, n_samples = 10000)
+mc_L_probs = run_composite_mc_validation(solution, decomposed, n_samples = 10000)
 
 # 
 ##

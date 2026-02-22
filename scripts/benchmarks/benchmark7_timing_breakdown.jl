@@ -27,7 +27,8 @@ function run_timing_breakdown_benchmark(;
 
 	# --- Samplers ---
 	sampler_factories = Dict(
-		"Uniform" => () -> UniformSampler(goal_bias=0.05)
+		"Uniform" => () -> UniformSampler(goal_bias=0.05),
+		"Dispersed" => () -> DispersedSampler(k=3, goal_bias=0.05)
 	),
 
 	# --- Output ---
@@ -39,29 +40,13 @@ function run_timing_breakdown_benchmark(;
 			name = "Paper2D",
 			dim = 2,
 			finder_factory = make_ntree_finder,
-			builder = () -> get_paper_scenario(cost_type=:RDProb)
+			builder = () -> get_paper_scenario(cost_type=:RDProbHybrid, lambda=1e-7)
 		),
 		(
-			name = "Complex2D",
-			dim = 2,
-			finder_factory = make_ntree_finder,
-			builder = () -> generate_complex_scenario(
-				workspace = AxisAlignedBox(SVector(0.0, 0.0), SVector(15.0, 10.0)),
-				n_unc = 10,
-				cost_type = :RDProb
-			)
-		),
-		(
-			name = "Complex3D",
+			name = "Paper3D",
 			dim = 3,
 			finder_factory = make_ntree_finder,
-			builder = () -> generate_complex_scenario(
-				workspace = AxisAlignedBox(SVector(0.0, 0.0, 0.0), SVector(20.0, 15.0, 10.0)),
-				n_boxes = 10,
-				n_balls = 10,
-				n_unc = 10,
-				cost_type = :RDProb
-			)
+			builder = () -> get_simple_3d_scenario(cost_type=:RDProbHybrid, lambda=1e-7)
 		)
 	]
 
@@ -71,7 +56,7 @@ function run_timing_breakdown_benchmark(;
 	for scenario in scenarios
 		for (sampler_name, sampler_factory) in sampler_factories
 			for n_samples in n_samples_values
-				for search_radius_factor in search_radius_factors
+				for search_radius_factor in search_radius_factors			
 					for steer_threshold in cost_steer_thresholds
 						@info "Timing benchmark: $(scenario.name) | sampler=$sampler_name | n_samples=$n_samples | r=$search_radius_factor | steer=$steer_threshold"
 
@@ -79,7 +64,7 @@ function run_timing_breakdown_benchmark(;
 						success_count = 0
 						total_planning_time = 0.0
 						has_timer = false
-						merged = TimerOutput()
+						merged = TimerOutput()		
 
 						for batch_start in 1:run_batch_size:n_runs
 							batch_end = min(batch_start + run_batch_size - 1, n_runs)
@@ -104,81 +89,83 @@ function run_timing_breakdown_benchmark(;
 									timer = sol.time_sections
 								)
 							end
+
+							# Accumulate metrics immediately so we can discard the batch results
+							for m in run_metrics
+								success_count += m.success ? 1 : 0
+								total_planning_time += m.planning_time
+								m.timer === nothing && continue
+								merge!(merged, m.timer)
+								has_timer = true
+							end
+
+							# Free the array and force garbage collection before the next batch starts
+							run_metrics = nothing
+							GC.gc()
+						end
+					
+						mean_planning_time = total_planning_time / n_runs
+						mean_planning_time <= 0 && (@warn "Non-positive planning time for $(scenario.name)"; continue)
+						!has_timer && (@warn "No timers recorded for $(scenario.name)"; continue)
+
+						excl = exclusive_map(merged)
+						high_rollup = rollup_level(excl, 2)
+						high_entries = rollup_percent(high_rollup, mean_planning_time)
+						add_other_bucket!(high_entries)
+
+						per_kernel, _ = kernel_rollup(merged)
+						low_entries = kernel_percent(per_kernel, mean_planning_time)
+						add_other_bucket!(low_entries)
+
+						config_id = savename(
+							Dict(
+								:Scenario => scenario.name,
+								:Sampler => sampler_name,
+								:NSamples => n_samples,
+								:SearchRadius => search_radius_factor,
+								:SteerThreshold => steer_threshold
+							);
+							connector = "_",
+							allowedtypes = (Real, String, Symbol)
+						)
+
+						for entry in high_entries
+							push!(results_rows, (
+								Scenario = scenario.name,
+								Dim = scenario.dim,
+								Sampler = sampler_name,
+								NSamples = n_samples,
+								SearchRadius = search_radius_factor,
+								SteerThreshold = steer_threshold,
+								GroupType = :high,
+								Label = entry.Label,
+								TimeNS = entry.TimeNS,
+								Percent = entry.Percent,
+								TotalPlanningTime = mean_planning_time,
+								RunCount = n_runs,
+								SuccessCount = success_count,
+								ConfigID = config_id
+							))
 						end
 
-						for m in run_metrics
-							success_count += m.success ? 1 : 0
-							total_planning_time += m.planning_time
-							m.timer === nothing && continue
-							merge!(merged, m.timer)
-							has_timer = true
+						for entry in low_entries
+							push!(results_rows, (
+								Scenario = scenario.name,
+								Dim = scenario.dim,
+								Sampler = sampler_name,
+								NSamples = n_samples,
+								SearchRadius = search_radius_factor,
+								SteerThreshold = steer_threshold,
+								GroupType = :low,
+								Label = entry.Label,
+								TimeNS = entry.TimeNS,
+								Percent = entry.Percent,
+								TotalPlanningTime = mean_planning_time,
+								RunCount = n_runs,
+								SuccessCount = success_count,
+								ConfigID = config_id
+							))
 						end
-
-						run_metrics = nothing
-						GC.gc()
-					end
-
-					mean_planning_time = total_planning_time / n_runs
-					mean_planning_time <= 0 && (@warn "Non-positive planning time for $(scenario.name)"; continue)
-					!has_timer && (@warn "No timers recorded for $(scenario.name)"; continue)
-
-					excl = exclusive_map(merged)
-					high_rollup = rollup_level(excl, 2)
-					high_entries = rollup_percent(high_rollup, mean_planning_time)
-					add_other_bucket!(high_entries)
-
-					per_kernel, _ = kernel_rollup(merged)
-					low_entries = kernel_percent(per_kernel, mean_planning_time)
-					add_other_bucket!(low_entries)
-
-					config_id = savename(
-						Dict(
-							:Scenario => scenario.name,
-							:Sampler => sampler_name,
-							:NSamples => n_samples,
-							:SearchRadius => search_radius_factor,
-							:SteerThreshold => steer_threshold
-						);
-						connector = "_",
-						allowedtypes = (Real, String, Symbol)
-					)
-
-					for entry in high_entries
-						push!(results_rows, (
-							Scenario = scenario.name,
-							Dim = scenario.dim,
-							Sampler = sampler_name,
-							NSamples = n_samples,
-							SearchRadius = search_radius_factor,
-							SteerThreshold = steer_threshold,
-							GroupType = :high,
-							Label = entry.Label,
-							TimeNS = entry.TimeNS,
-							Percent = entry.Percent,
-							TotalPlanningTime = mean_planning_time,
-							RunCount = n_runs,
-							SuccessCount = success_count,
-							ConfigID = config_id
-						))
-					end
-
-					for entry in low_entries
-						push!(results_rows, (
-							Scenario = scenario.name,
-							Dim = scenario.dim,
-							Sampler = sampler_name,
-							NSamples = n_samples,
-							SearchRadius = search_radius_factor,
-							SteerThreshold = steer_threshold,
-							GroupType = :low,
-							Label = entry.Label,
-							TimeNS = entry.TimeNS,
-							Percent = entry.Percent,
-							TotalPlanningTime = mean_planning_time,
-							RunCount = n_runs,
-							SuccessCount = success_count,
-							ConfigID = config_id
-						))
 					end
 				end
 			end

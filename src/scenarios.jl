@@ -766,31 +766,32 @@ function build_lshape_boxes(
 			SVector{2,T}(center[1] + arm_length - arm_width, center[2] - half_v),
 			SVector{2,T}(center[1] + arm_length, center[2] + half_v)
 		)
-		# Top horizontal arm going left
+		# Top horizontal arm going left (stops where vbar starts)
 		top_arm = AxisAlignedBox(
 			SVector{2,T}(center[1], center[2] + half_v - arm_width),
-			SVector{2,T}(center[1] + arm_length, center[2] + half_v)
+			SVector{2,T}(center[1] + arm_length - arm_width, center[2] + half_v)
 		)
-		# Bottom horizontal arm going left
+		# Bottom horizontal arm going left (stops where vbar starts)
 		bot_arm = AxisAlignedBox(
 			SVector{2,T}(center[1], center[2] - half_v),
-			SVector{2,T}(center[1] + arm_length, center[2] - half_v + arm_width)
+			SVector{2,T}(center[1] + arm_length - arm_width, center[2] - half_v + arm_width)
 		)
 		return AxisAlignedBox{2,T}[vbar, top_arm, bot_arm]
+        
 	elseif orientation == :left  # [ shape
 		# Vertical bar on the left side
 		vbar = AxisAlignedBox(
 			SVector{2,T}(center[1] - arm_length, center[2] - half_v),
 			SVector{2,T}(center[1] - arm_length + arm_width, center[2] + half_v)
 		)
-		# Top horizontal arm going right
+		# Top horizontal arm going right (starts where vbar ends)
 		top_arm = AxisAlignedBox(
-			SVector{2,T}(center[1] - arm_length, center[2] + half_v - arm_width),
+			SVector{2,T}(center[1] - arm_length + arm_width, center[2] + half_v - arm_width),
 			SVector{2,T}(center[1], center[2] + half_v)
 		)
-		# Bottom horizontal arm going right
+		# Bottom horizontal arm going right (starts where vbar ends)
 		bot_arm = AxisAlignedBox(
-			SVector{2,T}(center[1] - arm_length, center[2] - half_v),
+			SVector{2,T}(center[1] - arm_length + arm_width, center[2] - half_v),
 			SVector{2,T}(center[1], center[2] - half_v + arm_width)
 		)
 		return AxisAlignedBox{2,T}[vbar, top_arm, bot_arm]

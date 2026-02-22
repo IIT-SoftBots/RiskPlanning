@@ -233,7 +233,9 @@ function mc_simulation_composite_h3(
 	nominal_centers = [_composite_center(SVector{N,T}, shapes) for shapes in composite_obstacles]
 	distributions = [_get_composite_distribution(covariances[i], nominal_centers[i]; dist_type=dist_type) for i in 1:n_composites]
 
-	n_collisions = ThreadsX.sum(_trial_composite_h3(path, composite_obstacles, nominal_centers, distributions) for _ in 1:n_samples)
+	# Replaced ThreadsX with OhMyThreads
+	n_collisions = tmapreduce(_ -> _trial_composite_h3(path, composite_obstacles, nominal_centers, distributions), +, 1:n_samples; init=0)
+	
 	return n_collisions / n_samples
 end
 
@@ -310,7 +312,9 @@ function mc_simulation_composite_h2(
 	nominal_centers = [_composite_center(SVector{N,T}, shapes) for shapes in composite_obstacles]
 	distributions = [_get_composite_distribution(covariances[i], nominal_centers[i]; dist_type=dist_type) for i in 1:n_composites]
 
-	n_collisions = ThreadsX.sum(_trial_composite_h2(path, composite_obstacles, nominal_centers, distributions) for _ in 1:n_samples)
+	# Replaced ThreadsX with OhMyThreads
+	n_collisions = tmapreduce(_ -> _trial_composite_h2(path, composite_obstacles, nominal_centers, distributions), +, 1:n_samples; init=0)
+	
 	return n_collisions / n_samples
 end
 
