@@ -7,7 +7,7 @@ using Random
 using ColorSchemes # Import for color gradients
 
 function generate_publication_plots_final()
-    set_theme!(theme_latexfonts(), fontsize=22)
+    set_theme!(theme_latexfonts(), fontsize=26)
 
     # --- Configuration ---
     n_samples = 5000
@@ -46,13 +46,10 @@ function generate_publication_plots_final()
     Random.seed!(base_seed) # Reset seed for a comparable run
     ccrrt_δ_value = 0.2
 
-    # A. Set up the specific problem for CC-RRT*
-    cc_checker = ChanceConstraintChecker(base_problem.checker, validation_cost_func.obstacles, ccrrt_δ_value)
-    euclidean_bvp = SteeringBVP(base_problem.bvp.dynamics, EuclideanLength(), base_problem.bvp.constraints)
-    problem_cc = PlanningProblem(base_problem.start, base_problem.goal, base_problem.workspace, cc_checker, euclidean_bvp)
+    problem_cc = make_cc_problem(base_problem, ccrrt_δ_value)
 
     # B. Run the planner
-    planner_cc = CCRRTStar(n_samples=n_samples, sampler=UniformSampler(goal_bias=0.1))
+    planner_cc = RRTStar(n_samples=n_samples, sampler=UniformSampler(goal_bias=0.01))
     sol_cc = plan!(planner_cc, problem_cc)
 
 

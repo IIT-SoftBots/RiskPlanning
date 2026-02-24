@@ -3,19 +3,19 @@ using DrWatson
 
 using RiskPlanning
 using GLMakie
+using CairoMakie
 using TimerOutputs
 using StaticArrays
 using Profile
 
 # --- 1. Define the Planning Problem ---
-#problem = generate_local_minimum_scenario(cost_type = :RDProbHybrid, lambda=0.0000001)#, dist_type = :cauchy)
-#problem = generate_local_minimum_scenario()
-#problem = generate_funnel_trap_scenario(cost_type=:RDProbHybrid, lambda=0.0000001)
+#problem = generate_local_minimum_scenario(cost_type = :RDProbHybrid, dist_type=:cauchy, lambda=1e-2)#, dist_type = :cauchy)
+#problem = generate_funnel_trap_scenario(cost_type=:RDProbHybrid, lambda=1e-7)
 #problem = generate_complex_scenario(workspace = AxisAlignedBox(SVector(0.0, 0.0, 0.0), SVector(10.0, 10.0, 10.0)), cost_type = :RDProbHybrid, lambda=0.000001, n_unc=35, n_boxes = 35, n_balls = 18)
-#problem = get_paper_scenario(cost_type = :RDProb)#, dist_type = :cauchy)
+#problem = get_paper_scenario(cost_type = :RDProb, dist_type = :cauchy)#, lambda = 0.01)
 #problem = decorate_borders(get_paper_scenario(cost_type = :RDProb))#, dist_type = :cauchy)    
 #problem = get_simple_3d_scenario(cost_type = :RDProbHybrid, lambda=0.00000001)
-problem, decomposed = get_lshape_decomposition_scenario(cost_type = :RDProbHybrid, lambda=0.0000000001)
+problem, decomposed = get_lshape_decomposition_scenario(cost_type = :RDProbHybrid, lambda=0.0000000001, ball_radius = 0.02)
 
 saveplot = false
 
@@ -27,15 +27,15 @@ planner = RRTStar(
     search_radius_factor = 0.5,
     cost_steer_threshold = 0.2,
     sampler = UniformSampler(goal_bias=0.01),
-    #sampler = MahalanobisFrontierSampler(λ_dist=0.05, λ_risk=100.0,goal_bias=0.05),
     #sampler = DispersedSampler(k=3, goal_bias=0.01),
     propagate_cost = true,
     #radius_computer = RiskPlanning.linear_decay_fn,
-    #radius_computer = RiskPlanning.linear_decay_fn,
     max_neighbors = -1,
     convergence_log_frequency = -1,
-    max_time = 15.0
+    max_time = 10.0
 )
+
+#problem_cc = make_cc_problem(problem, 0.1)
 ##
 # --- 3. Run the Planner ---
 solution = plan!(planner, problem, instrument=false);
@@ -56,19 +56,15 @@ mc_L_probs = run_composite_mc_validation(solution, decomposed, n_samples = 10000
 # 
 ##
 @info "Generating plot..."
-fig = plot_solution(problem, solution, graph_edge_alpha=1.0)
+fig = plot_solution(problem, solution, graph_edge_alpha=1.0, fontsize=45)
 
-#save(plotsdir("default_Risk.pdf"), fig)
-if saveplot
-    using CairoMakie
-    save_planning_result(
-        plotsdir(), planner, fig, 
-        scenario_name="complex1", filetype=".png"
-    )
+if false
+    CairoMakie.activate!()
+    save(plotsdir("lshape_example.pdf"), fig)
+else
+    GLMakie.activate!()
+    display(GLMakie.Screen(),fig)
 end
-#save(plotsdir("complex2.png"), fig)
-
-display(GLMakie.Screen(),fig)
 
 
 ## Profiling stuff (only if instrumentation is on)

@@ -15,13 +15,13 @@ Monte Carlo simulation (H2 and H3) as a function of the decomposition `ball_radi
 """
 function run_lshape_radius_benchmark(;
     n_runs::Int = 10,
-    n_samples::Int = 10000,
+    n_samples::Int = 7000,
     n_mc_samples::Int = 10000,
     max_step::Float64 = 0.3,
     lambda::Float64 = 1e-9,
     
     # The main independent variable
-    ball_radii = [0.05, 0.75, 0.1, 0.125, 0.15, 0.2],
+    ball_radii = [0.035, 0.05, 0.075, 0.1, 0.125, 0.15, 0.2],
     
     max_tasks::Int = Threads.nthreads(),
     output_filename = "benchmark8_lshape_radius.jld2"

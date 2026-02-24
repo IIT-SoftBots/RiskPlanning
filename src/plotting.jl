@@ -267,9 +267,10 @@ function plot_solution(
         solution_color = :crimson,
         graph_edge_alpha = 0.8,
         figure = nothing,
-        axis = nothing
+        axis = nothing,
+        fontsize=22
     )
-    return with_theme(theme_latexfonts(), fontsize = 22) do
+    return with_theme(theme_latexfonts(), fontsize = fontsize) do
         fig, ax = if isnothing(figure)
             fig_size = calculate_figure_size(problem)
             f = Figure(size = fig_size)

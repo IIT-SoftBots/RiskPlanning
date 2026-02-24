@@ -52,18 +52,17 @@ function run_scalability_benchmark(;
     # --- Experiment Configuration ---
     n_runs_per_level::Int = 25, # You can now safely increase this
     max_time::Float64 = 60.0,
-    n_samples_limit::Int = 7500,
+    n_samples_limit::Int = 5000,
 
     # --- Independent Variable ---
     n_unc_levels = [5, 10, 15, 20, 25, 30],
 
     # --- Fixed "Best" Planner Configuration ---
-    # Using a more robust sampler for a more realistic scalability test
-    sampler = DispersedSampler(k=3, goal_bias=0.05),
+    sampler = UniformSampler(goal_bias=0.01),
     planner_defaults::Dict = Dict(
         :propagate_cost => true,
-        :search_radius_factor => 0.4,
-        :cost_steer_threshold => 0.4,
+        :search_radius_factor => 0.5,
+        :cost_steer_threshold => 0.3,
         :max_time => max_time,
         :n_samples => n_samples_limit
     ),

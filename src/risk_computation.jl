@@ -109,7 +109,7 @@ end
 
 _get_normalization_coeffs(ctx::GaussianContext{3,T,9}) where {T} = (T(pi), sqrt(T(2)))
 
-_get_normalization_coeffs(ctx::GaussianContext{N,T,9}) where {T, N} = (sqrt(T(pi)^(N-1)), sqrt(T(2)^(N-2)))
+_get_normalization_coeffs(ctx::GaussianContext{N,T,M}) where {T, N, M} = (sqrt(T(pi)^(N-1)), sqrt(T(2)^(N-2)))
 
 """
     risk_density_single(x0, xf, s, obs) -> Float64
@@ -148,14 +148,16 @@ function _compute_risk_density(
 
     d, a, b, c = _get_rd_quadratic_coeffs(x0, xf, s, mean, ctx.covariance_inv)
 
+    
+    # Guard c ≈ 0 first: c = dᵀ Σ⁻¹ d, so c → 0 means zero-length segment
+    # whose integral contribution is zero.
+    c < 1e-12 && return zero(T)
     # Distance-based pruning: skip if the perpendicular Mahalanobis distance
     # from the obstacle mean to the segment line exceeds 5σ.
     # The exponent of the Gaussian peak is (b²/c - a)/2.  When a - b²/c > 25
     # (i.e. 5² = 25, corresponding to 5σ), exp(-12.5) ≈ 3.7e-6 -- negligible.
-    # Guard c ≈ 0 first: c = dᵀ Σ⁻¹ d, so c → 0 means zero-length segment
-    # whose integral contribution is zero.
-    c < 1e-12 && return zero(T)
-    a - b^2 / c > 25.0 && return zero(T)
+    # Useless in most cases, since we already did the hard part of multiplying
+    #a - b^2 / c > 25.0 && return zero(T)
 
     sqrt_2_c = sqrt(2 * c)
     inv_sqrt_2_c = 1.0 / sqrt_2_c
@@ -192,7 +194,7 @@ function _compute_risk_density(
 
     # Distance-based pruning (same logic as optimized path, see comment above).
     c < 1e-12 && return zero(T)
-    a - b^2 / c > 25.0 && return zero(T)
+    #a - b^2 / c > 25.0 && return zero(T)
 
     val = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
     
@@ -211,14 +213,8 @@ function _compute_risk_density(
 )  where {T, S <: SVector{2,T}}
     d, a, b, c = _get_rd_quadratic_coeffs(x0, xf, s, mean, ctx.sigma_inv)
 
-    # Distance-based pruning: skip if the perpendicular Mahalanobis distance
-    # from the obstacle mean to the segment line exceeds ~10σ-equivalent.
-    # Cauchy tails decay polynomially: PDF ∝ (1 + r²)^(-3/2) in 2D.
-    # At a - b²/c = 100 (i.e. 10²), the contribution scales as
-    # (1 + 100)^(-3/2) ≈ 0.001 -- negligible.
-    # Higher threshold than Gaussian (25) because Cauchy has heavier tails.
+    
     c < 1e-12 && return zero(T)
-    a - b^2 / c > 100.0 && return zero(T)
 
     # K is proportional to the discriminant. K > 0 is guaranteed if Σ is PD.
     K = c * (a + 1) - b^2
@@ -258,7 +254,6 @@ function _compute_risk_density(
 
     # Distance-based pruning (same logic as optimized Cauchy 2D path, see comment above).
     c < 1e-12 && return zero(T)
-    a - b^2 / c > 100.0 && return zero(T)
 
     # K is proportional to the discriminant. K > 0 is guaranteed if Σ is PD.
     K = c * (a + 1) - b^2
@@ -300,7 +295,6 @@ function _compute_risk_density(
     # Distance-based pruning: Cauchy 3D PDF ∝ (1 + r²)^(-2).
     # At a - b²/c = 100 (10σ-equivalent): (1 + 100)^(-2) ≈ 0.0001 -- negligible.
     c < 1e-12 && return zero(T)
-    a - b^2 / c > 100.0 && return zero(T)
 
     K = c * (a + 1) - b^2
     if abs(K) < 1e-12

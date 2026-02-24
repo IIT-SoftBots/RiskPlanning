@@ -30,6 +30,12 @@ function analyze_scalability_results()
     data = wload(results_path)
     df_raw = data["results_df"]
 
+    base_theme = theme_latexfonts()
+
+    publication_theme = Theme(fontsize = 30) 
+    merged_theme = merge(base_theme, publication_theme)
+    set_theme!(merged_theme)
+
     # --- 2. Aggregate Data ---
     df_agg = @chain df_raw begin
         @groupby(:NumUncertainObstacles)
@@ -47,10 +53,10 @@ function analyze_scalability_results()
     pretty_table(df_agg)
 
     # --- 3. Generate Plots ---
-    fig = Figure(size=(1400, 700), fontsize=20)
+    fig = Figure(size=(1400, 700))
     ga = fig[1, 1] = GridLayout()
-    ax_time = Axis(ga[1, 1], title="Planning Time vs. Problem Complexity", xlabel="Number of Uncertain Obstacles", ylabel="Mean Planning Time (s)")
-    ax_rate = Axis(ga[1, 2], title="Success Rate vs. Problem Complexity", xlabel="Number of Uncertain Obstacles", ylabel="Success Rate")
+    ax_time = Axis(ga[1, 1],  xlabel="Number of Uncertain Obstacles", ylabel="Mean Planning Time (s)")
+    ax_rate = Axis(ga[1, 2],  xlabel="Number of Uncertain Obstacles", ylabel="Success Rate")
 
     # Plot for Planning Time
     errorbars!(ax_time, df_agg.NumUncertainObstacles, df_agg.MeanTimeSuccess, df_agg.StdTimeSuccess, color=:dodgerblue)

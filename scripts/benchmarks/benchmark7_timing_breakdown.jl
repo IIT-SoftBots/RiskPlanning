@@ -3,6 +3,7 @@ using DrWatson
 
 using RiskPlanning
 using DataFrames
+using Random
 using Statistics
 using OhMyThreads: tmap
 using TimerOutputs
@@ -11,174 +12,276 @@ using StaticArrays
 """
     run_timing_breakdown_benchmark(; ...)
 
-Benchmarks timing breakdown (high-level and kernel-level) for RDProb across
-multiple scenarios and planner parameters. Times are normalized to percentages
-of the main loop, and merged across runs using TimerOutputs.merge!.
+Focused mini benchmark for timing breakdowns. Runs exactly 10 configurations:
+- 8x Paper 2D combinations:
+  sampler in {Uniform(goal=0.01), Dispersed(k=3, goal=0.01)}
+  cost_steer_threshold in {0.1, 0.002}
+  dist_type in {:gaussian, :cauchy}
+- 1x Complex 3D default
+- 1x Paper 3D default
+
+Times are normalized to percentages of mean planning time and merged across
+runs using TimerOutputs.merge!.
 """
 function run_timing_breakdown_benchmark(;
-	# --- Experiment Configuration ---
+	# --- Experiment configuration ---
 	n_runs::Int = 100,
-	n_samples_values = [5000, 10000],
-	search_radius_factors = [0.1, 0.3, 0.7],
-	cost_steer_thresholds = [0.01, 0.1, 0.2],
+	n_samples::Int = 10000,
+	search_radius_factor::Float64 = 0.3,
 	max_tasks::Int = 10,
 	run_batch_size::Int = max_tasks,
 	instrument_runs::Int = n_runs,
 
-	# --- Samplers ---
-	sampler_factories = Dict(
-		"Uniform" => () -> UniformSampler(goal_bias=0.05),
-		"Dispersed" => () -> DispersedSampler(k=3, goal_bias=0.05)
-	),
+	# --- Fixed default for non-Paper2D mini scenarios ---
+	default_dist_type::Symbol = :gaussian,
+	default_steer_threshold::Float64 = 0.1,
+	cc_safety_threshold::Float64 = 0.1,
+
+	# --- Complex3D generation defaults ---
+	complex_workspace = AxisAlignedBox(SVector(0.0, 0.0, 0.0), SVector(10.0, 10.0, 10.0)),
+	complex_n_boxes::Int = 25,
+	complex_n_balls::Int = 25,
+	complex_n_unc::Int = 25,
 
 	# --- Output ---
 	output_filename::String = "benchmark7_timing_breakdown.jld2"
 )
-	# --- Scenarios ---
-	scenarios = [
-		(
-			name = "Paper2D",
-			dim = 2,
-			finder_factory = make_ntree_finder,
-			builder = () -> get_paper_scenario(cost_type=:RDProbHybrid, lambda=1e-7)
-		),
-		(
-			name = "Paper3D",
-			dim = 3,
-			finder_factory = make_ntree_finder,
-			builder = () -> get_simple_3d_scenario(cost_type=:RDProbHybrid, lambda=1e-7)
-		)
-	]
+	uniform_sampler_factory = () -> UniformSampler(goal_bias=0.01)
+	dispersed_sampler_factory = () -> DispersedSampler(k=3, goal_bias=0.01)
 
+	complex_seed = hash((:b7mini, :complex3d, default_dist_type))
+	Random.seed!(complex_seed)
+	complex3d_problem = generate_complex_scenario(
+		workspace=complex_workspace,
+		n_boxes=complex_n_boxes,
+		n_balls=complex_n_balls,
+		n_unc=complex_n_unc,
+		cost_type=:RDProbHybrid,
+		lambda=1e-7,
+		dist_type=default_dist_type
+	)
+
+	configs = NamedTuple[]
+	for (sampler_name, sampler_factory) in [
+		("Dispersed", dispersed_sampler_factory),
+		("Uniform", uniform_sampler_factory)
+	]
+		# CCRRT* is evaluated only with Gaussian uncertainty.
+		push!(configs, (
+			scenario_name = "Paper2D",
+			dim = 2,
+			dist_type = :gaussian,
+			sampler_name = sampler_name,
+			sampler_factory = sampler_factory,
+			planner_variant = "CCRRT*",
+			steer_threshold = default_steer_threshold,
+			builder = () -> make_cc_problem(
+				get_paper_scenario(
+					cost_type=:RDProbHybrid,
+					lambda=1e-7,
+					dist_type=:gaussian
+				),
+				cc_safety_threshold
+			)
+		))
+
+		# RD-RRT* with Gaussian.
+		push!(configs, (
+			scenario_name = "Paper2D",
+			dim = 2,
+			dist_type = :gaussian,
+			sampler_name = sampler_name,
+			sampler_factory = sampler_factory,
+			planner_variant = "RD-RRT*",
+			steer_threshold = default_steer_threshold,
+			builder = () -> get_paper_scenario(
+				cost_type=:RDProbHybrid,
+				lambda=1e-7,
+				dist_type=:gaussian
+			)
+		))
+
+		# Keep a matching RD-RRT* baseline with Cauchy for comparison.
+		push!(configs, (
+			scenario_name = "Paper2D",
+			dim = 2,
+			dist_type = :cauchy,
+			sampler_name = sampler_name,
+			sampler_factory = sampler_factory,
+			planner_variant = "RD-RRT*",
+			steer_threshold = default_steer_threshold,
+			builder = () -> get_paper_scenario(
+				cost_type=:RDProbHybrid,
+				lambda=1e-7,
+				dist_type=:cauchy
+			)
+		))
+	end
+
+	push!(configs, (
+		scenario_name = "Complex3D",
+		dim = 3,
+		dist_type = default_dist_type,
+		sampler_name = "Uniform",
+		sampler_factory = uniform_sampler_factory,
+		planner_variant = "RD-RRT*",
+		steer_threshold = default_steer_threshold,
+		builder = () -> complex3d_problem
+	))
+
+	push!(configs, (
+		scenario_name = "Paper3D",
+		dim = 3,
+		dist_type = default_dist_type,
+		sampler_name = "Uniform",
+		sampler_factory = uniform_sampler_factory,
+		planner_variant = "RD-RRT*",
+		steer_threshold = default_steer_threshold,
+		builder = () -> get_simple_3d_scenario(
+			cost_type=:RDProbHybrid,
+			lambda=1e-7,
+			dist_type=default_dist_type
+		)
+	))
+
+	length(configs) == 8 || error("Mini benchmark must contain exactly 8 configurations")
 
 	results_rows = NamedTuple[]
 
-	for scenario in scenarios
-		for (sampler_name, sampler_factory) in sampler_factories
-			for n_samples in n_samples_values
-				for search_radius_factor in search_radius_factors			
-					for steer_threshold in cost_steer_thresholds
-						@info "Timing benchmark: $(scenario.name) | sampler=$sampler_name | n_samples=$n_samples | r=$search_radius_factor | steer=$steer_threshold"
+	for (config_idx, config) in enumerate(configs)
+		@info "Timing benchmark mini b7: $(config.scenario_name) | $(config.planner_variant) | dist=$(config.dist_type) | sampler=$(config.sampler_name) | n_samples=$n_samples | r=$search_radius_factor | steer=$(config.steer_threshold)"
 
-						instrument_limit = min(instrument_runs, n_runs)
-						success_count = 0
-						total_planning_time = 0.0
-						has_timer = false
-						merged = TimerOutput()		
+		instrument_limit = min(instrument_runs, n_runs)
+		success_count = 0
+		total_planning_time = 0.0
+		has_timer = false
+		merged = TimerOutput()
 
-						for batch_start in 1:run_batch_size:n_runs
-							batch_end = min(batch_start + run_batch_size - 1, n_runs)
-							batch_ids = batch_start:batch_end
+		for batch_start in 1:run_batch_size:n_runs
+			batch_end = min(batch_start + run_batch_size - 1, n_runs)
+			batch_ids = batch_start:batch_end
 
-							# Extract only the metrics we need per run to avoid retaining
-							# all full PlannerSolution objects in memory simultaneously.
-							run_metrics = tmap(batch_ids; scheduler=:dynamic, ntasks=max_tasks) do run_id
-								problem = scenario.builder()
-								sampler = sampler_factory()
-								planner = RRTStar(
-									n_samples = n_samples,
-									search_radius_factor = search_radius_factor,
-									cost_steer_threshold = steer_threshold,
-									sampler = sampler
-								)
-								do_instrument = run_id <= instrument_limit
-								sol = plan!(planner, problem, scenario.finder_factory; instrument=do_instrument)
-								return (
-									success = is_successful(sol),
-									planning_time = sol.planning_time,
-									timer = sol.time_sections
-								)
-							end
-
-							# Accumulate metrics immediately so we can discard the batch results
-							for m in run_metrics
-								success_count += m.success ? 1 : 0
-								total_planning_time += m.planning_time
-								m.timer === nothing && continue
-								merge!(merged, m.timer)
-								has_timer = true
-							end
-
-							# Free the array and force garbage collection before the next batch starts
-							run_metrics = nothing
-							GC.gc()
-						end
-					
-						mean_planning_time = total_planning_time / n_runs
-						mean_planning_time <= 0 && (@warn "Non-positive planning time for $(scenario.name)"; continue)
-						!has_timer && (@warn "No timers recorded for $(scenario.name)"; continue)
-
-						excl = exclusive_map(merged)
-						high_rollup = rollup_level(excl, 2)
-						high_entries = rollup_percent(high_rollup, mean_planning_time)
-						add_other_bucket!(high_entries)
-
-						per_kernel, _ = kernel_rollup(merged)
-						low_entries = kernel_percent(per_kernel, mean_planning_time)
-						add_other_bucket!(low_entries)
-
-						config_id = savename(
-							Dict(
-								:Scenario => scenario.name,
-								:Sampler => sampler_name,
-								:NSamples => n_samples,
-								:SearchRadius => search_radius_factor,
-								:SteerThreshold => steer_threshold
-							);
-							connector = "_",
-							allowedtypes = (Real, String, Symbol)
-						)
-
-						for entry in high_entries
-							push!(results_rows, (
-								Scenario = scenario.name,
-								Dim = scenario.dim,
-								Sampler = sampler_name,
-								NSamples = n_samples,
-								SearchRadius = search_radius_factor,
-								SteerThreshold = steer_threshold,
-								GroupType = :high,
-								Label = entry.Label,
-								TimeNS = entry.TimeNS,
-								Percent = entry.Percent,
-								TotalPlanningTime = mean_planning_time,
-								RunCount = n_runs,
-								SuccessCount = success_count,
-								ConfigID = config_id
-							))
-						end
-
-						for entry in low_entries
-							push!(results_rows, (
-								Scenario = scenario.name,
-								Dim = scenario.dim,
-								Sampler = sampler_name,
-								NSamples = n_samples,
-								SearchRadius = search_radius_factor,
-								SteerThreshold = steer_threshold,
-								GroupType = :low,
-								Label = entry.Label,
-								TimeNS = entry.TimeNS,
-								Percent = entry.Percent,
-								TotalPlanningTime = mean_planning_time,
-								RunCount = n_runs,
-								SuccessCount = success_count,
-								ConfigID = config_id
-							))
-						end
-					end
-				end
+			# Extract only needed metrics to avoid retaining full solutions.
+			run_metrics = tmap(batch_ids; scheduler=:dynamic, ntasks=max_tasks) do run_id
+				problem = config.builder()
+				sampler = config.sampler_factory()
+				planner = RRTStar(
+					n_samples=n_samples,
+					search_radius_factor=search_radius_factor,
+					cost_steer_threshold=config.steer_threshold,
+					sampler=sampler
+				)
+				do_instrument = run_id <= instrument_limit
+				sol = plan!(planner, problem, make_ntree_finder; instrument=do_instrument)
+				return (
+					success=is_successful(sol),
+					planning_time=sol.planning_time,
+					timer=sol.time_sections
+				)
 			end
+
+			for m in run_metrics
+				success_count += m.success ? 1 : 0
+				total_planning_time += m.planning_time
+				m.timer === nothing && continue
+				merge!(merged, m.timer)
+				has_timer = true
+			end
+
+			run_metrics = nothing
+			GC.gc()
+		end
+
+		mean_planning_time = total_planning_time / n_runs
+		total_planning_time <= 0 && (@warn "Non-positive planning time for $(config.scenario_name)"; continue)
+		!has_timer && (@warn "No timers recorded for $(config.scenario_name)"; continue)
+
+		excl = exclusive_map(merged)
+		high_rollup = rollup_level(excl, 2)
+		high_entries = rollup_percent(high_rollup, total_planning_time)
+
+		per_kernel, _ = kernel_rollup(merged)
+		low_entries = kernel_percent(per_kernel, total_planning_time)
+
+		config_id = savename(
+			Dict(
+				:ConfigIndex => config_idx,
+				:Scenario => config.scenario_name,
+				:Planner => config.planner_variant,
+				:Dist => config.dist_type,
+				:Sampler => config.sampler_name,
+				:NSamples => n_samples,
+				:SearchRadius => search_radius_factor,
+				:SteerThreshold => config.steer_threshold
+			);
+			connector="_",
+			allowedtypes=(Real, String, Symbol)
+		)
+
+		config_label = "$(config.scenario_name) | $(config.planner_variant) | $(config.sampler_name) | dist=$(config.dist_type) | steer=$(config.steer_threshold)"
+
+		for entry in high_entries
+			push!(results_rows, (
+				ConfigIndex=config_idx,
+				ConfigLabel=config_label,
+				Scenario=config.scenario_name,
+				PlannerVariant=config.planner_variant,
+				Dim=config.dim,
+				DistType=config.dist_type,
+				Sampler=config.sampler_name,
+				NSamples=n_samples,
+				SearchRadius=search_radius_factor,
+				SteerThreshold=config.steer_threshold,
+				GroupType=:high,
+				Label=entry.Label,
+				TimeNS=entry.TimeNS,
+				Percent=entry.Percent,
+				TotalPlanningTimeSum=total_planning_time,
+				TotalPlanningTime=mean_planning_time,
+				RunCount=n_runs,
+				SuccessCount=success_count,
+				ConfigID=config_id
+			))
+		end
+
+		for entry in low_entries
+			push!(results_rows, (
+				ConfigIndex=config_idx,
+				ConfigLabel=config_label,
+				Scenario=config.scenario_name,
+				PlannerVariant=config.planner_variant,
+				Dim=config.dim,
+				DistType=config.dist_type,
+				Sampler=config.sampler_name,
+				NSamples=n_samples,
+				SearchRadius=search_radius_factor,
+				SteerThreshold=config.steer_threshold,
+				GroupType=:low,
+				Label=entry.Label,
+				TimeNS=entry.TimeNS,
+				Percent=entry.Percent,
+				TotalPlanningTimeSum=total_planning_time,
+				TotalPlanningTime=mean_planning_time,
+				RunCount=n_runs,
+				SuccessCount=success_count,
+				ConfigID=config_id
+			))
 		end
 	end
 
 	results_df = DataFrame(results_rows)
 	params = Dict(
 		"n_runs" => n_runs,
-		"n_samples_values" => collect(n_samples_values),
-		"search_radius_factors" => collect(search_radius_factors),
-		"cost_steer_thresholds" => collect(cost_steer_thresholds),
-		"samplers" => collect(keys(sampler_factories)),
+		"n_samples" => n_samples,
+		"search_radius_factor" => search_radius_factor,
+		"paper2d_steer_thresholds" => [0.1],
+		"paper2d_samplers" => ["Dispersed(k=3,goal=0.01)", "Uniform(goal=0.01)"],
+		"paper2d_dist_types" => ["gaussian (CCRRT*)", "gaussian (RD-RRT*)", "cauchy (RD-RRT*)"],
+		"paper2d_planner_variants" => ["CCRRT*", "RD-RRT*"],
+		"cc_safety_threshold" => cc_safety_threshold,
+		"default_dist_type" => String(default_dist_type),
+		"default_steer_threshold" => default_steer_threshold,
+		"n_configs" => length(configs),
 		"max_tasks" => max_tasks,
 		"run_batch_size" => run_batch_size,
 		"instrument_runs" => instrument_runs

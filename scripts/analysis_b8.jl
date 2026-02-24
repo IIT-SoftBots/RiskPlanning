@@ -5,6 +5,7 @@ using DataFrames, DataFramesMeta
 using JLD2
 using CairoMakie
 using Statistics
+using Infiltrator
 
 function analyze_lshape_radius()
     # --- 1. Load Data ---
@@ -35,41 +36,49 @@ function analyze_lshape_radius()
     end
 
     # --- 3. Plotting ---
-    set_theme!(theme_latexfonts(), fontsize=20)
+    set_theme!(theme_latexfonts(), fontsize=38)
     fig = Figure(size=(1000, 700))
     
     ax_prob = Axis(fig[1, 1], 
-        title="Approximation Accuracy vs. Decomposition Radius", 
         xlabel="Decomposition Ball Radius (m)", 
-        ylabel="Collision Probability / Risk",
-        xreversed=true # Finer decomposition moves right
+        ylabel="Collision Probability",
+        yscale= log10
     )
     
-    # 1. Plot Independent MC (The worst-case assumption)
-    lines!(ax_prob, df_agg.BallRadius, df_agg.MeanIndepH2, color=:mediumpurple, linewidth=3, linestyle=:dashdot, label="Independent MC (H2)")
-    scatter!(ax_prob, df_agg.BallRadius, df_agg.MeanIndepH2, color=:mediumpurple, marker=:diamond, markersize=12)
+    ball = df_agg.BallRadius[2:end]
+    meanH2 = df_agg.MeanIndepH2[2:end]
+    meanH3 = df_agg.MeanIndepH3[2:end]
+    meanH2rigid = df_agg.MeanCompH2[2:end]
+    meanH3rigid = df_agg.MeanCompH3[2:end]
+    meanRD = df_agg.MeanRD[2:end]
 
-    lines!(ax_prob, df_agg.BallRadius, df_agg.MeanIndepH3, color=:darkorange, linewidth=3, linestyle=:dashdot, label="Independent MC (H3)")
-    scatter!(ax_prob, df_agg.BallRadius, df_agg.MeanIndepH3, color=:darkorange, marker=:diamond, markersize=12)
+
+    lines!(ax_prob, ball, meanH2, color=:mediumpurple, linewidth=3, linestyle=:dashdot, label="Independent MC (H2)")
+    scatter!(ax_prob, ball, meanH2, color=:mediumpurple, marker=:diamond, markersize=12)
+
+    lines!(ax_prob, ball, meanH3, color=:darkorange, linewidth=3, linestyle=:dashdot, label="Independent MC (H3)")
+    scatter!(ax_prob, ball, meanH3, color=:darkorange, marker=:diamond, markersize=12)
 
     # 2. Plot True Rigid Body / Composite MC (The Ground Truth)
-    lines!(ax_prob, df_agg.BallRadius, df_agg.MeanCompH2, color=:dodgerblue, linewidth=3, linestyle=:dash, label="True Rigid Body MC (H2)")
-    scatter!(ax_prob, df_agg.BallRadius, df_agg.MeanCompH2, color=:dodgerblue, marker=:rect, markersize=12)
+    lines!(ax_prob, ball, meanH2rigid, color=:dodgerblue, linewidth=3, linestyle=:dash, label="Rigid Body MC (H2)")
+    scatter!(ax_prob, ball, meanH2rigid, color=:dodgerblue, marker=:rect, markersize=12)
     
-    lines!(ax_prob, df_agg.BallRadius, df_agg.MeanCompH3, color=:forestgreen, linewidth=3, linestyle=:dot, label="True Rigid Body MC (H3)")
-    scatter!(ax_prob, df_agg.BallRadius, df_agg.MeanCompH3, color=:forestgreen, marker=:utriangle, markersize=12)
+    lines!(ax_prob, ball, meanH3rigid, color=:forestgreen, linewidth=3, linestyle=:dash, label="Rigid Body MC (H3)")
+    scatter!(ax_prob, ball, meanH3rigid, color=:forestgreen, marker=:utriangle, markersize=12)
 
     # 3. Plot RD Approximation (Our analytical estimate)
-    band!(ax_prob, df_agg.BallRadius, max.(0, df_agg.MeanRD .- df_agg.StdRD), df_agg.MeanRD .+ df_agg.StdRD, color=(:crimson, 0.15))
-    lines!(ax_prob, df_agg.BallRadius, df_agg.MeanRD, color=:crimson, linewidth=4, label="RD Approx (Analytical)")
-    scatter!(ax_prob, df_agg.BallRadius, df_agg.MeanRD, color=:crimson, markersize=14)
+    lines!(ax_prob, ball, meanRD, color=:crimson, linewidth=4, label="RD Approx")
+    scatter!(ax_prob, ball, meanRD, color=:crimson, markersize=14)
+    #@infiltrate
 
     # Move legend outside the plot area to keep it clean
-    Legend(fig[1, 2], ax_prob, "Evaluation Method", framevisible=false)
+    Legend(fig[2, 1], ax_prob, "Evaluation Method", orientation = :horizontal, nbanks = 3)
 
     # Save and display
     save(plotsdir("analysis_b8_lshape_radius.pdf"), fig)
     display(fig)
 end
+
+##
 
 analyze_lshape_radius()

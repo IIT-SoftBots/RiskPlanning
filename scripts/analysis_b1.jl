@@ -6,14 +6,15 @@ using DrWatson
 using DataFrames
 using JLD2
 using GLMakie
-#using CairoMakie 
+using CairoMakie 
 using DataFramesMeta
 using Statistics
 using Distributions
 using Printf
 
-# --- 0. Load Data ---
-# Assumes the benchmark has been run and the results file exists.
+
+should_save_plots = false
+
 try
     global data = wload(datadir("benchmarks", "benchmark1_baseline_redoCCRRT.jld2"))#"benchmark1_baseline_extended.jld2"))
 catch e
@@ -63,18 +64,12 @@ function fit_line_with_confband(x_in, y_in; level=0.95, n_grid=250)
 end
 
 df = data["results"]
-# 1. Get the base theme with LaTeX fonts.
 base_theme = theme_latexfonts()
 
-# 2. Create a new theme that only specifies the desired base font size.
-publication_theme = Theme(fontsize = 30) 
-# 3. Merge them. The attributes from publication_theme will be added to or override the base_theme.
+publication_theme = Theme(fontsize = 50) 
 merged_theme = merge(base_theme, publication_theme)
-
-# 4. Set the merged theme as the active one for the session.
 set_theme!(merged_theme)
-#
-# Filter for successful runs only for fair comparison
+
 df_success = @rsubset(df, :Status == ^(:success) || :Status == ^(:success_recovered))
 
 ##
@@ -94,7 +89,7 @@ best_chi = inflated_agg[argmin(inflated_agg.mean_prob), :ParameterValue]
 println("Optimal inflation factor (χ) found: $(round(best_chi, digits=3))")
 best_inflated_data_h3 = @rsubset(df_success, :PlannerVariant == ^(:Inflated), :ParameterValue == best_chi).MC_Prob_H3
 
-# NEW: Find the best safety threshold (δ) for CC-RRT*
+# Find the best safety threshold (δ) for CC-RRT*
 ccrrt_agg = @chain df_success begin
     @rsubset(:PlannerVariant == ^(:CCRRT))
     @groupby(:ParameterValue)
@@ -106,20 +101,23 @@ best_ccrrt_data_h3 = @rsubset(df_success, :PlannerVariant == ^(:CCRRT), :Paramet
 
 ##
 # Create the plot
-fig_prob_dist = Figure(size=(1000, 600))
+fig_prob_dist = Figure(size=(1200, 600))
 ax_prob_dist = Axis(fig_prob_dist[1, 1],
-    title="Collision Probability Distribution (H3)",
-    xticks=(1:3, ["RD-RRT* (Proposed)", "Optimal Inflated RRT*\n(χ=$(round(best_chi, digits=2)))", "Optimal CC-RRT*\n(δ=$(round(best_delta, digits=3)))"]),
+    xticks=(1:3, ["Proposed", "Inflated RRT* - χ=$(round(best_chi, digits=2))", "CC-RRT* - δ=$(round(best_delta, digits=3))"]),
     ylabel="P(Collision)"
 )
 
 violin!(ax_prob_dist, fill(1, length(rd_prob_data_h3)), rd_prob_data_h3, color=(:crimson, 0.5))
 violin!(ax_prob_dist, fill(2, length(best_inflated_data_h3)), best_inflated_data_h3, color=(:dodgerblue, 0.5))
-violin!(ax_prob_dist, fill(3, length(best_ccrrt_data_h3)), best_ccrrt_data_h3, color=(:mediumpurple, 0.5)) # NEW
+violin!(ax_prob_dist, fill(3, length(best_ccrrt_data_h3)), best_ccrrt_data_h3, color=(:mediumpurple, 0.5))
 
-display(fig_prob_dist)
-#save(plotsdir("analysis1_prob_violin_with_ccrrt.pdf"), fig_prob_dist)
-println("Displayed Figure 1: Collision Probability Distributions.\n")
+if false
+    CairoMakie.activate!()
+    save(plotsdir("analysis1_prob_violin_with_ccrrt.pdf"), fig_prob_dist)
+else
+    GLMakie.activate!()
+    display(GLMakie.Screen(),fig_prob_dist)
+end
 ##
 #
 # --- 2. Approximation Quality ---
@@ -127,9 +125,8 @@ println("--- Analysis 2: Evaluating Approximation Quality ---")
 
 df_prob_approx = @rsubset(df_success, :PlannerVariant in [^(:RDProb), ^(:Hybrid), ^(:RDRisk), ^(:Inflated), ^(:CCRRT)])
 
-fig_approx = Figure(size=(1500, 1500))
+fig_approx = Figure(size=(1200, 1200))
 ax_approx = Axis(fig_approx[1, 1],
-    title="Approximation Quality vs. Simulation",
     xlabel="RD-Approx P(C)",
     ylabel="Simulated P(C)",
     aspect=DataAspect()
@@ -143,8 +140,8 @@ y_h2 = df_rd.MC_Prob_H2
 y_h3 = df_rd.MC_Prob_H3
 
 # Scatter points (keep)
-scatter!(ax_approx, x_rd, y_h3, label="RD-RRT* points (H3)", color=(:green, 0.45), marker=:star4)
-scatter!(ax_approx, x_rd, y_h2, label="RD-RRT* points (H2)", color=(:blue, 0.45), marker=:star4)
+scatter!(ax_approx, x_rd, y_h3, label="RD-RRT* (H3)", color=(:green, 0.8), marker=:star4)
+scatter!(ax_approx, x_rd, y_h2, label="RD-RRT* (H2)", color=(:blue, 0.8), marker=:star4)
 
 # Fit + confidence bands
 fit_h2 = fit_line_with_confband(x_rd, y_h2; level=0.95)
@@ -158,19 +155,19 @@ fit_h3 = fit_line_with_confband(x_rd, y_h3; level=0.95)
 band!(ax_approx, fit_h2.x_grid, fit_h2.y_lo, fit_h2.y_hi, color=(:blue, 0.15))
 lines!(ax_approx, fit_h2.x_grid, fit_h2.y_pred,
     color=:blue, linewidth=3,
-    label=@sprintf("H2 fit: y = %.3f ± %.3f + (%.3f ± %.3f)x",
+    label=@sprintf("H2 fit: y = %.3f ± %.3f + (%.2f ± %.2f)x",
                    fit_h2.α, δα_h2, fit_h2.β, δβ_h2)
 )
 
 band!(ax_approx, fit_h3.x_grid, fit_h3.y_lo, fit_h3.y_hi, color=(:green, 0.15))
 lines!(ax_approx, fit_h3.x_grid, fit_h3.y_pred,
     color=:green, linewidth=3,
-    label=@sprintf("H3 fit: y = %.3f ± %.3f + (%.3f ± %.3f)x",
+    label=@sprintf("H3 fit: y = %.3f ± %.3f + (%.2f ± %.2f)x",
                    fit_h3.α, δα_h3, fit_h3.β, δβ_h3)
 )
 
 # Reference line
-ablines!(ax_approx, 0, 1, color=:red, linestyle=:dash, label="Perfect (y=x)")
+ablines!(ax_approx, 0, 1, color=:red, linestyle=:dash, label="Perfect fit")
 
 #=
 # Baselines scatter (keep as you had)
@@ -186,9 +183,16 @@ scatter!(ax_approx,
     label="Baselines H2", color=(:blue, 0.35), marker=:circle
 )
 =#
-axislegend(ax_approx, position=:lt)
-display(GLMakie.Screen(), fig_approx)
-#save(plotsdir("analysis1_approxquality.pdf"), fig_approx)
+axislegend(ax_approx, position=:rb)
+if true
+    CairoMakie.activate!()
+    save(plotsdir("analysis1_approxquality.pdf"), fig_approx)
+else
+    GLMakie.activate!()
+    display(GLMakie.Screen(), fig_approx)
+end
+
+
 println("Displayed Figure 2: Approximation Quality Scatter Plot.")
 #
 ##
@@ -203,11 +207,10 @@ time_hybrid = @rsubset(df_success, :PlannerVariant == ^(:Hybrid), :ParameterValu
 time_inflated = @rsubset(df_success, :PlannerVariant == ^(:Inflated), :ParameterValue == best_chi).PlanningTime
 time_ccrrt = @rsubset(df_success, :PlannerVariant == ^(:CCRRT), :ParameterValue == best_delta).PlanningTime # NEW
 
-fig_runtime = Figure(size=(1200, 700))
+fig_runtime = Figure(size=(1200, 600))
 ax_runtime = Axis(fig_runtime[1, 1],
-    title="Planning Time Distribution",
     # The labels for the x-axis remain the same
-    xticks=(1:5, ["Inflated RRT*", "CC-RRT*", "RD-RRT* (Prob)", "RD-RRT* (Risk)", "RD-RRT* (Hybrid)"]),
+    xticks=(1:5, ["Inflated RRT*", "CC-RRT*", "Prob", "Risk", "Hybrid"]),
     # The y-axis label is still conceptually "Planning Time"
     ylabel="Planning Time (s)",
     # IMPORTANT: We DO NOT set yscale = log10 here. The axis is linear.
@@ -239,9 +242,15 @@ tick_values = min_log_val:0.5:max_log_val
 tick_labels = [L"10^{%$val}" for val in tick_values] # Using LaTeXStrings for nice formatting
 ax_runtime.yticks = (tick_values, tick_labels)
 
+if false
+    CairoMakie.activate!()
+    save(plotsdir("analysis1_violintime_with_ccrrt.pdf"), fig_runtime)
+else
+    GLMakie.activate!()
+    display(GLMakie.Screen(), fig_runtime)
+end
 
-display(GLMakie.Screen(), fig_runtime)
-#save(plotsdir("analysis1_violintime_with_ccrrt.pdf"), fig_runtime)
+#
 println("Displayed Figure 3: Runtime Comparison Violin Plot.\n")
 ##
 #

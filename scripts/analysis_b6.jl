@@ -8,6 +8,7 @@ using CairoMakie
 using Statistics
 using Distributions
 using Printf
+using Infiltrator
 
 # ---------- Regression helper ----------
 function fit_line_with_confband(x_in, y_in; level=0.95, n_grid=250)
@@ -67,7 +68,7 @@ function main()
     df_summary = @chain df begin
         @groupby(:Scenario, :PlannerVariant, :ParameterValue)
         @combine(
-            SuccessRate = mean((:Status .== :success) .| (:Status .== :success_recovered)),
+            SuccessRate = mean((:Status .== ^(:success))),
             MeanTime = mean(:PlanningTime[.!(isnan.(:PlanningTime))]),
             MeanH2 = mean(:MC_Prob_H2),
             MeanH3 = mean(:MC_Prob_H3),
@@ -101,6 +102,8 @@ function main()
     end
     save(plotsdir("analysis_b6_time_violin.pdf"), fig_time)
 
+    @infiltrate
+
     # --- Plot 2: Approximation quality (only RDProb points for fitting) ---
     fig_approx = Figure(size=(1400, 650))
     for (j, sc) in enumerate(scenarios)
@@ -119,16 +122,16 @@ function main()
         scatter!(ax, x, y2, color=(:blue, 0.4), label="H2 points")
         scatter!(ax, x, y3, color=(:green, 0.4), label="H3 points")
 
-        f2 = fit_line_with_confband(x, y2; level=0.95)
-        f3 = fit_line_with_confband(x, y3; level=0.95)
+        #f2 = fit_line_with_confband(x, y2; level=0.95)
+        #f3 = fit_line_with_confband(x, y3; level=0.95)
 
-        band!(ax, f2.x_grid, f2.y_lo, f2.y_hi, color=(:blue, 0.15))
-        lines!(ax, f2.x_grid, f2.y_pred, color=:blue, linewidth=3,
-            label=@sprintf("H2 fit (R²=%.2f)", f2.r2))
+        #band!(ax, f2.x_grid, f2.y_lo, f2.y_hi, color=(:blue, 0.15))
+        #lines!(ax, f2.x_grid, f2.y_pred, color=:blue, linewidth=3,
+         #   label=@sprintf("H2 fit (R²=%.2f)", f2.r2))
 
-        band!(ax, f3.x_grid, f3.y_lo, f3.y_hi, color=(:green, 0.15))
-        lines!(ax, f3.x_grid, f3.y_pred, color=:green, linewidth=3,
-            label=@sprintf("H3 fit (R²=%.2f)", f3.r2))
+        #band!(ax, f3.x_grid, f3.y_lo, f3.y_hi, color=(:green, 0.15))
+        #lines!(ax, f3.x_grid, f3.y_pred, color=:green, linewidth=3,
+          #  label=@sprintf("H3 fit (R²=%.2f)", f3.r2))
 
         ablines!(ax, 0, 1, color=:red, linestyle=:dash, label="y=x")
 
@@ -143,5 +146,5 @@ function main()
     @info " - plots/analysis_b6_time_violin.pdf"
     @info " - plots/analysis_b6_approxquality.pdf"
 end
-
+##
 main()

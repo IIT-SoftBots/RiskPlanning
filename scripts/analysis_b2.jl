@@ -120,7 +120,6 @@ function plot_convergence_curves_by_time(df_raw::DataFrame, scenario_name::Strin
     
     fig = Figure(size=(1000, 700))
     ax = Axis(fig[1, 1],
-        title="Convergence vs. Time in Scenario: '$scenario_name'",
         xlabel="Normalized Planning Time", 
         ylabel="Best Solution Cost Found"
     )
@@ -149,12 +148,12 @@ function plot_convergence_curves_by_time(df_raw::DataFrame, scenario_name::Strin
         # Plot against the NORMALIZED time axis
         normalized_time_points = time_points ./ max_time_for_sampler
         band!(ax, normalized_time_points, mean_curve .- std_curve, mean_curve .+ std_curve, alpha=0.2)
-        lines!(ax, normalized_time_points, mean_curve, label="$sampler, max t: $(round(max_time_for_sampler, digits=2))s", linewidth=3)
+        lines!(ax, normalized_time_points, mean_curve, label="$sampler", linewidth=3)
     end
     
     axislegend(ax, position=:rt)
     ylims!(ax, low=0)
-    xlims!(ax, 0, 1) # Ensure x-axis is exactly [0, 1]
+    xlims!(ax, 0, 1.1) # Ensure x-axis is exactly [0, 1]
     
     filename = "analysis_02_convergence-by-time_$(lowercase(replace(scenario_name, " " => "-"))).pdf"
     save(plotsdir(filename), fig)
@@ -166,13 +165,11 @@ end
 
 function main_analysis()
 
-    # --- Set the publication theme ---
-    # This ensures all plots generated use consistent, high-quality LaTeX fonts.
     base_theme = theme_latexfonts()
-    publication_theme = Theme(fontsize = 22) # Consistent with your other scripts
+    publication_theme = Theme(fontsize = 35)
     merged_theme = merge(base_theme, publication_theme)
     set_theme!(merged_theme)
-    # 1. Load Data
+
     benchmark_files = filter(x -> startswith(x, "benchmark2_samplers"), readdir(datadir("benchmarks")))
     if isempty(benchmark_files)
         @error "No benchmark results file found. Run `benchmark_02_samplers.jl` first."
@@ -185,7 +182,6 @@ function main_analysis()
     df_raw = data["results_df"]
     max_samples = data["params"][:n_samples_limit]
 
-    # 2. Generate Summary Tables & LaTeX
     @info "Processing raw data into summary table..."
     summary_df = process_sampler_results_to_summary(df_raw)
     
@@ -201,7 +197,6 @@ function main_analysis()
         println(latex_string)
     end
 
-    # 3. Generate Convergence Plots
     for scenario in scenarios
         plot_convergence_curves_by_samples(df_raw, scenario, max_samples)
         plot_convergence_curves_by_time(df_raw, scenario) # Call the new function

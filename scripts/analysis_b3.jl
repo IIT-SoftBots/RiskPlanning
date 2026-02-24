@@ -27,7 +27,7 @@ function analyze_sensitivity_results()
     data = wload(results_path)
     df_raw = data["results_df"]
 
-    set_theme!(theme_latexfonts(), fontsize=25)
+    set_theme!(theme_latexfonts(), fontsize=30)
 
     # --- 2. Aggregate Data ---
     # We only need one aggregation, grouping by all factors.
@@ -62,18 +62,22 @@ function analyze_sensitivity_results()
         # --- PLOT 1: Sensitivity to Search Radius Factor (NORMALIZED) ---
         fig_radius = Figure(size=(1400, 700))
         ga_radius = fig_radius[1, 1] = GridLayout()
-        ax_cost_r = Axis(ga_radius[1, 1], title="Solution Cost vs. Search Radius", xlabel="Search Radius Factor", ylabel="Normalized Mean Cost")
-        ax_time_r = Axis(ga_radius[1, 2], title="Planning Time vs. Search Radius", xlabel="Search Radius Factor", ylabel="Normalized Mean Time")
-        fig_radius[0, :] = Label(fig_radius, "Sensitivity to Search Radius in '$scenario' (Steer Threshold = $median_steer_factor)", fontsize=24, tellwidth=false)
+        ax_cost_r = Axis(ga_radius[1, 1], xlabel="Search Radius Factor", ylabel="Normalized Mean Cost")
+        ax_time_r = Axis(ga_radius[1, 2], xlabel="Search Radius Factor", ylabel="Normalized Mean Time")
+        #fig_radius[0, :] = Label(fig_radius, "Sensitivity to Search Radius in '$scenario' (Steer Threshold = $median_steer_factor)", fontsize=24, tellwidth=false)
+
+        df_radius_subset = @rsubset(scenario_agg_df, :SteerFactor == median_steer_factor)
+        local_max_cost_r = maximum(skipmissing(df_radius_subset.MeanCost))
+        local_max_time_r = maximum(skipmissing(df_radius_subset.MeanTime))
 
         for rc_name in radius_computers
-            df_plot = @rsubset(scenario_agg_df, :RadiusComputer == rc_name, :SteerFactor == median_steer_factor)
+            df_plot = @rsubset(df_radius_subset, :RadiusComputer == rc_name)
             
-            # Normalize the data for plotting
-            norm_mean_cost = df_plot.MeanCost ./ max_mean_cost
-            norm_std_cost = df_plot.StdCost ./ max_mean_cost
-            norm_mean_time = df_plot.MeanTime ./ max_mean_time
-            norm_std_time = df_plot.StdTime ./ max_mean_time
+            # Normalize using local peaks
+            norm_mean_cost = df_plot.MeanCost ./ local_max_cost_r
+            norm_std_cost = df_plot.StdCost ./ local_max_cost_r
+            norm_mean_time = df_plot.MeanTime ./ local_max_time_r
+            norm_std_time = df_plot.StdTime ./ local_max_time_r
 
             band!(ax_cost_r, df_plot.RadiusFactor, norm_mean_cost .- norm_std_cost, norm_mean_cost .+ norm_std_cost, alpha=0.2)
             lines!(ax_cost_r, df_plot.RadiusFactor, norm_mean_cost, label=rc_name, linewidth=3)
@@ -91,9 +95,9 @@ function analyze_sensitivity_results()
         # --- PLOT 2: Sensitivity to Steer Threshold (NORMALIZED) ---
         fig_steer = Figure(size=(1400, 700))
         ga_steer = fig_steer[1, 1] = GridLayout()
-        ax_cost_s = Axis(ga_steer[1, 1], title="Solution Cost vs. Steer Threshold", xlabel="Cost Steer Threshold", ylabel="Normalized Mean Cost")
-        ax_time_s = Axis(ga_steer[1, 2], title="Planning Time vs. Steer Threshold", xlabel="Cost Steer Threshold", ylabel="Normalized Mean Time")
-        fig_steer[0, :] = Label(fig_steer, "Sensitivity to Steer Threshold in '$scenario' (Search Radius Factor = $median_radius_factor)", fontsize=24, tellwidth=false)
+        ax_cost_s = Axis(ga_steer[1, 1], xlabel="Cost Steer Threshold", ylabel="Normalized Mean Cost")
+        ax_time_s = Axis(ga_steer[1, 2], xlabel="Cost Steer Threshold", ylabel="Normalized Mean Time")
+        #fig_steer[0, :] = Label(fig_steer, "Sensitivity to Steer Threshold in '$scenario' (Search Radius Factor = $median_radius_factor)", fontsize=24, tellwidth=false)
 
         for rc_name in radius_computers
             df_plot = @rsubset(scenario_agg_df, :RadiusComputer == rc_name, :RadiusFactor == median_radius_factor)

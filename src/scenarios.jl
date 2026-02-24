@@ -802,7 +802,7 @@ end
 
 
 """
-	get_lshape_decomposition_scenario(; kwargs...) -> Tuple{PlanningProblem, Vector{Vector{AxisAlignedBox{2,Float64}}}}
+	get_lshape_decomposition_scenario(; kwargs...) -> Tuple{PlanningProblem, Tuple{Vector{Vector{SimpleConvexSet}}, Vector{SMatrix{2,2,Float64}}}}
 
 Creates a scenario with two mirror-image L-shaped uncertain obstacles facing each other:
 
@@ -813,10 +813,14 @@ Creates a scenario with two mirror-image L-shaped uncertain obstacles facing eac
 ```
 
 The L-shapes are decomposed into balls of radius `ball_radius`, each becoming an
-`UncertainObstacle` with the specified covariance.
+`UncertainObstacle` with the specified covariance. The scenario also includes:
 
-Returns `(problem, composites)` where `composites` is a vector of the two L-shapes
-as `Vector{AxisAlignedBox}`, for use with `mc_simulation_composite_h2/h3`.
+- two deterministic blockers around the middle x-position, leaving a central
+  "window" passage,
+- a few extra uncertain balls placed near likely crossing regions.
+
+Returns `(problem, composite_data)` where `composite_data` is
+`(composites, covariances)` for use with `mc_simulation_composite_h2/h3`.
 """
 function get_lshape_decomposition_scenario(;
 	ball_radius::Float64 = 0.15,
@@ -824,7 +828,7 @@ function get_lshape_decomposition_scenario(;
 	severity::Float64 = 3.0,
 	cost_type::Symbol = :RDProb,
 	max_step::Float64 = 0.3,
-	arm_length::Float64 = 2.5,
+	arm_length::Float64 = 3.5,
 	arm_width::Float64 = 0.8,
 	gap::Float64 = 3.0,
 	lambda::Float64 = 0.01,
@@ -862,28 +866,81 @@ function get_lshape_decomposition_scenario(;
 	right_center = SVector{2,T}(right_center_x, center_y)
 	right_boxes = build_lshape_boxes(right_center, arm_length, arm_width, :left)
 
-	composites = Vector{AxisAlignedBox{2,T}}[left_boxes, right_boxes]
+	# Deterministic blockers at middle x, leaving a central "window" to pass through
+	window_half_height = 0.85
+	window_half_width = 0.35
+	wall_margin = 0.0
+	mid_x0 = center_x - window_half_width
+	mid_x1 = center_x + window_half_width
+	det_obstacles = SimpleConvexSet[
+		AxisAlignedBox(
+			SVector{2,T}(mid_x0, wall_margin),
+			SVector{2,T}(mid_x1, center_y - window_half_height)
+		),
+		AxisAlignedBox(
+			SVector{2,T}(mid_x0, center_y + window_half_height),
+			SVector{2,T}(mid_x1, ws_height - wall_margin)
+		),
+	]
+
+	# Additional uncertain balls around interesting crossing regions
+	extra_ball_specs = [
+		(
+			SVector{2,T}(1.0, 6.5),
+			SMatrix{2,2,T}(0.5, -0.2, -0.2, 0.1),
+			0.22,
+			severity
+		),(
+			SVector{2,T}(2.7, 0.4),
+			SMatrix{2,2,T}(0.8, 0., 0., 0.05),
+			0.3,
+			severity
+		),(
+			SVector{2,T}(8.3, 6.5),
+			SMatrix{2,2,T}(0.8, -0.2, -0.2, 0.8),
+			0.5,
+			severity
+		),(
+			SVector{2,T}(13.0, 0.5),
+			SMatrix{2,2,T}(0.15, 0., 0., 0.4),
+			0.22,
+			severity
+		)
+	]
+	extra_unc = UncertainObstacle{dim,T,C}[
+		UncertainObstacle(spec[1], spec[2], spec[3], spec[4]; dist_type=dist_type)
+		for spec in extra_ball_specs
+	]
+	extra_composites = Vector{SimpleConvexSet}[
+		SimpleConvexSet[Ball(spec[1], spec[3])] for spec in extra_ball_specs
+	]
+	extra_covariances = [spec[2] for spec in extra_ball_specs]
+
+	composites = Vector{SimpleConvexSet}[
+		SimpleConvexSet[left_boxes...],
+		SimpleConvexSet[right_boxes...],
+	]
+	append!(composites, extra_composites)
 
 	# Decompose both L-shapes into uncertain obstacles
 	left_unc = decompose_composite(left_boxes, ball_radius, covariance, severity; dist_type=dist_type)
 	right_unc = decompose_composite(right_boxes, ball_radius, covariance, severity; dist_type=dist_type)
-	all_unc = vcat(left_unc, right_unc)
+	all_unc = vcat(left_unc, right_unc, extra_unc)
 
 	# Start and goal
 	start_state = SVector{2,T}(2.5, center_y)
 	goal_state = SVector{2,T}(ws_width - 2.5, center_y)
 	goal = GoalState(goal_state, 0.3)
 
-	# No deterministic obstacles -- the L-shapes are purely uncertain
-	checker = CollisionChecker(AxisAlignedBox{2,T}[])
+	checker = CollisionChecker(det_obstacles)
 
 	is_euclidean = cost_type != :RDProb && cost_type != :RDRisk && cost_type != :RDProbHybrid
 
 	local static_obst, bvp
 	if is_euclidean
 		# Convert uncertains to deterministic balls
-		det_balls = [Ball(o.mean, o.radius) for o in all_unc]
-		checker = CollisionChecker(det_balls)
+		det_balls = SimpleConvexSet[Ball(o.mean, o.radius) for o in all_unc]
+		checker = CollisionChecker(vcat(det_obstacles, det_balls))
 		static_obst = SVector{0, UncertainObstacle{dim,T,C}}()
 		bvp = SteeringBVP(SingleIntegratorDynamics{dim}(), EuclideanLength(), BoundedControlNorm(max_step))
 	else
@@ -900,6 +957,7 @@ function get_lshape_decomposition_scenario(;
 
 	problem = PlanningProblem(start_state, goal, workspace, checker, bvp)
 	covariances = [covariance, covariance]
+	append!(covariances, extra_covariances)
 	return (problem, (composites, covariances))
 end
 
