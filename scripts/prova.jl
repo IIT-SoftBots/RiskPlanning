@@ -11,11 +11,11 @@ using Profile
 # --- 1. Define the Planning Problem ---
 #problem = generate_local_minimum_scenario(cost_type = :RDProbHybrid, dist_type=:cauchy, lambda=1e-2)#, dist_type = :cauchy)
 #problem = generate_funnel_trap_scenario(cost_type=:RDProbHybrid, lambda=1e-7)
-#problem = generate_complex_scenario(workspace = AxisAlignedBox(SVector(0.0, 0.0, 0.0), SVector(10.0, 10.0, 10.0)), cost_type = :RDProbHybrid, lambda=0.000001, n_unc=35, n_boxes = 35, n_balls = 18)
-#problem = get_paper_scenario(cost_type = :RDProb, dist_type = :cauchy)#, lambda = 0.01)
+problem = generate_complex_scenario(workspace = AxisAlignedBox(SVector(0.0, 0.0, 0.0), SVector(10.0, 10.0, 10.0)), cost_type = :RDProbHybrid, lambda=0.000001, n_unc=20, n_boxes = 28, n_balls = 15)
+#problem = get_paper_scenario(cost_type = :RDProb)#, dist_type = :cauchy)#, lambda = 0.01)
 #problem = decorate_borders(get_paper_scenario(cost_type = :RDProb))#, dist_type = :cauchy)    
-#problem = get_simple_3d_scenario(cost_type = :RDProbHybrid, lambda=0.00000001)
-problem, decomposed = get_lshape_decomposition_scenario(cost_type = :RDProbHybrid, lambda=0.0000000001, ball_radius = 0.02)
+#problem = get_simple_3d_scenario(cost_type = :RDProbHybrid, lambda=0.00000001)#, dist_type=:cauchy)
+#problem, decomposed = get_lshape_decomposition_scenario(cost_type = :RDProbHybrid, lambda=0.0000000001, ball_radius = 0.02)
 
 saveplot = false
 
@@ -23,7 +23,7 @@ saveplot = false
 
 # --- 2. Define the Planner ---
 planner = RRTStar(
-    n_samples = 10000,
+    n_samples = 20000,
     search_radius_factor = 0.5,
     cost_steer_threshold = 0.2,
     sampler = UniformSampler(goal_bias=0.01),
@@ -50,8 +50,8 @@ summarize_solution(solution, problem, planner)
 
 mc_probs = run_monte_carlo_validation(solution, validation_cost_func; n_samples=5000)
 ##
-# Just for L scenario
-mc_L_probs = run_composite_mc_validation(solution, decomposed, n_samples = 10000)
+# Just for decomposition scenario
+#mc_L_probs = run_composite_mc_validation(solution, decomposed, n_samples = 10000)
 
 # 
 ##
@@ -70,6 +70,8 @@ end
 ## Profiling stuff (only if instrumentation is on)
 # Can also use show(solution.time_sections) to get a nice breakdown of where time is spent
 # and show(TimerOutputs.complement!(solution.time_sections))
+
+save(plotsdir("3dcomplex.png"), fig)
 
 ex=exclusive_map(solution.time_sections)
 

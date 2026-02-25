@@ -32,7 +32,7 @@ function ensure_mini_b7_columns(df::DataFrame)
 	has_dist = :DistType in cols
 	has_variant = :PlannerVariant in cols
 	cfg.ConfigLabel = [
-		"$(row.Scenario) | $(has_variant ? string(row.PlannerVariant) * " | " : "")$(row.Sampler) | dist=$(has_dist ? string(row.DistType) : "n/a") | steer=$(row.SteerThreshold)"
+		"$(row.Scenario) | $(has_variant ? string(row.PlannerVariant) * " | " : "")$(row.Sampler) | $(has_dist ? string(row.DistType) : "n/a")"
 		for (i, row) in enumerate(eachrow(cfg))
 	]
 
@@ -58,6 +58,14 @@ end
 format_high_label(label::String) = replace(label, "Main Loop/" => "")
 format_high_label(label) = string(label)
 
+function apply_scenario_display_names!(df::DataFrame)
+	df.Scenario = replace.(String.(df.Scenario), "Paper2D" => "Default2D", "Paper3D" => "Double Slit")
+	df.ConfigLabel = replace.(String.(df.ConfigLabel), "Paper2D" => "Default2D", "Paper3D" => "Double Slit")
+	df.ConfigLabel = replace.(df.ConfigLabel, r"\s*\|\s*steer=[^|]+" => "")
+	df.ConfigLabel = replace.(df.ConfigLabel, r"\|\s*dist=([^|\s]+)" => s"| \1")
+	return df
+end
+
 function prep_group_bar_data(sub::DataFrame, group::Symbol)
 	labels, values = prep_bar_data(sub)
 	display_labels = group == :high ? [format_high_label(l) for l in labels] : labels
@@ -82,20 +90,49 @@ function plot_stacked_row!(
 	return ax
 end
 
+function config_sort_key(row)
+	scenario = String(row.Scenario)
+	planner = String(row.PlannerVariant)
+	sampler = String(row.Sampler)
+	dist = lowercase(String(row.DistType))
+
+	scenario_rank = if scenario == "Default2D"
+		1
+	elseif scenario == "Complex3D"
+		2
+	elseif scenario == "Double Slit"
+		3
+	else
+		4
+	end
+
+	planner_rank = planner == "RD-RRT*" ? 1 : (planner == "CCRRT*" ? 2 : 3)
+	sampler_rank = sampler == "Uniform" ? 1 : (sampler == "Dispersed" ? 2 : 3)
+	dist_rank = dist == "gaussian" ? 1 : (dist == "cauchy" ? 2 : 3)
+
+	return (scenario_rank, planner_rank, sampler_rank, dist_rank, Int(row.ConfigIndex))
+end
+
+function ordered_config_indices(df::DataFrame)
+	cfg = unique(select(df, [:ConfigIndex, :Scenario, :PlannerVariant, :Sampler, :DistType]))
+	keys = [config_sort_key(row) for row in eachrow(cfg)]
+	perm = sortperm(keys)
+	return Int.(cfg.ConfigIndex[perm])
+end
+
 function build_big_grid_plot(df::DataFrame, color_map::Dict{Tuple{Symbol, String}, Any})
-	config_order = sort(unique(Int.(df.ConfigIndex)))
+	config_order = ordered_config_indices(df)
 	if length(config_order) != 8
 		@warn "Expected 8 configs for mini b7, found $(length(config_order)); plotting first 8."
 		config_order = config_order[1:min(8, length(config_order))]
 	end
 
-	fig = Figure(size=(1900, 1000))
+	n_rows = length(config_order)
+	fig = Figure(size=(2200, 2600))
 	grid = fig[1, 1] = GridLayout()
-	n_rows, n_cols = 4, 2
 
 	for (k, config_idx) in enumerate(config_order)
-		r = ((k - 1) % n_rows) + 1
-		c = ((k - 1) ÷ n_rows) + 1
+		r = k
 		df_cfg = @rsubset(df, :ConfigIndex == config_idx)
 
 		cfg_label = unique(String.(df_cfg.ConfigLabel))[1]
@@ -104,23 +141,14 @@ function build_big_grid_plot(df::DataFrame, color_map::Dict{Tuple{Symbol, String
 		success_count = unique(Int.(df_cfg.SuccessCount))[1]
 
 		ax = Axis(
-			grid[r, c],
+			grid[r, 1],
 			title="$cfg_label"
 		)
 
-		xlims!(ax, 0, 100)
+		xlims!(ax, 0, 103)
 		ylims!(ax, 0.4, 2.6)
-		if r == n_rows
-			ax.xticks = 0:20:100
-		end
-		if c == 1
-			ax.yticks = (1:2, ["Kernel", "High"])
-		else
-			ax.yticks = (1:2, ["", ""])
-		end
-
-		(c == n_cols) && hideydecorations!(ax, ticks=false, ticklabels=false, label=false)
-		(r < n_rows) && hidexdecorations!(ax, ticks=false, ticklabels=false, grid=false)
+		ax.xticks = 0:20:100
+		ax.yticks = (1:2, ["Kernel", "High"])
 
 		high_df = @rsubset(df_cfg, :GroupType == ^(:high))
 		low_df = @rsubset(df_cfg, :GroupType == ^(:low))
@@ -145,19 +173,15 @@ function build_big_grid_plot(df::DataFrame, color_map::Dict{Tuple{Symbol, String
 		high_labels,
 		"High-level Calls";
 		orientation=:horizontal,
-		nbanks=3,
-		labelsize=28,
-		titlesize=28
+		nbanks=3
 	)
 	Legend(
-		leg_grid[1, 2],
+		leg_grid[2, 1],
 		low_elements,
 		low_labels,
 		"Kernel Calls";
 		orientation=:horizontal,
-		nbanks=3,
-		labelsize=28,
-		titlesize=28
+		nbanks=3
 	)
 
 	return fig
@@ -172,6 +196,7 @@ function main(do_save=true)
 
 	data = wload(results_path)
 	df = ensure_mini_b7_columns(data["results_df"])
+	apply_scenario_display_names!(df)
 
 	high_plot_labels = unique([format_high_label(String(l)) for l in unique(df[(df.GroupType .== :high) .& (df.Label .!= "Other"), :Label])])
 	low_plot_labels = unique(String.(unique(df[(df.GroupType .== :low) .& (df.Label .!= "Other"), :Label])))
@@ -184,7 +209,7 @@ function main(do_save=true)
 		color_map[key] = color
 	end
 
-	set_theme!(theme_latexfonts(), fontsize=25)
+	set_theme!(theme_latexfonts(), fontsize=50)
 	fig = build_big_grid_plot(df, color_map)
 
 	if do_save

@@ -5,7 +5,6 @@ using DataFrames, DataFramesMeta
 using JLD2
 using CairoMakie
 using Statistics
-using Infiltrator
 
 function analyze_lshape_radius()
     # --- 1. Load Data ---
@@ -37,7 +36,7 @@ function analyze_lshape_radius()
 
     # --- 3. Plotting ---
     set_theme!(theme_latexfonts(), fontsize=38)
-    fig = Figure(size=(1000, 700))
+    fig = Figure(size=(1300, 700))
     
     ax_prob = Axis(fig[1, 1], 
         xlabel="Decomposition Ball Radius (m)", 
@@ -45,6 +44,7 @@ function analyze_lshape_radius()
         yscale= log10
     )
     
+    # [2:end] cause of funky multhitreaded error
     ball = df_agg.BallRadius[2:end]
     meanH2 = df_agg.MeanIndepH2[2:end]
     meanH3 = df_agg.MeanIndepH3[2:end]
@@ -53,26 +53,25 @@ function analyze_lshape_radius()
     meanRD = df_agg.MeanRD[2:end]
 
 
-    lines!(ax_prob, ball, meanH2, color=:mediumpurple, linewidth=3, linestyle=:dashdot, label="Independent MC (H2)")
+    lines!(ax_prob, ball, meanH2, color=:mediumpurple, linewidth=3, label="Independent MC (H2)")
     scatter!(ax_prob, ball, meanH2, color=:mediumpurple, marker=:diamond, markersize=12)
 
-    lines!(ax_prob, ball, meanH3, color=:darkorange, linewidth=3, linestyle=:dashdot, label="Independent MC (H3)")
+    lines!(ax_prob, ball, meanH3, color=:darkorange, linewidth=3, label="Independent MC (H3)")
     scatter!(ax_prob, ball, meanH3, color=:darkorange, marker=:diamond, markersize=12)
 
     # 2. Plot True Rigid Body / Composite MC (The Ground Truth)
-    lines!(ax_prob, ball, meanH2rigid, color=:dodgerblue, linewidth=3, linestyle=:dash, label="Rigid Body MC (H2)")
+    lines!(ax_prob, ball, meanH2rigid, color=:dodgerblue, linewidth=3, label="Rigid Body MC (H2)")
     scatter!(ax_prob, ball, meanH2rigid, color=:dodgerblue, marker=:rect, markersize=12)
     
-    lines!(ax_prob, ball, meanH3rigid, color=:forestgreen, linewidth=3, linestyle=:dash, label="Rigid Body MC (H3)")
+    lines!(ax_prob, ball, meanH3rigid, color=:forestgreen, linewidth=3, label="Rigid Body MC (H3)")
     scatter!(ax_prob, ball, meanH3rigid, color=:forestgreen, marker=:utriangle, markersize=12)
 
     # 3. Plot RD Approximation (Our analytical estimate)
     lines!(ax_prob, ball, meanRD, color=:crimson, linewidth=4, label="RD Approx")
     scatter!(ax_prob, ball, meanRD, color=:crimson, markersize=14)
-    #@infiltrate
 
     # Move legend outside the plot area to keep it clean
-    Legend(fig[2, 1], ax_prob, "Evaluation Method", orientation = :horizontal, nbanks = 3)
+    Legend(fig[1, 2], ax_prob, "Evaluation Method", orientation = :vertical)
 
     # Save and display
     save(plotsdir("analysis_b8_lshape_radius.pdf"), fig)

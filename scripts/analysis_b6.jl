@@ -1,16 +1,13 @@
 using DrWatson
 @quickactivate "RiskPlanning"
 
-using RiskPlanning
 using DataFrames, DataFramesMeta
 using JLD2
 using CairoMakie
 using Statistics
 using Distributions
 using Printf
-using Infiltrator
 
-# ---------- Regression helper ----------
 function fit_line_with_confband(x_in, y_in; level=0.95, n_grid=250)
     x = Float64.(x_in)
     y = Float64.(y_in)
@@ -55,96 +52,122 @@ function fit_line_with_confband(x_in, y_in; level=0.95, n_grid=250)
 end
 
 function main()
-    set_theme!(theme_latexfonts(), fontsize=22)
+    set_theme!(theme_latexfonts(), fontsize=35)
 
     results_path = datadir("benchmarks", "benchmark6_3d.jld2")
+    if !isfile(results_path)
+        @error "Results file not found. Run scripts/benchmarks/benchmark6_3D.jl first."
+        return
+    end
+
     @info "Loading: $results_path"
     data = wload(results_path)
-    df = data["results"]
+    if !(haskey(data, "timing_results") && haskey(data, "approx_results"))
+        @error "Results file uses an older schema. Re-run scripts/benchmarks/benchmark6_3D.jl to regenerate benchmark6_3d.jld2."
+        return
+    end
 
-    df_success = @rsubset(df, :Status == ^(:success) || :Status == ^(:success_recovered))
+    df_timing = data["timing_results"]
+    df_approx = data["approx_results"]
 
-    # --- Summary table (success rate, time, probs) ---
-    df_summary = @chain df begin
-        @groupby(:Scenario, :PlannerVariant, :ParameterValue)
+    # --- Plot 1: Mean planning time vs # uncertain obstacles (successful only) ---
+    df_timing_success = @rsubset(df_timing, :Success)
+
+    df_timing_agg = @chain df_timing_success begin
+        @groupby(:NumUncertainObstacles)
         @combine(
-            SuccessRate = mean((:Status .== ^(:success))),
-            MeanTime = mean(:PlanningTime[.!(isnan.(:PlanningTime))]),
-            MeanH2 = mean(:MC_Prob_H2),
-            MeanH3 = mean(:MC_Prob_H3),
-            MeanRDApprox = mean(:RD_Approx_Prob)
+            :MeanTime = mean(:PlanningTime),
+            :StdTime = std(:PlanningTime),
+            :NumRuns = length(:PlanningTime)
         )
-        @orderby(:Scenario, :PlannerVariant, :ParameterValue)
+        @orderby(:NumUncertainObstacles)
     end
 
-    @info "3D summary:"
-    show(df_summary, allrows=true, allcols=true)
+    fig_time = Figure(size=(800, 800))
+    ax_time = Axis(fig_time[1, 1],
+        xlabel="Number of Uncertain Obstacles",
+        ylabel="Mean Planning Time (s)"
+    )
 
-    # --- Plot 1: planning time violin (log10) per variant per scenario ---
-    fig_time = Figure(size=(1400, 650))
-    scenarios = sort(unique(df_success.Scenario))
-    for (j, sc) in enumerate(scenarios)
-        ax = Axis(fig_time[1, j],
-            title="Planning Time (log10) — $sc",
-            xlabel="Variant",
-            ylabel="log10(time)"
-        )
+    errorbars!(
+        ax_time,
+        df_timing_agg.NumUncertainObstacles,
+        df_timing_agg.MeanTime,
+        df_timing_agg.StdTime,
+        color=:dodgerblue
+    )
+    scatter!(
+        ax_time,
+        df_timing_agg.NumUncertainObstacles,
+        df_timing_agg.MeanTime,
+        color=:dodgerblue,
+        markersize=14
+    )
 
-        sub = @rsubset(df_success, :Scenario == sc)
-        sub.PlanningTimeLog = log10.(max.(sub.PlanningTime, 1e-12))
+    save(plotsdir("analysis_b6_time_vs_uncert_obstacles.pdf"), fig_time)
 
-        variants = sort(unique(sub.PlannerVariant))
-        for (i, v) in enumerate(variants)
-            vals = @rsubset(sub, :PlannerVariant == v).PlanningTimeLog
-            violin!(ax, fill(i, length(vals)), vals)
-        end
-        ax.xticks = (1:length(variants), string.(variants))
-    end
-    save(plotsdir("analysis_b6_time_violin.pdf"), fig_time)
+    # --- Plot 2: Approximation quality on random complex 3D scenarios ---
+    df_approx_success = @rsubset(df_approx, :Success)
+    x = df_approx_success.RD_Approx_Prob
+    y_h2 = df_approx_success.MC_Prob_H2
+    y_h3 = df_approx_success.MC_Prob_H3
 
-    @infiltrate
+    fit_h2 = fit_line_with_confband(x, y_h2; level=0.95)
+    fit_h3 = fit_line_with_confband(x, y_h3; level=0.95)
 
-    # --- Plot 2: Approximation quality (only RDProb points for fitting) ---
-    fig_approx = Figure(size=(1400, 650))
-    for (j, sc) in enumerate(scenarios)
-        ax = Axis(fig_approx[1, j],
-            title="Approx Quality — $sc",
-            xlabel="RD-Approx P(C)",
-            ylabel="MC P(C)",
-            aspect=DataAspect()
-        )
+    δα_h2 = fit_h2.tcrit * fit_h2.seα
+    δβ_h2 = fit_h2.tcrit * fit_h2.seβ
+    δα_h3 = fit_h3.tcrit * fit_h3.seα
+    δβ_h3 = fit_h3.tcrit * fit_h3.seβ
 
-        sub = @rsubset(df_success, :Scenario == sc, :PlannerVariant == ^(:RDProb))
-        x = sub.RD_Approx_Prob
-        y2 = sub.MC_Prob_H2
-        y3 = sub.MC_Prob_H3
+    fig_approx = Figure(size=(1100, 1100))
+    ax_approx = Axis(fig_approx[1, 1],
+        xlabel="RD-Approx P(C)",
+        ylabel="Simulated P(C)",
+        aspect=DataAspect(),
+        ylabelsize = 42,
+        xlabelsize = 42
+    )
 
-        scatter!(ax, x, y2, color=(:blue, 0.4), label="H2 points")
-        scatter!(ax, x, y3, color=(:green, 0.4), label="H3 points")
+    scatter!(ax_approx, x, y_h2, color=(:blue, 0.55), label="RD-RRT* (H2)")
+    scatter!(ax_approx, x, y_h3, color=(:green, 0.55), label="RD-RRT* (H3)")
 
-        #f2 = fit_line_with_confband(x, y2; level=0.95)
-        #f3 = fit_line_with_confband(x, y3; level=0.95)
+    band!(ax_approx, fit_h2.x_grid, fit_h2.y_lo, fit_h2.y_hi, color=(:blue, 0.15))
+    lines!(
+        ax_approx,
+        fit_h2.x_grid,
+        fit_h2.y_pred,
+        color=:blue,
+        linewidth=3,
+        label=@sprintf("H2 fit: y = %.3f ± %.3f + (%.2f ± %.2f)x", fit_h2.α, δα_h2, fit_h2.β, δβ_h2)
+    )
 
-        #band!(ax, f2.x_grid, f2.y_lo, f2.y_hi, color=(:blue, 0.15))
-        #lines!(ax, f2.x_grid, f2.y_pred, color=:blue, linewidth=3,
-         #   label=@sprintf("H2 fit (R²=%.2f)", f2.r2))
+    band!(ax_approx, fit_h3.x_grid, fit_h3.y_lo, fit_h3.y_hi, color=(:green, 0.15))
+    lines!(
+        ax_approx,
+        fit_h3.x_grid,
+        fit_h3.y_pred,
+        color=:green,
+        linewidth=3,
+        label=@sprintf("H3 fit: y = %.3f ± %.3f + (%.2f ± %.2f)x", fit_h3.α, δα_h3, fit_h3.β, δβ_h3)
+    )
 
-        #band!(ax, f3.x_grid, f3.y_lo, f3.y_hi, color=(:green, 0.15))
-        #lines!(ax, f3.x_grid, f3.y_pred, color=:green, linewidth=3,
-          #  label=@sprintf("H3 fit (R²=%.2f)", f3.r2))
+    ablines!(ax_approx, 0, 1, color=:red, linestyle=:dash, label="Perfect fit")
+    axislegend(ax_approx, position=:lt)
 
-        ablines!(ax, 0, 1, color=:red, linestyle=:dash, label="y=x")
+    pad = 0.01
+    x_min = max(0.0, minimum(x) - pad)
+    x_max = min(1.0, maximum(x) + pad)
+    y_min = max(0.0, min(minimum(y_h2), minimum(y_h3)) - pad)
+    y_max = min(1.0, max(maximum(y_h2), maximum(y_h3)) + pad)
+    xlims!(ax_approx, x_min, x_max)
+    ylims!(ax_approx, y_min, y_max)
 
-        axislegend(ax, position=:rb)
-        xlims!(ax, 0, 1.0)
-        ylims!(ax, 0, 1.0)
-    end
-
-    save(plotsdir("analysis_b6_approxquality.pdf"), fig_approx)
+    save(plotsdir("analysis_b6_approxquality_3d.pdf"), fig_approx)
 
     @info "Saved plots:"
-    @info " - plots/analysis_b6_time_violin.pdf"
-    @info " - plots/analysis_b6_approxquality.pdf"
+    @info " - plots/analysis_b6_time_vs_uncert_obstacles.pdf"
+    @info " - plots/analysis_b6_approxquality_3d.pdf"
 end
 ##
 main()

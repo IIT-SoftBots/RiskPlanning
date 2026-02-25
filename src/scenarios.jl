@@ -350,6 +350,7 @@ function generate_complex_scenario(
     bounding_balls_for_check = [_get_bounding_ball(obs) for obs in all_det_obstacles]
 
     scale_choices = collect(T(0.3):T(0.05):T(unc_covariance_scale))
+    covariance_shrink = (N == 3) ? (one(T) / T(3)) : one(T)
 
     for _ in 1:n_unc
         for _attempt in 1:100
@@ -358,7 +359,7 @@ function generate_complex_scenario(
 
             if !any(b -> intersects(Ball(mean, radius), b), bounding_balls_for_check)
                 A = randn(SMatrix{N,N,T,N2})
-                cov = (A' * A) * rand(scale_choices)
+                cov = (A' * A) * rand(scale_choices) * covariance_shrink
                 sev = T(1.0)
 
                 push!(unc_obstacles_vec, UncertainObstacle(mean, cov, radius, sev; dist_type=dist_type))
@@ -988,70 +989,36 @@ function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e
 	goal_state  = SVector{N,T}(9.0, 5.0, 5.0)
 	goal = GoalState(goal_state, 0.5)
 
-	# =============================================
-	# Wall 1 at x ∈ [3.5, 4.5]
-	# Holes: low (y∈[2,4], z∈[1,3]) and high (y∈[6,8], z∈[7,9])
-	# Build as 5 AABBs: top, bottom, middle-left, middle-right, center-fill
-	# =============================================
 	w1x0, w1x1 = 3.5, 4.5
 
 	wall1 = AxisAlignedBox{N,T}[
-		# Bottom slab: z ∈ [0, 1] (below both holes)
 		AxisAlignedBox(SVector{N,T}(w1x0, 0.0, 0.0), SVector{N,T}(w1x1, 10.0, 1.0)),
-		# Top slab: z ∈ [9, 10] (above both holes)
 		AxisAlignedBox(SVector{N,T}(w1x0, 0.0, 9.0), SVector{N,T}(w1x1, 10.0, 10.0)),
-		# Middle slab: z ∈ [3, 7] (between the two holes vertically)
 		AxisAlignedBox(SVector{N,T}(w1x0, 0.0, 3.0), SVector{N,T}(w1x1, 10.0, 7.0)),
-		# Left column for low hole: y ∈ [0, 2], z ∈ [1, 3]
 		AxisAlignedBox(SVector{N,T}(w1x0, 0.0, 1.0), SVector{N,T}(w1x1, 2.0, 3.0)),
-		# Right column for low hole: y ∈ [4, 10], z ∈ [1, 3]
 		AxisAlignedBox(SVector{N,T}(w1x0, 4.0, 1.0), SVector{N,T}(w1x1, 10.0, 3.0)),
-		# Left column for high hole: y ∈ [0, 6], z ∈ [7, 9]
 		AxisAlignedBox(SVector{N,T}(w1x0, 0.0, 7.0), SVector{N,T}(w1x1, 6.0, 9.0)),
-		# Right column for high hole: y ∈ [8, 10], z ∈ [7, 9]
 		AxisAlignedBox(SVector{N,T}(w1x0, 8.0, 7.0), SVector{N,T}(w1x1, 10.0, 9.0)),
 	]
 
-	# =============================================
-	# Wall 2 at x ∈ [6.5, 7.5]
-	# Holes: mid-low (y∈[5,7], z∈[2,4]) and mid-high (y∈[1,3], z∈[6,8])
-	# =============================================
 	w2x0, w2x1 = 6.5, 7.5
 
 	wall2 = AxisAlignedBox{N,T}[
-		# Bottom slab: z ∈ [0, 2]
 		AxisAlignedBox(SVector{N,T}(w2x0, 0.0, 0.0), SVector{N,T}(w2x1, 10.0, 2.0)),
-		# Top slab: z ∈ [8, 10]
 		AxisAlignedBox(SVector{N,T}(w2x0, 0.0, 8.0), SVector{N,T}(w2x1, 10.0, 10.0)),
-		# Middle slab: z ∈ [4, 6] (between the two holes)
 		AxisAlignedBox(SVector{N,T}(w2x0, 0.0, 4.0), SVector{N,T}(w2x1, 10.0, 6.0)),
-		# Left column for mid-low hole: y ∈ [0, 5], z ∈ [2, 4]
 		AxisAlignedBox(SVector{N,T}(w2x0, 0.0, 2.0), SVector{N,T}(w2x1, 5.0, 4.0)),
-		# Right column for mid-low hole: y ∈ [7, 10], z ∈ [2, 4]
 		AxisAlignedBox(SVector{N,T}(w2x0, 7.0, 2.0), SVector{N,T}(w2x1, 10.0, 4.0)),
-		# Left column for mid-high hole: y ∈ [0, 1], z ∈ [6, 8]
 		AxisAlignedBox(SVector{N,T}(w2x0, 0.0, 6.0), SVector{N,T}(w2x1, 1.0, 8.0)),
-		# Right column for mid-high hole: y ∈ [3, 10], z ∈ [6, 8]
 		AxisAlignedBox(SVector{N,T}(w2x0, 3.0, 6.0), SVector{N,T}(w2x1, 10.0, 8.0)),
 	]
 
-	# =============================================
-	# Extra deterministic clutter
-	# =============================================
-	det_clutter = SimpleConvexSet[
-		AxisAlignedBox(SVector{N,T}(1.5, 7.5, 0.0), SVector{N,T}(2.5, 9.5, 2.0)),
-		Ball(SVector{N,T}(5.5, 2.0, 8.0), 0.8),
-		AxisAlignedBox(SVector{N,T}(8.0, 0.0, 0.0), SVector{N,T}(9.5, 2.0, 2.0)),
-	]
-
-	det_obstacles = vcat(wall1, wall2, det_clutter)
+	det_obstacles = vcat(wall1, wall2)
 
 	# =============================================
 	# Uncertain obstacles at passages
 	# =============================================
 
-	# Wall 1, low passage (y∈[2,4], z∈[1,3]): PERPENDICULAR in front → high risk
-	# Large covariance in y-z (blocks opening), small in x
 	unc1 = UncertainObstacle(
 		SVector{N,T}(3.0, 3.0, 2.0),
 		SMatrix{3,3,T}(
@@ -1062,8 +1029,6 @@ function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e
 		0.4, 3.0; dist_type=dist_type
 	)
 
-	# Wall 1, high passage (y∈[6,8], z∈[7,9]): PARALLEL inside → low risk
-	# Large covariance along x (travel), small in y-z
 	unc2 = UncertainObstacle(
 		SVector{N,T}(4.0, 7.0, 8.0),
 		SMatrix{3,3,T}(
@@ -1074,8 +1039,6 @@ function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e
 		0.35, 2.0; dist_type=dist_type
 	)
 
-	# Wall 2, mid-low passage (y∈[5,7], z∈[2,4]): SLANTED just after → medium risk
-	# Covariance rotated ~45° in x-z plane
 	unc3 = UncertainObstacle(
 		SVector{N,T}(8.0, 6.0, 3.0),
 		SMatrix{3,3,T}(
@@ -1086,7 +1049,6 @@ function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e
 		0.35, 2.5; dist_type=dist_type
 	)
 
-	# Wall 2, mid-high passage (y∈[1,3], z∈[6,8]): SMALL PERPENDICULAR → medium-low risk
 	unc4 = UncertainObstacle(
 		SVector{N,T}(7.0, 2.0, 7.0),
 		SMatrix{3,3,T}(
@@ -1101,7 +1063,6 @@ function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e
 	# Extra uncertain obstacles (clutter)
 	# =============================================
 
-	# Between walls, medium covariance
 	unc5 = UncertainObstacle(
 		SVector{N,T}(5.5, 5.0, 5.0),
 		SMatrix{3,3,T}(
@@ -1112,7 +1073,6 @@ function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e
 		0.4, 2.0; dist_type=dist_type
 	)
 
-	# Near start, low severity
 	unc6 = UncertainObstacle(
 		SVector{N,T}(2.0, 3.0, 7.0),
 		SMatrix{3,3,T}(
@@ -1123,7 +1083,6 @@ function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e
 		0.3, 1.0; dist_type=dist_type
 	)
 
-	# Near goal, moderate
 	unc7 = UncertainObstacle(
 		SVector{N,T}(8.5, 8.0, 4.0),
 		SMatrix{3,3,T}(
@@ -1134,9 +1093,8 @@ function get_simple_3d_scenario(; cost_type=:RDProb, max_step=1.0, lambda = 1.0e
 		0.35, 2.0; dist_type=dist_type
 	)
 
-	# Above wall 1
 	unc8 = UncertainObstacle(
-		SVector{N,T}(4.0, 5.0, 9.5),
+		SVector{N,T}(5.5, 2.0, 1.5),
 		SMatrix{3,3,T}(
 			0.2, 0.0, 0.0,
 			0.0, 0.5, 0.0,

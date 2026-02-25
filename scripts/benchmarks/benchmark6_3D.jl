@@ -4,28 +4,32 @@ using DrWatson
 using RiskPlanning
 using DataFrames
 using Random
-using Printf
-using JLD2
 using StaticArrays
-using Infiltrator
+
 """
     run_3d_benchmark(; ...)
 
-Benchmarks 3D RD-RRT* (RDProb + optional Hybrid) on 3D scenarios.
-Also includes a Euclidean RRT* baseline that treats uncertain obstacles as deterministic spheres.
+Focused 3D benchmark producing only two datasets:
+1) Timing vs number of uncertain obstacles (mean over successful runs in analysis).
+2) Approximation quality over random complex 3D scenarios.
 
-Validation is always done against the RDProb uncertainty model for that scenario.
+Planning is done with RDProbHybrid (default lambda=1e-7), while approximation
+quality is always evaluated against RDProb on the same uncertain obstacles.
 """
 function run_3d_benchmark(;
-    n_runs::Int = 100,
+    n_runs_per_level::Int = 25,
+    n_random_scenarios::Int = 100,
     n_samples::Int = 10000,
     n_mc_samples::Int = 10000,
     max_step::Float64 = 1.0,
+    lambda::Float64 = 1e-7,
 
-    # scenario selection
-    include_complex::Bool = true,
+    # Experiment 1: timing-vs-obstacles (3D)
+    n_unc_levels = [5, 10, 15, 20, 25, 30],
+    timing_n_boxes::Int = 10,
+    timing_n_balls::Int = 10,
 
-    # for complex 3D scenario
+    # Experiment 2: approximation quality (3D complex)
     complex_workspace = AxisAlignedBox(SVector(0.0, 0.0, 0.0), SVector(10.0, 10.0, 10.0)),
     complex_n_boxes::Int = 25,
     complex_n_balls::Int = 25,
@@ -33,13 +37,9 @@ function run_3d_benchmark(;
 
     dist_type::Symbol = :gaussian,
 
-    # hybrid option
-    run_hybrid::Bool = true,
-    lambdas = 10.0 .^ range(-8, -3, length=10),
-
     # planner config
     sampler_factory = () -> UniformSampler(goal_bias=0.05),
-    finder_factory = make_ntree_finder,   
+    finder_factory = make_ntree_finder,
     planner_defaults = Dict(
         :search_radius_factor => 0.7,
         :cost_steer_threshold => 0.2
@@ -47,95 +47,119 @@ function run_3d_benchmark(;
 
     output_filename::String = "benchmark6_3d.jld2"
 )
-    @info "--- Benchmark 6: 3D RD-RRT* ---"
-    @info "n_runs=$n_runs | n_samples=$n_samples | MC=$n_mc_samples | max_step=$max_step | dist_type=$dist_type"
+    @info "--- Benchmark 6: Focused 3D (timing + approximation quality) ---"
+    @info "n_runs_per_level=$n_runs_per_level | n_random_scenarios=$n_random_scenarios | n_samples=$n_samples | MC=$n_mc_samples | max_step=$max_step | lambda=$lambda | dist_type=$dist_type"
 
-    results = NamedTuple[]
+    timing_results = NamedTuple[]
+    approx_results = NamedTuple[]
 
-    function derive_hybrid_problem_from_base(base_prob::PlanningProblem, λ::Float64)
-        unc = base_prob.bvp.cost.obstacles
-        b = base_prob.bvp.constraints.b
-        bvp = HybridSteering(unc, Float64(λ), Float64(b))
-        return PlanningProblem(base_prob.start, base_prob.goal, base_prob.workspace, base_prob.checker, bvp)
+    # ---------- Experiment 1: timing vs number of uncertain obstacles ----------
+    total_timing_runs = length(n_unc_levels) * n_runs_per_level
+    @info "Timing experiment: levels=$n_unc_levels | runs per level=$n_runs_per_level | total=$total_timing_runs"
+
+    trial_idx = 0
+    for n_unc in n_unc_levels
+        for run_id in 1:n_runs_per_level
+            trial_idx += 1
+            @info "Timing trial $trial_idx/$total_timing_runs (n_unc=$n_unc, run=$run_id)"
+            Random.seed!(hash((:b6, :timing, n_unc, run_id, dist_type, lambda)))
+
+            problem = generate_complex_scenario(
+                workspace=complex_workspace,
+                n_boxes=timing_n_boxes,
+                n_balls=timing_n_balls,
+                n_unc=n_unc,
+                cost_type=:RDProbHybrid,
+                lambda=lambda,
+                max_step=max_step,
+                dist_type=dist_type
+            )
+
+            planner = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
+            sol = plan!(planner, problem, finder_factory)
+
+            push!(timing_results, (
+                NumUncertainObstacles=n_unc,
+                RunID=run_id,
+                Status=sol.status,
+                Success=is_successful(sol),
+                PlanningTime=sol.planning_time,
+                FinalCost=sol.cost,
+                FinalLength=sol.euclidean_length
+            ))
+        end
     end
 
-    function process_solution(sol, validation_cost_func, scenario_name, variant::Symbol, param_value, run_id)
+    # ---------- Experiment 2: approximation quality on random 3D complex scenarios ----------
+    @info "Approximation experiment: random complex scenarios=$n_random_scenarios"
+
+    function process_approx_solution(sol, validation_cost_func, scenario_id)
         mc_probs = run_monte_carlo_validation(sol, validation_cost_func; n_samples=n_mc_samples)
         rd_approx = is_successful(sol) ? evaluate_path_cost(sol.path, validation_cost_func) : Inf
 
         return (
-            Scenario = scenario_name,
-            PlannerVariant = variant,
-            ParameterValue = Float64(param_value),
-            RunID = run_id,
-            Status = sol.status,
-            FinalCost = sol.cost,
-            FinalLength = sol.euclidean_length,
-            PlanningTime = sol.planning_time,
-            MC_Prob_H2 = mc_probs.h2,
-            MC_Prob_H3 = mc_probs.h3,
-            RD_Approx_Prob = rd_approx
+            ScenarioID=scenario_id,
+            Status=sol.status,
+            Success=is_successful(sol),
+            PlanningTime=sol.planning_time,
+            FinalCost=sol.cost,
+            FinalLength=sol.euclidean_length,
+            MC_Prob_H2=mc_probs.h2,
+            MC_Prob_H3=mc_probs.h3,
+            RD_Approx_Prob=rd_approx
         )
     end
 
-    # ---------- Build fixed scenarios (so all runs are comparable) ----------
-    scenarios = Dict{String, PlanningProblem}()
+    for scenario_id in 1:n_random_scenarios
+        @info "Approximation scenario $scenario_id/$n_random_scenarios"
+        Random.seed!(hash((:b6, :approx_scenario, scenario_id, dist_type, lambda)))
 
-    scenarios["Simple3D"] = get_simple_3d_scenario(cost_type=:RDProb, max_step=max_step, dist_type=dist_type)
-
-    if include_complex
-        # Important: fix seed so the "complex" scenario is stable
-        Random.seed!(hash((:b6, :complex_scenario_seed, dist_type)))
-        scenarios["Complex3D"] = generate_complex_scenario(
-            workspace = complex_workspace,
+        problem = generate_complex_scenario(
+            workspace=complex_workspace,
             n_boxes=complex_n_boxes,
             n_balls=complex_n_balls,
             n_unc=complex_n_unc,
-            cost_type=:RDProb,
+            cost_type=:RDProbHybrid,
+            lambda=lambda,
             max_step=max_step,
             dist_type=dist_type
         )
+
+        validation_cost_func = RDProb(problem.bvp.cost.obstacles)
+
+        planner = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
+        sol = plan!(planner, problem, finder_factory)
+        push!(approx_results, process_approx_solution(sol, validation_cost_func, scenario_id))
     end
 
-    # ---------- Main loops ----------
-    for (scenario_name, base_prob) in scenarios
-        @info "Scenario: $scenario_name"
-
-        validation_cost_func = base_prob.bvp.cost
-
-        # Hybrid
-        if run_hybrid
-            for λ in lambdas
-                @info "  Variant: Hybrid (λ=$( @sprintf("%.1e", λ) ))"
-                hyb_prob = derive_hybrid_problem_from_base(base_prob, λ)
-                for run_id in 1:n_runs
-                    @info "Run id: $run_id"
-                    Random.seed!(hash((:b6, scenario_name, :Hybrid, λ, run_id)))
-                    planner = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
-                    sol = plan!(planner, hyb_prob, finder_factory)
-                    push!(results, process_solution(sol, validation_cost_func, scenario_name, :Hybrid, λ, run_id))
-                end
-            end
-        end
-    end
-
-    df = DataFrame(results)
+    timing_df = DataFrame(timing_results)
+    approx_df = DataFrame(approx_results)
 
     output_path = datadir("benchmarks", output_filename)
     params = Dict(
-        "n_runs" => n_runs,
+        "n_runs_per_level" => n_runs_per_level,
+        "n_random_scenarios" => n_random_scenarios,
         "n_samples" => n_samples,
         "n_mc_samples" => n_mc_samples,
         "max_step" => max_step,
+        "lambda" => lambda,
         "dist_type" => dist_type,
-        "include_complex" => include_complex,
-        "lambdas" => collect(lambdas),
+        "n_unc_levels" => collect(n_unc_levels),
+        "timing_n_boxes" => timing_n_boxes,
+        "timing_n_balls" => timing_n_balls,
+        "complex_n_boxes" => complex_n_boxes,
+        "complex_n_balls" => complex_n_balls,
+        "complex_n_unc" => complex_n_unc,
         "finder" => "make_ntree_finder"
     )
 
-    wsave(output_path, Dict("results" => df, "params" => params))
+    wsave(output_path, Dict(
+        "timing_results" => timing_df,
+        "approx_results" => approx_df,
+        "params" => params
+    ))
     @info "Saved benchmark to $output_path"
-    return df
+    return (timing_df=timing_df, approx_df=approx_df)
 end
 
 ##
