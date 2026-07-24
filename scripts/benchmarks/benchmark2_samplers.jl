@@ -41,8 +41,7 @@ function run_sampler_benchmark(;
     
     # --- Fixed Parameters for Consistency ---
     finder_factory = make_ntree_finder,
-    cost_type::Symbol = :RDProbHybrid,
-    max_step::Float64 = 0.3,
+    mode::PlanningMode = HybridMode(0.3, 1e-8),
     
     planner_defaults::Dict = Dict(
         :propagate_cost => true,
@@ -69,7 +68,7 @@ function run_sampler_benchmark(;
     # --- Main Execution Loop (Parallelized) ---
     results_list = tmap(all_runs_to_do; scheduler=:dynamic, ntasks=max_tasks) do (scenario_name, sampler_name, run_id)
         # Setup for this specific run (inside the parallel task)
-        problem = scenarios[scenario_name](cost_type=cost_type, max_step=max_step, lambda=1e-8)
+        problem = scenarios[scenario_name](mode=mode)
         sampler = samplers[sampler_name]()
         
         planner = RRTStar(
@@ -104,7 +103,7 @@ function run_sampler_benchmark(;
     # --- Aggregate and Save ---
     df_raw = DataFrame(results_list)
     
-    params_for_savename = @dict n_runs max_time n_samples_limit cost_type
+    params_for_savename = @dict n_runs max_time n_samples_limit mode
     output_path = datadir("benchmarks", output_filename_prefix * ".jld2")
     
     wsave(output_path, Dict("results_df" => df_raw, "params" => params_for_savename))

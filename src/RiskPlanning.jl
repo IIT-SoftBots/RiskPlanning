@@ -90,6 +90,9 @@ using .Scenarios
 export get_paper_scenario, generate_random_scenario, generate_random_obstacles
 export generate_narrow_passage_scenario, generate_local_minimum_scenario
 export generate_complex_scenario, generate_funnel_trap_scenario, generate_cluttered_passage_scenario, get_simple_3d_scenario
+export PlanningMode, RDMode, RiskMode, HybridMode, EuclideanMode
+export NominalDiskSpec, NominalBoxSpec, UncertainDiskSpec, UncertainBoxSpec, ScenarioSpec
+export load_scenario_spec, build_planning_problem, inflate_obstacle
 export decompose_shape, decompose_composite, build_lshape_boxes, get_lshape_decomposition_scenario
 export decorate_borders
 using .Simulation

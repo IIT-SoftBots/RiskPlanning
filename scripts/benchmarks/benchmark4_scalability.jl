@@ -69,7 +69,7 @@ function run_scalability_benchmark(;
 
     # --- Scenario Generation ---
     scenario_generator = n_unc -> generate_complex_scenario(
-        n_unc=n_unc, n_boxes=10, n_balls=10, cost_type=:RDProbHybrid, lambda=1e-8,
+        n_unc=n_unc, n_boxes=10, n_balls=10, mode=HybridMode(0.4, 1e-8),
         workspace=AxisAlignedBox(SVector(0.0, 0.0), SVector(20.0, 15.0))
     ),
 

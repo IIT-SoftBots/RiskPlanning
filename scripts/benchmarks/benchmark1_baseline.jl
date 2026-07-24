@@ -50,7 +50,7 @@ function run_paper_reproduction_benchmark(;
     results_list = []
 
     # Base problem to get the ground-truth uncertain obstacles and RD cost function
-    base_rd_problem = get_paper_scenario(cost_type=:RDProb, max_step=max_step)
+    base_rd_problem = get_paper_scenario(mode=RDMode(max_step))
     validation_cost_func = base_rd_problem.bvp.cost
 
     @info "--- Starting Extended Paper Reproduction Benchmark ---"
@@ -80,7 +80,7 @@ function run_paper_reproduction_benchmark(;
     # --- 2. Run RD-RRT* (RDRisk) ---
     for case in severity_cases
         @info "Running RD-RRT* with RDRisk cost (Severity Case $case)..."
-        problem_risk = get_paper_scenario(cost_type=:RDRisk, sev_case=case, max_step=max_step)
+        problem_risk = get_paper_scenario(mode=RiskMode(max_step), sev_case=case)
         planner_risk = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
         
         risk_results = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i
@@ -94,7 +94,7 @@ function run_paper_reproduction_benchmark(;
     # --- 3. Run RD-RRT* (Hybrid) ---
     for λ in lambdas
         @info "Running RD-RRT* with Hybrid cost (λ = $(@sprintf("%.1e", λ)))..."
-        problem_hybrid = get_paper_scenario(cost_type=:RDProbHybrid, lambda=λ, max_step=max_step)
+        problem_hybrid = get_paper_scenario(mode=HybridMode(max_step, λ))
         planner_hybrid = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
         
         hybrid_results = tmap(1:n_runs; scheduler=:dynamic, ntasks=max_tasks) do i

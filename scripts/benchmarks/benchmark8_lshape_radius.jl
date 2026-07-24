@@ -39,9 +39,7 @@ function run_lshape_radius_benchmark(;
             # 1. Generate the scenario
             problem, composite_data = get_lshape_decomposition_scenario(
                 ball_radius = r,
-                cost_type = :RDProbHybrid,
-                lambda = lambda,
-                max_step = max_step
+                mode = HybridMode(max_step, lambda)
             )
             
             # Pure RDProb cost function for analytical evaluation & Independent MC

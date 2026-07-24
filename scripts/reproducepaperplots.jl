@@ -17,7 +17,7 @@ function generate_publication_plots_final()
     inflated_χ_values = range(1.05, 2.86, length = 4)
     hybrid_λ_values = 10. .^ range(-4, 0, length=9)
 
-    base_problem = get_paper_scenario(cost_type=:RDProb, max_step=max_step)
+    base_problem = get_paper_scenario(mode=RDMode(max_step))
     validation_cost_func = base_problem.bvp.cost
 
     # --- FIGURE 1: Baseline Comparisons ---
@@ -119,7 +119,7 @@ function generate_publication_plots_final()
         path_color = get(λ_cmap, norm_λ)
         
         Random.seed!(base_seed)
-        problem_hybrid = get_paper_scenario(cost_type=:RDProbHybrid, lambda=λ, max_step=max_step)
+        problem_hybrid = get_paper_scenario(mode=HybridMode(max_step, λ))
         planner_hybrid = RRTStar(n_samples=n_samples, sampler=UniformSampler(goal_bias=0.1))
         sol_hybrid = plan!(planner_hybrid, problem_hybrid)
         

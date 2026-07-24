@@ -56,8 +56,7 @@ function run_timing_breakdown_benchmark(;
 		n_boxes=complex_n_boxes,
 		n_balls=complex_n_balls,
 		n_unc=complex_n_unc,
-		cost_type=:RDProbHybrid,
-		lambda=1e-7,
+		mode=HybridMode(0.4, 1e-7),
 		dist_type=default_dist_type
 	)
 
@@ -77,8 +76,7 @@ function run_timing_breakdown_benchmark(;
 			steer_threshold = default_steer_threshold,
 			builder = () -> make_cc_problem(
 				get_paper_scenario(
-					cost_type=:RDProbHybrid,
-					lambda=1e-7,
+					mode=HybridMode(0.3, 1e-7),
 					dist_type=:gaussian
 				),
 				cc_safety_threshold
@@ -95,8 +93,7 @@ function run_timing_breakdown_benchmark(;
 			planner_variant = "RD-RRT*",
 			steer_threshold = default_steer_threshold,
 			builder = () -> get_paper_scenario(
-				cost_type=:RDProbHybrid,
-				lambda=1e-7,
+				mode=HybridMode(0.3, 1e-7),
 				dist_type=:gaussian
 			)
 		))
@@ -111,8 +108,7 @@ function run_timing_breakdown_benchmark(;
 			planner_variant = "RD-RRT*",
 			steer_threshold = default_steer_threshold,
 			builder = () -> get_paper_scenario(
-				cost_type=:RDProbHybrid,
-				lambda=1e-7,
+				mode=HybridMode(0.3, 1e-7),
 				dist_type=:cauchy
 			)
 		))
@@ -138,8 +134,7 @@ function run_timing_breakdown_benchmark(;
 		planner_variant = "RD-RRT*",
 		steer_threshold = default_steer_threshold,
 		builder = () -> get_simple_3d_scenario(
-			cost_type=:RDProbHybrid,
-			lambda=1e-7,
+			mode=HybridMode(1.0, 1e-7),
 			dist_type=default_dist_type
 		)
 	))

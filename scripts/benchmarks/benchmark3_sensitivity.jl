@@ -32,8 +32,8 @@ function run_sensitivity_benchmark(;
 
     # --- Independent Variables (Factors to Test) ---
     scenarios::Dict = Dict(
-        "Paper Default" => () -> get_paper_scenario(cost_type=:RDProbHybrid, lambda = 1e-8),
-        "Local Minimum" => () -> generate_local_minimum_scenario(cost_type=:RDProbHybrid, lambda = 1e-8)
+        "Paper Default" => () -> get_paper_scenario(mode=HybridMode(0.3, 1e-8)),
+        "Local Minimum" => () -> generate_local_minimum_scenario(mode=HybridMode(0.3, 1e-8))
     ),
     radius_computers::Dict = Dict(
         "constant" => RiskPlanning.constant_radius_fn,

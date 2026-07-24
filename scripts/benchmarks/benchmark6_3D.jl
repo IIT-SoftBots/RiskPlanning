@@ -69,9 +69,7 @@ function run_3d_benchmark(;
                 n_boxes=timing_n_boxes,
                 n_balls=timing_n_balls,
                 n_unc=n_unc,
-                cost_type=:RDProbHybrid,
-                lambda=lambda,
-                max_step=max_step,
+                mode=HybridMode(max_step, lambda),
                 dist_type=dist_type
             )
 
@@ -119,9 +117,7 @@ function run_3d_benchmark(;
             n_boxes=complex_n_boxes,
             n_balls=complex_n_balls,
             n_unc=complex_n_unc,
-            cost_type=:RDProbHybrid,
-            lambda=lambda,
-            max_step=max_step,
+            mode=HybridMode(max_step, lambda),
             dist_type=dist_type
         )
 

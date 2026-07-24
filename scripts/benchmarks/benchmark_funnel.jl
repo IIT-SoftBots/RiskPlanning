@@ -33,7 +33,7 @@ function run_funnel_trap_comparison()
     
     # The base problem provides the ground-truth environment for validation and setup.
     # A very small lambda makes the Hybrid planner prioritize safety above all else.
-    base_problem = generate_funnel_trap_scenario(cost_type=:RDProbHybrid, max_step=max_step, lambda=1e-8)
+    base_problem = generate_funnel_trap_scenario(mode=HybridMode(max_step, 1e-8))
     validation_cost_func = base_problem.bvp.cost
     
     planners_to_run = [

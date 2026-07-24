@@ -8,7 +8,7 @@ using StaticArrays
 
 
 
-base_problem = get_paper_scenario(cost_type=:RDProb) # cost_type doesn't matter here
+base_problem = get_paper_scenario(mode=RDMode(0.3))
 validation_cost_func = base_problem.bvp.cost
 safety_threshold = 0.2 # Prune if P(collision) > 10%
 

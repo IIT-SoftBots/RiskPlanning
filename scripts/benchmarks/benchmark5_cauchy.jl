@@ -70,7 +70,7 @@ function run_cauchy_benchmark(;
     for dist_type in dist_types
         @info "Setting up scenario for dist_type = $dist_type"
 
-        base_problem = get_paper_scenario(cost_type=:RDProb, max_step=max_step, dist_type=dist_type)
+        base_problem = get_paper_scenario(mode=RDMode(max_step), dist_type=dist_type)
         validation_cost_func = base_problem.bvp.cost
 
         # --- RDProb runs ---
@@ -86,7 +86,7 @@ function run_cauchy_benchmark(;
         if run_hybrid
             for λ in lambdas
                 @info "Running Hybrid (λ=$( @sprintf("%.1e", λ) )), dist_type=$dist_type"
-                hybrid_problem = get_paper_scenario(cost_type=:RDProbHybrid, lambda=λ, max_step=max_step, dist_type=dist_type)
+                hybrid_problem = get_paper_scenario(mode=HybridMode(max_step, λ), dist_type=dist_type)
                 for run_id in 1:n_runs
                     Random.seed!(hash((:b5, :Hybrid, dist_type, λ, run_id)))
                     planner = RRTStar(n_samples=n_samples, sampler=sampler_factory(); planner_defaults...)
