@@ -25,7 +25,10 @@ include("sampling_utils.jl") # MUST be included before the planner
 
 
 # --- 3. Planner Implementations: The core search algorithm ---
+include("planners/informed_search_utils.jl")
 include("planners/RRT.jl")
+include("planners/BIT.jl")
+include("planners/AIT.jl")
 
 # --- 4. High-Level Utilities: Tools for running experiments and analyzing results ---
 include("scenarios.jl")
@@ -71,8 +74,13 @@ export is_probabilistically_feasible
 # Planners & Components
 using .RRTPlanner
 export RRTStar
+using .BITPlanner
+export BITStar
+using .AITPlanner
+export AITStar
 using .NeighborFinders
-export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder
+export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder, make_bucket_ntree_finder
+export BucketNTreeFinder, delete_from_finder!
 using .SamplingUtils
 export UniformSampler, DispersedSampler, FrontierSampler, MahalanobisFrontierSampler, HybridSampler
 export on_node_added!, on_planner_init!

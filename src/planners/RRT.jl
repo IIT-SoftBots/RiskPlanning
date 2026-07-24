@@ -21,6 +21,22 @@ using ..TimingMacros
 
 export RRTStar, constant_radius_fn, shrinking_radius_fn, linear_decay_fn, exponential_decay_fn, RRTStarState
 
+# BIG TODO: OMPL-style RRT* focusing/tuning points that are also applicable here:
+# - Add true k-nearest rewiring. OMPL defaults to k-nearest; the current
+#   `max_neighbors` cap after a radius query is not equivalent.
+# - Add delayed collision checking when choosing parents: sort candidate parents
+#   by total estimated cost and collision-check in that order until one works.
+# - Add Euclidean informed sampling after the first solution, with rejection/global
+#   fallback for non-Euclidean or RD/risk objectives lacking admissible bounds.
+# - Add tree pruning after sufficient solution improvement, preserving descendants
+#   that could still improve through future rewiring.
+# - Add sample rejection and new-state rejection using admissible `g_hat + h_hat`
+#   estimates, keeping zero heuristics for objectives where Euclidean distance is
+#   not admissible.
+# - Add pruned-measure radius updates for Euclidean path length and ordered
+#   sampling batches for focused search.
+# - Add approximate solution tracking, matching OMPL's ability to report closest
+#   progress when no exact goal-reaching path is found.
 
 """
     constant_radius_fn(gamma, n_total, n_current, dim)
