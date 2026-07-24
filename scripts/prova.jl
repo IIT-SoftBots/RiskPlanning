@@ -9,19 +9,20 @@ using StaticArrays
 using Profile
 
 # --- 1. Define the Planning Problem ---
-#problem = generate_local_minimum_scenario(cost_type = :RDProbHybrid, dist_type=:cauchy, lambda=1e-2)#, dist_type = :cauchy)
-#problem = generate_funnel_trap_scenario(cost_type=:RDProbHybrid, lambda=1e-7)
-problem = generate_complex_scenario(workspace = AxisAlignedBox(SVector(0.0, 0.0, 0.0), SVector(10.0, 10.0, 10.0)), cost_type = :RDProbHybrid, lambda=0.000001, n_unc=20, n_boxes = 28, n_balls = 15)
-#problem = get_paper_scenario(cost_type = :RDProb)#, dist_type = :cauchy)#, lambda = 0.01)
-#problem = decorate_borders(get_paper_scenario(cost_type = :RDProb))#, dist_type = :cauchy)    
-#problem = get_simple_3d_scenario(cost_type = :RDProbHybrid, lambda=0.00000001)#, dist_type=:cauchy)
-#problem, decomposed = get_lshape_decomposition_scenario(cost_type = :RDProbHybrid, lambda=0.0000000001, ball_radius = 0.02)
+#problem = generate_local_minimum_scenario(mode = HybridMode(0.3, 1e-2), dist_type=:cauchy)
+#problem = generate_funnel_trap_scenario(mode=HybridMode(0.4, 1e-7))
+#problem = generate_complex_scenario(workspace = AxisAlignedBox(SVector(0.0, 0.0, 0.0), SVector(10.0, 10.0, 10.0)), mode = HybridMode(0.4, 0.000001), n_unc=20, n_boxes = 28, n_balls = 15)
+problem = get_paper_scenario(mode = EuclideanMode(0.3))#, dist_type = :cauchy)
+#problem = decorate_borders(get_paper_scenario(mode = RDMode(0.3)))#, dist_type = :cauchy)
+#problem = get_simple_3d_scenario(mode = HybridMode(1.0, 0.00000001))#, dist_type=:cauchy)
+#problem, decomposed = get_lshape_decomposition_scenario(mode = HybridMode(0.3, 0.0000000001), ball_radius = 0.02)
 
 saveplot = false
 
 @info "Planning problem ready. Using cost function: $(typeof(problem.bvp.cost))"
 
 # --- 2. Define the Planner ---
+#=
 planner = RRTStar(
     n_samples = 20000,
     search_radius_factor = 0.5,
@@ -34,11 +35,21 @@ planner = RRTStar(
     convergence_log_frequency = -1,
     max_time = 10.0
 )
+=#
+planner = AITStar(
+    n_samples = 5000,
+    batch_size = 250,
+    search_radius_factor = 0.5,
+    sampler = UniformSampler(goal_bias = 0.001),
+    max_neighbors = -1,
+    max_time = 10.0,
+    convergence_log_frequency = -1,
+)
 
 #problem_cc = make_cc_problem(problem, 0.1)
 ##
 # --- 3. Run the Planner ---
-solution = plan!(planner, problem, instrument=false);
+solution = plan!(planner, problem, instrument=true);
 #, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
@@ -48,7 +59,7 @@ validation_cost_func = problem.bvp.cost
 summarize_solution(solution, problem, planner)
 ##
 
-mc_probs = run_monte_carlo_validation(solution, validation_cost_func; n_samples=5000)
+#mc_probs = run_monte_carlo_validation(solution, validation_cost_func; n_samples=5000)
 ##
 # Just for decomposition scenario
 #mc_L_probs = run_composite_mc_validation(solution, decomposed, n_samples = 10000)
@@ -72,7 +83,7 @@ end
 # and show(TimerOutputs.complement!(solution.time_sections))
 
 save(plotsdir("3dcomplex.png"), fig)
-
+##
 ex=exclusive_map(solution.time_sections)
 
 rollup = rollup_level(ex,2)
