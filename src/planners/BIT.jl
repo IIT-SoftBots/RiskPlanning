@@ -21,8 +21,8 @@ bit_rgg_radius_fn = bit_ait_rgg_radius_fn
 
 # BIG TODO: OMPL-style BIT*/AIT* tuning points intentionally left out of this
 # vanilla implementation:
-# - Paper reference: https://arxiv.org/abs/1405.5848
-# - OMPL reference: https://ompl.kavrakilab.org/classompl_1_1geometric_1_1BITstar.html
+# Paper reference: https://arxiv.org/abs/1405.5848
+# OMPL reference: https://ompl.kavrakilab.org/classompl_1_1geometric_1_1BITstar.html
 # - Add true k-nearest BIT* mode. OMPL defaults to k-nearest; this code still
 #   uses the existing radius-disc connection model.
 # - Add sample recycling/drop policies beyond conservative graph pruning.
