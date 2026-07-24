@@ -229,6 +229,10 @@ function find_best_goal_node_cost(state, goal::GoalState)
     if isempty(nodes_in_goal)
         return -1, T(Inf)
     else
+        if hasproperty(state, :node_active)
+            filter!(idx -> state.node_active[idx], nodes_in_goal)
+            isempty(nodes_in_goal) && return -1, T(Inf)
+        end
         best_idx = argmin(@view state.costs[nodes_in_goal])
         goal_node_idx = nodes_in_goal[best_idx]
         return goal_node_idx, state.costs[goal_node_idx]

@@ -14,22 +14,24 @@ using ..SolutionUtils
 using ..TimingMacros
 using ..InformedSearchUtils
 
-export BITStar
+export BITStar, bit_constant_radius_fn, bit_rgg_radius_fn
 
 bit_constant_radius_fn(gamma, n_total, n_current, dim) = gamma
+bit_rgg_radius_fn = bit_ait_rgg_radius_fn
 
 # BIG TODO: OMPL-style BIT*/AIT* tuning points intentionally left out of this
 # vanilla implementation:
+# - Paper reference: https://arxiv.org/abs/1405.5848
+# - OMPL reference: https://ompl.kavrakilab.org/classompl_1_1geometric_1_1BITstar.html
 # - Add true k-nearest BIT* mode. OMPL defaults to k-nearest; this code still
 #   uses the existing radius-disc connection model.
-# - Add pruning/recycling policy for the unconnected-sample NN set. We currently
-#   delete consumed samples but do not prune or recycle stale unconnected samples.
+# - Add sample recycling/drop policies beyond conservative graph pruning.
 # - Add just-in-time sampling, where a batch is declared but samples are only
 #   materialized when a vertex expansion asks for nearby samples.
 # - Add graph pruning thresholds, dropping/recycling unconnected samples on prune,
 #   and pruned-measure updates for radius constants under Euclidean path length.
-# - Add strict queue-ordering and persistent edge whitelist/blacklist caches to
-#   avoid repeated lazy collision checks.
+# - Expand the directed edge cache into a full OMPL-style whitelist/blacklist with
+#   stricter queue-order invalidation rules.
 # - Replace the conservative spherical-goal PHS with OMPL's union of PHSs over
 #   sampled concrete goal states when we need closer OMPL parity.
 # - Add objective-specific informed samplers and admissible heuristics for RD/risk
@@ -61,22 +63,24 @@ struct BITStar{T,S<:AbstractSampler,F<:Function} <: AbstractPlanner
 	include_goal_sample::Bool
 	use_heuristic::Bool
 	informed_sampling::Bool
+	use_graph_pruning::Bool
 	convergence_log_frequency::Int
 end
 
 function BITStar(;
 	n_samples = 1000,
 	batch_size = 100,
-	search_radius_factor = 1.5,
+	search_radius_factor = 1.1,
 	cost_steer_threshold = 1.0,
 	sampler = UniformSampler(goal_bias = 0.0),
 	propagate_cost = true,
 	max_time = 30.0,
-	radius_computer = bit_constant_radius_fn,
+	radius_computer = bit_rgg_radius_fn,
 	max_neighbors = -1,
 	include_goal_sample = true,
 	use_heuristic = true,
 	informed_sampling = true,
+	use_graph_pruning = true,
 	convergence_log_frequency = -1,
 )
 	return BITStar(
@@ -92,6 +96,7 @@ function BITStar(;
 		include_goal_sample,
 		use_heuristic,
 		informed_sampling,
+		use_graph_pruning,
 		convergence_log_frequency,
 	)
 end
@@ -142,6 +147,7 @@ function PlanningCore.plan!(
 	samples_generated = 0
 	use_h = use_euclidean_heuristic(problem, planner.use_heuristic)
 	sample_finder = make_sample_finder(state, problem.workspace)
+	edge_cache = Dict{BatchEdge,CachedEdge{T}}()
 
 	@maybe_timeit to "Main Loop" while samples_generated < planner.n_samples
 		if (time() - start_time) > planner.max_time
@@ -168,11 +174,19 @@ function PlanningCore.plan!(
 		)
 
 		_, best_cost = find_best_goal_node_cost(state, problem.goal)
-		connection_radius = planner.radius_computer(
+		if planner.use_graph_pruning
+			@maybe_timeit to "Graph Pruning" prune_informed_graph!(state, sample_finder, problem, T(best_cost), use_h)
+			@maybe_timeit to "Prune Edge Cache" prune_edge_cache!(edge_cache, state)
+			_, best_cost = find_best_goal_node_cost(state, problem.goal)
+		end
+
+		connection_radius = compute_radius(
+			planner.radius_computer,
 			planner.search_radius_factor,
 			planner.n_samples,
-			max(samples_generated, 1),
+			max(state.node_count + active_sample_count(state), 2),
 			N,
+			problem.workspace,
 		)
 		connection_radius = min(T(connection_radius), problem.bvp.constraints.b)
 
@@ -180,6 +194,7 @@ function PlanningCore.plan!(
 		edge_queue = PriorityQueue{BatchEdge,T}()
 
 		for node_idx in 1:state.node_count
+			state.node_active[node_idx] || continue
 			priority = state.costs[node_idx] + cost_to_go_lower_bound(problem.goal, state.states[node_idx], use_h)
 			priority < best_cost && enqueue!(vertex_queue, node_idx => priority)
 		end
@@ -204,6 +219,7 @@ function PlanningCore.plan!(
 					planner.max_neighbors,
 					use_h,
 					sample_finder,
+					edge_cache,
 					sample_neighbor_buffer,
 					tree_neighbor_buffer,
 				)
@@ -212,6 +228,7 @@ function PlanningCore.plan!(
 				accepted_idx = @maybe_timeit to "Process Edge" process_edge!(
 					state,
 					sample_finder,
+					edge_cache,
 					planner,
 					edge,
 					problem,
@@ -271,9 +288,11 @@ function expand_vertex!(
 	max_neighbors::Int,
 	use_h::Bool,
 	sample_finder,
+	edge_cache::Dict{BatchEdge,CachedEdge{T}},
 	sample_neighbor_buffer::Vector{Int},
 	tree_neighbor_buffer::Vector{Int},
 ) where {T}
+	state.node_active[node_idx] || return nothing
 	x_parent = state.states[node_idx]
 	queued = 0
 
@@ -287,12 +306,14 @@ function expand_vertex!(
 		)
 		for sample_idx in sample_neighbor_buffer
 			state.sample_active[sample_idx] || continue
+			edge = BatchEdge(node_idx, sample_idx, false)
+			edge_is_invalid(edge_cache, edge) && continue
 			x_target = state.samples[sample_idx]
 			priority = state.costs[node_idx] +
 				edge_lower_bound(x_parent, x_target, use_h) +
 				cost_to_go_lower_bound(problem.goal, x_target, use_h)
 			priority < best_cost || continue
-			enqueue_best!(edge_queue, BatchEdge(node_idx, sample_idx, false), priority)
+			enqueue_best!(edge_queue, edge, priority)
 			queued += 1
 			max_neighbors > 0 && queued >= max_neighbors && return nothing
 		end
@@ -306,15 +327,18 @@ function expand_vertex!(
 		view(state.states, 1:state.node_count),
 	)
 	for target_idx in tree_neighbor_buffer
+		state.node_active[target_idx] || continue
 		target_idx == 1 && continue
 		target_idx == node_idx && continue
 		would_create_cycle(state.tree, target_idx, node_idx) && continue
+		edge = BatchEdge(node_idx, target_idx, true)
+		edge_is_invalid(edge_cache, edge) && continue
 		x_target = state.states[target_idx]
 		edge_lb = edge_lower_bound(x_parent, x_target, use_h)
 		state.costs[node_idx] + edge_lb < state.costs[target_idx] || continue
 		priority = state.costs[node_idx] + edge_lb + cost_to_go_lower_bound(problem.goal, x_target, use_h)
 		priority < best_cost || continue
-		enqueue_best!(edge_queue, BatchEdge(node_idx, target_idx, true), priority)
+		enqueue_best!(edge_queue, edge, priority)
 		queued += 1
 		max_neighbors > 0 && queued >= max_neighbors && return nothing
 	end
@@ -325,6 +349,7 @@ end
 function process_edge!(
 	state,
 	sample_finder,
+	edge_cache::Dict{BatchEdge,CachedEdge{T}},
 	planner::BITStar,
 	edge::BatchEdge,
 	problem,
@@ -337,11 +362,14 @@ function process_edge!(
 	use_h::Bool,
 ) where {T}
 	parent_idx = edge.parent
+	state.node_active[parent_idx] || return -1
+	edge_is_invalid(edge_cache, edge) && return -1
 	x_parent = state.states[parent_idx]
 	x_target = edge.target_is_tree ? state.states[edge.target] : state.samples[edge.target]
 	target_current_cost = edge.target_is_tree ? state.costs[edge.target] : T(Inf)
 
 	if edge.target_is_tree
+		state.node_active[edge.target] || return -1
 		edge.target == parent_idx && return -1
 		would_create_cycle(state.tree, edge.target, parent_idx) && return -1
 	else
@@ -353,14 +381,29 @@ function process_edge!(
 	state.costs[parent_idx] + edge_lb < target_current_cost || return -1
 	state.costs[parent_idx] + edge_lb + h_target < best_cost || return -1
 
-	edge_cost = @maybe_timeit to "Steer: Cost Eval" problem.bvp(x_parent, x_target)
-	(problem.bvp.cost isa EuclideanLength || edge_cost <= planner.cost_steer_threshold) || return -1
+	cached_cost = cached_edge_cost(edge_cache, edge)
+	edge_cost = if cached_cost === nothing
+		computed_cost = @maybe_timeit to "Steer: Cost Eval" problem.bvp(x_parent, x_target)
+		if !(problem.bvp.cost isa EuclideanLength || computed_cost <= planner.cost_steer_threshold)
+			cache_invalid_edge!(edge_cache, edge)
+			return -1
+		end
+		computed_cost
+	else
+		cached_cost
+	end
 	new_cost = state.costs[parent_idx] + edge_cost
 	new_cost < target_current_cost || return -1
 	new_cost + h_target < best_cost || return -1
 
-	free = @maybe_timeit to "Collision Check" is_free_motion(problem.checker, x_parent, x_target)
-	free || return -1
+	if cached_cost === nothing
+		free = @maybe_timeit to "Collision Check" is_free_motion(problem.checker, x_parent, x_target)
+		if !free
+			cache_invalid_edge!(edge_cache, edge)
+			return -1
+		end
+		cache_valid_edge!(edge_cache, edge, edge_cost)
+	end
 
 	accepted_idx = if edge.target_is_tree
 		rewire_batch_node!(state, edge.target, parent_idx, new_cost, planner.propagate_cost, qbuf)

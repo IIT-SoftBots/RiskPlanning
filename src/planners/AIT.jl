@@ -13,16 +13,18 @@ using ..SolutionUtils
 using ..TimingMacros
 using ..InformedSearchUtils
 
-export AITStar
+export AITStar, ait_constant_radius_fn, ait_rgg_radius_fn
 
 ait_constant_radius_fn(gamma, n_total, n_current, dim) = gamma
+ait_rgg_radius_fn = bit_ait_rgg_radius_fn
 
 # BIG TODO: OMPL-style AIT*/BIT* tuning points intentionally left out of this
 # vanilla implementation:
+# - Paper reference: https://arxiv.org/abs/2002.06599
+# - OMPL reference: https://ompl.kavrakilab.org/classompl_1_1geometric_1_1AITstar.html
 # - Replace the full per-batch reverse Dijkstra pass with LPA*-style incremental
 #   reverse repair, including reverse-branch invalidation after collision failures.
-# - Add persistent bidirectional edge whitelist/blacklist caches and use the
-#   blacklist to repair only the affected reverse-search branch.
+# - Use the persistent edge cache to repair only the affected reverse-search branch.
 # - Add true k-nearest mode. OMPL defaults to k-nearest; this implementation uses
 #   the existing radius-disc connection model for parity with the current RRT*/BIT*.
 # - Add graph pruning thresholds, sample recycling/drop policies, pruned-measure
@@ -58,6 +60,7 @@ struct AITStar{T,S<:AbstractSampler,F<:Function} <: AbstractPlanner
 	include_goal_sample::Bool
 	use_heuristic::Bool
 	informed_sampling::Bool
+	use_graph_pruning::Bool
 	reverse_search_expansions::Int
 	convergence_log_frequency::Int
 end
@@ -65,16 +68,17 @@ end
 function AITStar(;
 	n_samples = 1000,
 	batch_size = 100,
-	search_radius_factor = 1.5,
+	search_radius_factor = 1.1,
 	cost_steer_threshold = 1.0,
 	sampler = UniformSampler(goal_bias = 0.0),
 	propagate_cost = true,
 	max_time = 30.0,
-	radius_computer = ait_constant_radius_fn,
+	radius_computer = ait_rgg_radius_fn,
 	max_neighbors = -1,
 	include_goal_sample = true,
 	use_heuristic = true,
 	informed_sampling = true,
+	use_graph_pruning = true,
 	reverse_search_expansions = -1,
 	convergence_log_frequency = -1,
 )
@@ -91,6 +95,7 @@ function AITStar(;
 		include_goal_sample,
 		use_heuristic,
 		informed_sampling,
+		use_graph_pruning,
 		reverse_search_expansions,
 		convergence_log_frequency,
 	)
@@ -115,7 +120,7 @@ end
 @inline vertex_state(state, key::AITVertexKey) = key[1] ? state.states[key[2]] : state.samples[key[2]]
 
 @inline function vertex_active(state, key::AITVertexKey)
-	return key[1] ? (1 <= key[2] <= state.node_count) : state.sample_active[key[2]]
+	return key[1] ? (1 <= key[2] <= state.node_count && state.node_active[key[2]]) : state.sample_active[key[2]]
 end
 
 @inline function reverse_value(
@@ -155,6 +160,7 @@ function compute_reverse_heuristics!(
 	sample_h::Vector{T},
 	state,
 	sample_finder,
+	edge_cache::Dict{BatchEdge,CachedEdge{T}},
 	problem,
 	connection_radius::T,
 	use_h::Bool,
@@ -168,7 +174,7 @@ function compute_reverse_heuristics!(
 
 	pq = PriorityQueue{AITVertexKey,T}()
 	for node_idx in 1:state.node_count
-		if state.states[node_idx] in problem.goal
+		if state.node_active[node_idx] && state.states[node_idx] in problem.goal
 			set_reverse_value!(node_h, sample_h, pq, (true, node_idx), zero(T))
 		end
 	end
@@ -196,7 +202,10 @@ function compute_reverse_heuristics!(
 			view(state.states, 1:state.node_count),
 		)
 		for node_idx in tree_neighbor_buffer
+			state.node_active[node_idx] || continue
 			key[1] && node_idx == key[2] && continue
+			reverse_edge = BatchEdge(node_idx, key[2], key[1])
+			edge_is_invalid(edge_cache, reverse_edge) && continue
 			x_neighbor = state.states[node_idx]
 			new_h = current_h + edge_lower_bound(x_neighbor, x, use_h)
 			set_reverse_value!(node_h, sample_h, pq, (true, node_idx), new_h)
@@ -212,6 +221,10 @@ function compute_reverse_heuristics!(
 		for sample_idx in sample_neighbor_buffer
 			state.sample_active[sample_idx] || continue
 			!key[1] && sample_idx == key[2] && continue
+			if key[1]
+				reverse_edge = BatchEdge(key[2], sample_idx, false)
+				edge_is_invalid(edge_cache, reverse_edge) && continue
+			end
 			x_neighbor = state.samples[sample_idx]
 			new_h = current_h + edge_lower_bound(x_neighbor, x, use_h)
 			set_reverse_value!(node_h, sample_h, pq, (false, sample_idx), new_h)
@@ -250,7 +263,7 @@ function PlanningCore.plan!(
 	sizehint!(tree_neighbor_buffer, 256)
 	node_h = fill(T(Inf), max_nodes)
 	sample_h = T[]
-	invalid_edges = Set{Tuple{Int,Int,Bool}}()
+	edge_cache = Dict{BatchEdge,CachedEdge{T}}()
 
 	final_status = :failed
 	samples_generated = 0
@@ -278,11 +291,19 @@ function PlanningCore.plan!(
 		@maybe_timeit to "Index Sample Batch" index_sample_batch!(sample_finder, state, new_sample_indices)
 
 		_, best_cost = find_best_goal_node_cost(state, problem.goal)
-		connection_radius = planner.radius_computer(
+		if planner.use_graph_pruning
+			@maybe_timeit to "Graph Pruning" prune_informed_graph!(state, sample_finder, problem, T(best_cost), use_h)
+			@maybe_timeit to "Prune Edge Cache" prune_edge_cache!(edge_cache, state)
+			_, best_cost = find_best_goal_node_cost(state, problem.goal)
+		end
+
+		connection_radius = compute_radius(
+			planner.radius_computer,
 			planner.search_radius_factor,
 			planner.n_samples,
-			max(samples_generated, 1),
+			max(state.node_count + active_sample_count(state), 2),
 			N,
+			problem.workspace,
 		)
 		connection_radius = min(T(connection_radius), problem.bvp.constraints.b)
 
@@ -291,6 +312,7 @@ function PlanningCore.plan!(
 			sample_h,
 			state,
 			sample_finder,
+			edge_cache,
 			problem,
 			connection_radius,
 			use_h,
@@ -302,6 +324,7 @@ function PlanningCore.plan!(
 		vertex_queue = PriorityQueue{Int,T}()
 		edge_queue = PriorityQueue{BatchEdge,T}()
 		for node_idx in 1:state.node_count
+			state.node_active[node_idx] || continue
 			x = state.states[node_idx]
 			static_priority = state.costs[node_idx] + cost_to_go_lower_bound(problem.goal, x, use_h)
 			static_priority < best_cost || continue
@@ -331,7 +354,7 @@ function PlanningCore.plan!(
 					sample_finder,
 					node_h,
 					sample_h,
-					invalid_edges,
+					edge_cache,
 					sample_neighbor_buffer,
 					tree_neighbor_buffer,
 				)
@@ -340,6 +363,7 @@ function PlanningCore.plan!(
 				accepted_idx = @maybe_timeit to "Process Edge" process_edge!(
 					state,
 					sample_finder,
+					edge_cache,
 					planner,
 					edge,
 					problem,
@@ -352,7 +376,6 @@ function PlanningCore.plan!(
 					use_h,
 					node_h,
 					sample_h,
-					invalid_edges,
 				)
 
 				if accepted_idx != -1
@@ -408,34 +431,38 @@ function expand_vertex!(
 	sample_finder,
 	node_h::Vector{T},
 	sample_h::Vector{T},
-	invalid_edges::Set{Tuple{Int,Int,Bool}},
+	edge_cache::Dict{BatchEdge,CachedEdge{T}},
 	sample_neighbor_buffer::Vector{Int},
 	tree_neighbor_buffer::Vector{Int},
 ) where {T}
+	state.node_active[node_idx] || return nothing
 	x_parent = state.states[node_idx]
 	queued = 0
 
 	find_neighbors_in_range!(sample_neighbor_buffer, sample_finder, x_parent, connection_radius, state.samples)
 	for sample_idx in sample_neighbor_buffer
 		state.sample_active[sample_idx] || continue
-		(edgekey = (node_idx, sample_idx, false); edgekey in invalid_edges) && continue
+		edge = BatchEdge(node_idx, sample_idx, false)
+		edge_is_invalid(edge_cache, edge) && continue
 		x_target = state.samples[sample_idx]
 		edge_lb = edge_lower_bound(x_parent, x_target, use_h)
 		static_priority = state.costs[node_idx] + edge_lb + cost_to_go_lower_bound(problem.goal, x_target, use_h)
 		static_priority < best_cost || continue
 		adaptive_priority = state.costs[node_idx] + edge_lb +
 			reverse_value(state, problem, node_h, sample_h, x_target, false, sample_idx, use_h)
-		enqueue_best!(edge_queue, BatchEdge(node_idx, sample_idx, false), adaptive_priority)
+		enqueue_best!(edge_queue, edge, adaptive_priority)
 		queued += 1
 		max_neighbors > 0 && queued >= max_neighbors && return nothing
 	end
 
 	find_neighbors_in_range!(tree_neighbor_buffer, state.finder, x_parent, connection_radius, view(state.states, 1:state.node_count))
 	for target_idx in tree_neighbor_buffer
+		state.node_active[target_idx] || continue
 		target_idx == 1 && continue
 		target_idx == node_idx && continue
 		would_create_cycle(state.tree, target_idx, node_idx) && continue
-		(edgekey = (node_idx, target_idx, true); edgekey in invalid_edges) && continue
+		edge = BatchEdge(node_idx, target_idx, true)
+		edge_is_invalid(edge_cache, edge) && continue
 		x_target = state.states[target_idx]
 		edge_lb = edge_lower_bound(x_parent, x_target, use_h)
 		state.costs[node_idx] + edge_lb < state.costs[target_idx] || continue
@@ -443,7 +470,7 @@ function expand_vertex!(
 		static_priority < best_cost || continue
 		adaptive_priority = state.costs[node_idx] + edge_lb +
 			reverse_value(state, problem, node_h, sample_h, x_target, true, target_idx, use_h)
-		enqueue_best!(edge_queue, BatchEdge(node_idx, target_idx, true), adaptive_priority)
+		enqueue_best!(edge_queue, edge, adaptive_priority)
 		queued += 1
 		max_neighbors > 0 && queued >= max_neighbors && return nothing
 	end
@@ -454,6 +481,7 @@ end
 function process_edge!(
 	state,
 	sample_finder,
+	edge_cache::Dict{BatchEdge,CachedEdge{T}},
 	planner::AITStar,
 	edge::BatchEdge,
 	problem,
@@ -466,17 +494,17 @@ function process_edge!(
 	use_h::Bool,
 	node_h::Vector{T},
 	sample_h::Vector{T},
-	invalid_edges::Set{Tuple{Int,Int,Bool}},
 ) where {T}
 	parent_idx = edge.parent
-	edgekey = (edge.parent, edge.target, edge.target_is_tree)
-	edgekey in invalid_edges && return -1
+	state.node_active[parent_idx] || return -1
+	edge_is_invalid(edge_cache, edge) && return -1
 
 	x_parent = state.states[parent_idx]
 	x_target = edge.target_is_tree ? state.states[edge.target] : state.samples[edge.target]
 	target_current_cost = edge.target_is_tree ? state.costs[edge.target] : T(Inf)
 
 	if edge.target_is_tree
+		state.node_active[edge.target] || return -1
 		edge.target == parent_idx && return -1
 		would_create_cycle(state.tree, edge.target, parent_idx) && return -1
 	else
@@ -488,16 +516,28 @@ function process_edge!(
 	state.costs[parent_idx] + edge_lb < target_current_cost || return -1
 	state.costs[parent_idx] + edge_lb + h_target_static < best_cost || return -1
 
-	edge_cost = @maybe_timeit to "Steer: Cost Eval" problem.bvp(x_parent, x_target)
-	(problem.bvp.cost isa EuclideanLength || edge_cost <= planner.cost_steer_threshold) || return -1
+	cached_cost = cached_edge_cost(edge_cache, edge)
+	edge_cost = if cached_cost === nothing
+		computed_cost = @maybe_timeit to "Steer: Cost Eval" problem.bvp(x_parent, x_target)
+		if !(problem.bvp.cost isa EuclideanLength || computed_cost <= planner.cost_steer_threshold)
+			cache_invalid_edge!(edge_cache, edge)
+			return -1
+		end
+		computed_cost
+	else
+		cached_cost
+	end
 	new_cost = state.costs[parent_idx] + edge_cost
 	new_cost < target_current_cost || return -1
 	new_cost + h_target_static < best_cost || return -1
 
-	free = @maybe_timeit to "Collision Check" is_free_motion(problem.checker, x_parent, x_target)
-	if !free
-		push!(invalid_edges, edgekey)
-		return -1
+	if cached_cost === nothing
+		free = @maybe_timeit to "Collision Check" is_free_motion(problem.checker, x_parent, x_target)
+		if !free
+			cache_invalid_edge!(edge_cache, edge)
+			return -1
+		end
+		cache_valid_edge!(edge_cache, edge, edge_cost)
 	end
 
 	accepted_idx = if edge.target_is_tree

@@ -22,6 +22,8 @@ using ..TimingMacros
 export RRTStar, constant_radius_fn, shrinking_radius_fn, linear_decay_fn, exponential_decay_fn, RRTStarState
 
 # BIG TODO: OMPL-style RRT* focusing/tuning points that are also applicable here:
+# - Paper reference: https://arxiv.org/abs/1105.1186
+# - OMPL reference: https://ompl.kavrakilab.org/classompl_1_1geometric_1_1RRTstar.html
 # - Add true k-nearest rewiring. OMPL defaults to k-nearest; the current
 #   `max_neighbors` cap after a radius query is not equivalent.
 # - Add delayed collision checking when choosing parents: sort candidate parents

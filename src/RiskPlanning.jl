@@ -73,11 +73,11 @@ export is_probabilistically_feasible
 
 # Planners & Components
 using .RRTPlanner
-export RRTStar
+export RRTStar, constant_radius_fn, shrinking_radius_fn, linear_decay_fn, exponential_decay_fn
 using .BITPlanner
-export BITStar
+export BITStar, bit_constant_radius_fn, bit_rgg_radius_fn
 using .AITPlanner
-export AITStar
+export AITStar, ait_constant_radius_fn, ait_rgg_radius_fn
 using .NeighborFinders
 export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder, make_bucket_ntree_finder
 export BucketNTreeFinder, delete_from_finder!

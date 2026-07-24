@@ -2,6 +2,7 @@ module InformedSearchUtils
 
 using StaticArrays
 using LinearAlgebra
+using SpecialFunctions: gamma
 using ..CollisionChecking
 using ..PlanningCore
 using ..NeighborFinders
@@ -12,6 +13,8 @@ using ..SolutionUtils
 export BatchInformedSearchState, BatchEdge
 export make_batch_state, add_batch_node!, rewire_batch_node!, would_create_cycle
 export sample_batch!, make_sample_finder, index_sample_batch!, consume_sample!
+export bit_ait_rgg_radius_fn, compute_radius, active_sample_count, prune_informed_graph!
+export CachedEdge, edge_is_invalid, cached_edge_cost, cache_valid_edge!, cache_invalid_edge!, prune_edge_cache!
 export edge_lower_bound, cost_to_go_lower_bound, use_euclidean_heuristic
 export record_first_solution!
 
@@ -21,6 +24,7 @@ mutable struct BatchInformedSearchState{N,T,F<:NeighborFinder{N,T}}
 	costs::Vector{T}
 	finder::F
 	node_count::Int
+	node_active::Vector{Bool}
 	samples::Vector{SVector{N,T}}
 	sample_active::Vector{Bool}
 end
@@ -40,6 +44,8 @@ function make_batch_state(
 	states[1] = problem.start
 	costs = Vector{T}(undef, max_nodes)
 	costs[1] = zero(T)
+	node_active = fill(false, max_nodes)
+	node_active[1] = true
 	tree = PlanningTree(max_nodes)
 	finder = finder_factory(view(states, 1:1), problem.workspace)
 	state = BatchInformedSearchState(
@@ -48,6 +54,7 @@ function make_batch_state(
 		costs,
 		finder,
 		1,
+		node_active,
 		SVector{N,T}[],
 		Bool[],
 	)
@@ -59,8 +66,131 @@ function add_batch_node!(state::BatchInformedSearchState, new_state, parent_idx:
 	state.node_count = state.tree.node_count
 	state.states[new_idx] = new_state
 	state.costs[new_idx] = cost_to_come
+	state.node_active[new_idx] = true
 	state.finder = update_finder!(state.finder, new_state, new_idx, state.states)
 	return new_idx
+end
+
+struct CachedEdge{T}
+	status::UInt8
+	cost::T
+end
+
+const EDGE_VALID = UInt8(1)
+const EDGE_INVALID = UInt8(2)
+
+@inline function edge_is_invalid(edge_cache::Dict{BatchEdge,CachedEdge{T}}, edge::BatchEdge) where {T}
+	entry = get(edge_cache, edge, nothing)
+	return entry !== nothing && entry.status == EDGE_INVALID
+end
+
+@inline function cached_edge_cost(edge_cache::Dict{BatchEdge,CachedEdge{T}}, edge::BatchEdge) where {T}
+	entry = get(edge_cache, edge, nothing)
+	entry === nothing && return nothing
+	entry.status == EDGE_VALID || return nothing
+	return entry.cost
+end
+
+@inline function cache_valid_edge!(edge_cache::Dict{BatchEdge,CachedEdge{T}}, edge::BatchEdge, cost::T) where {T}
+	edge_cache[edge] = CachedEdge{T}(EDGE_VALID, cost)
+	return nothing
+end
+
+@inline function cache_invalid_edge!(edge_cache::Dict{BatchEdge,CachedEdge{T}}, edge::BatchEdge) where {T}
+	edge_cache[edge] = CachedEdge{T}(EDGE_INVALID, T(Inf))
+	return nothing
+end
+
+function prune_edge_cache!(edge_cache::Dict{BatchEdge,CachedEdge{T}}, state::BatchInformedSearchState) where {T}
+	for edge in collect(keys(edge_cache))
+		parent_active = 1 <= edge.parent <= state.node_count && state.node_active[edge.parent]
+		target_active = if edge.target_is_tree
+			1 <= edge.target <= state.node_count && state.node_active[edge.target]
+		else
+			1 <= edge.target <= length(state.sample_active) && state.sample_active[edge.target]
+		end
+		(parent_active && target_active) || delete!(edge_cache, edge)
+	end
+	return nothing
+end
+
+@inline unit_ball_measure(dim::Int) = pi^(dim / 2) / gamma(dim / 2 + 1)
+@inline workspace_measure(workspace) = prod(workspace.hi - workspace.lo)
+
+"""
+	bit_ait_rgg_radius_fn(eta, n_total, n_current, dim, measure)
+
+Radius-disc random-geometric-graph schedule used by BIT*/AIT* theory. See:
+BIT*: https://arxiv.org/abs/1405.5848
+AIT*: https://arxiv.org/abs/2002.06599
+"""
+function bit_ait_rgg_radius_fn(eta, n_total, n_current, dim, measure)
+	T = typeof(float(eta))
+	q = max(n_current, 2)
+	zeta = unit_ball_measure(dim)
+	return T(eta) * T(2) * (one(T) + one(T) / T(dim))^(one(T) / T(dim)) *
+		(T(measure) / T(zeta))^(one(T) / T(dim)) * (log(T(q)) / T(q))^(one(T) / T(dim))
+end
+
+function compute_radius(radius_computer, eta, n_total::Int, n_current::Int, dim::Int, workspace)
+	measure = workspace_measure(workspace)
+	if applicable(radius_computer, eta, n_total, n_current, dim, measure)
+		return radius_computer(eta, n_total, n_current, dim, measure)
+	end
+	return radius_computer(eta, n_total, n_current, dim)
+end
+
+active_sample_count(state::BatchInformedSearchState) = count(identity, state.sample_active)
+
+function mark_ancestors_to_keep!(keep::Vector{Bool}, tree::PlanningTree, node_idx::Int)
+	curr = node_idx
+	while curr != 0
+		keep[curr] = true
+		curr = tree_get_parent(tree, curr)
+	end
+	return nothing
+end
+
+function prune_informed_graph!(
+	state::BatchInformedSearchState,
+	sample_finder,
+	problem::PlanningProblem,
+	best_cost::T,
+	use_h::Bool,
+) where {T}
+	isfinite(best_cost) || return (nodes_pruned = 0, samples_pruned = 0)
+
+	keep_nodes = fill(false, state.node_count)
+	best_goal_idx, _ = find_best_goal_node_cost(state, problem.goal)
+	best_goal_idx != -1 && mark_ancestors_to_keep!(keep_nodes, state.tree, best_goal_idx)
+
+	for node_idx in 1:state.node_count
+		state.node_active[node_idx] || continue
+		x = state.states[node_idx]
+		lower_bound = state.costs[node_idx] + cost_to_go_lower_bound(problem.goal, x, use_h)
+		lower_bound < best_cost && mark_ancestors_to_keep!(keep_nodes, state.tree, node_idx)
+	end
+
+	nodes_pruned = 0
+	for node_idx in 1:state.node_count
+		if state.node_active[node_idx] && !keep_nodes[node_idx]
+			state.node_active[node_idx] = false
+			nodes_pruned += 1
+		end
+	end
+
+	samples_pruned = 0
+	for sample_idx in eachindex(state.samples)
+		state.sample_active[sample_idx] || continue
+		x = state.samples[sample_idx]
+		lower_bound = edge_lower_bound(problem.start, x, use_h) + cost_to_go_lower_bound(problem.goal, x, use_h)
+		if lower_bound >= best_cost
+			consume_sample!(sample_finder, state, sample_idx)
+			samples_pruned += 1
+		end
+	end
+
+	return (nodes_pruned = nodes_pruned, samples_pruned = samples_pruned)
 end
 
 function would_create_cycle(tree::PlanningTree, node_idx::Int, new_parent_idx::Int)
