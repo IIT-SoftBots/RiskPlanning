@@ -9,7 +9,8 @@ println("Starting tests")
 ti = time()
 
 @testset "RiskPlanning tests" begin
-    @test 1 == 1
+	@test 1 == 1
+	include("bucket_ntree_finder.jl")
 end
 
 ti = time() - ti

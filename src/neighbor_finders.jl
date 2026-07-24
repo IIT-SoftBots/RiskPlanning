@@ -7,9 +7,9 @@ using NearestNeighbors
 using RegionTrees
 using LinearAlgebra
 
-export NeighborFinder, KDTreeFinder, BruteTreeFinder, NTreeFinder
-export update_finder!, find_neighbors_in_range!, find_nearest_neighbor
-export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder
+export NeighborFinder, KDTreeFinder, BruteTreeFinder, NTreeFinder, BucketNTreeFinder
+export update_finder!, delete_from_finder!, find_neighbors_in_range!, find_nearest_neighbor
+export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder, make_bucket_ntree_finder
 export rand_dispersed_state
 export EdgeCostCache, reset!, hascost, cost, setcost!, ensure_capacity!
 
@@ -59,9 +59,33 @@ It supports efficient incremental updates, making it suitable for planners that 
 nodes one by one without rebuilding the entire structure.
 """
 struct NTreeFinder{N,T,L} <: NeighborFinder{N,T}
-    tree::Cell{Int, N, T, L} # Stores the index of the state
+	tree::Cell{Int, N, T, L} # Stores the index of the state
 end
 NTreeFinder(tree::Cell{I,N,T,L}) where {I<:Integer,N,T,L} = NTreeFinder{N,T,L}(tree)
+
+"""
+    BucketNTreeFinder(workspace; bucket_capacity=16, max_depth=64)
+
+A RegionTrees-backed N-tree whose leaves store buckets of stable integer ids.
+This avoids the one-point-per-leaf split policy of `NTreeFinder` and supports
+distinct ids at identical coordinates plus deletion for dynamic active sets.
+
+Allocation behavior:
+- Warmed nearest and radius queries are intended to be allocation-free when the
+  caller-provided result buffer has sufficient capacity.
+- Insertion into an existing leaf bucket is allocation-free while that bucket has
+  spare capacity.
+- Splitting a leaf still allocates because RegionTrees represents each child as
+  a mutable heap-allocated `Cell`, and this implementation also creates one
+  bucket vector per child. The purpose of bucketed leaves is therefore not to
+  eliminate RegionTrees split allocations, but to make splits much less frequent
+  than the original one-point-per-leaf `NTreeFinder` policy.
+"""
+struct BucketNTreeFinder{N,T,L} <: NeighborFinder{N,T}
+	tree::Cell{Vector{Int}, N, T, L}
+	bucket_capacity::Int
+	max_depth::Int
+end
 
 # --- Finder Factory Functions ---
 
@@ -95,7 +119,40 @@ function make_ntree_finder(states::AbstractVector{SVector{N,T}}, workspace::Axis
     for (i, state) in enumerate(states)
         update_finder!(finder, state, i, states)
     end
-    return finder
+	return finder
+end
+
+"""
+    make_bucket_ntree_finder(states, workspace; bucket_capacity=16, max_depth=64)
+
+Create a bucketed, deletion-capable N-tree finder. The returned finder uses
+the same planner-facing nearest/radius API as the other finders, while storing
+stable external ids in each leaf bucket.
+
+`bucket_capacity` controls the main allocation/performance tradeoff. Larger
+buckets reduce RegionTrees `split!` calls and therefore reduce child-`Cell`
+allocation, at the cost of scanning more ids inside each visited leaf. In low
+dimensions, small buckets such as 8 or 16 are usually a good starting point.
+
+`max_depth` prevents pathological subdivision for nearly identical points. If a
+leaf reaches this depth, further points remain in the bucket even when capacity
+is exceeded. Exact duplicate coordinates also remain together because no amount
+of spatial subdivision can separate them.
+"""
+function make_bucket_ntree_finder(
+	states::AbstractVector{SVector{N,T}},
+	workspace::AxisAlignedBox{N,T};
+	bucket_capacity::Int=16,
+	max_depth::Int=64,
+) where {N,T}
+	bucket_capacity > 0 || throw(ArgumentError("bucket_capacity must be positive"))
+	max_depth >= 0 || throw(ArgumentError("max_depth must be non-negative"))
+	root_cell = Cell(workspace.lo, workspace.hi .- workspace.lo, Int[])
+	finder = BucketNTreeFinder(root_cell, bucket_capacity, max_depth)
+	for (i, state) in enumerate(states)
+		update_finder!(finder, state, i, states)
+	end
+	return finder
 end
 
 # --- Unified API for Planners ---
@@ -108,6 +165,14 @@ Updates the finder with a new state.
 - For `NTreeFinder`, this mutates the tree in-place and returns the same finder.
 """
 function update_finder! end # Forward declaration
+
+"""
+    delete_from_finder!(finder, state, idx, all_states) -> Bool
+
+Remove `idx` from a dynamic finder. Returns `true` when the id was present.
+Finders without deletion support should not implement this method.
+"""
+function delete_from_finder! end # Forward declaration
 
 # Here we have to reconstruct the three
 function update_finder!(finder::KDTreeFinder, new_state, new_idx, all_states)
@@ -138,7 +203,85 @@ function update_finder!(finder::NTreeFinder{N,T,L},
         leaf = findleaf(leaf, new_state) # Find new leaf for current point
     end
     leaf.data = new_idx # Store the new point's index
-    return finder # Return the mutated finder
+	return finder # Return the mutated finder
+end
+
+_empty_child_bucket_data(::Any, ::Any) = Int[]
+
+@inline function _cell_depth(cell::Cell)
+	depth = 0
+	while parent(cell) !== nothing
+		depth += 1
+		cell = parent(cell)
+	end
+	return depth
+end
+
+@inline function _in_boundary(point::SVector{N,T}, boundary::RegionTrees.HyperRectangle{N,T}) where {N,T}
+	@inbounds for i in 1:N
+		lo = boundary.origin[i]
+		hi = lo + boundary.widths[i]
+		(lo <= point[i] <= hi) || return false
+	end
+	return true
+end
+
+@inline function _bucket_can_split(
+	finder::BucketNTreeFinder,
+	leaf::Cell{Vector{Int}},
+	new_state::SVector,
+	all_states::AbstractVector,
+)
+	_cell_depth(leaf) < finder.max_depth || return false
+	# Exact duplicates cannot be separated by additional subdivision.
+	for idx in leaf.data
+		@inbounds all_states[idx] == new_state || return true
+	end
+	return false
+end
+
+function update_finder!(
+	finder::BucketNTreeFinder{N,T,L},
+	new_state::SVector{N,T},
+	new_idx::Int,
+	all_states::AbstractVector{SVector{N,T}},
+) where {N,T,L}
+	_in_boundary(new_state, finder.tree.boundary) || throw(ArgumentError("state is outside finder workspace"))
+	leaf = findleaf(finder.tree, new_state)
+
+	# Splitting allocates RegionTrees child Cells plus child bucket vectors. Keep
+	# it rare by splitting only when a bucket is full and subdivision can actually
+	# separate at least one existing point from the new point.
+	while length(leaf.data) >= finder.bucket_capacity && _bucket_can_split(finder, leaf, new_state, all_states)
+		old_ids = leaf.data
+		leaf.data = Int[]
+		split!(leaf, _empty_child_bucket_data)
+		for old_idx in old_ids
+			@inbounds old_state = all_states[old_idx]
+			push!(findleaf(leaf, old_state).data, old_idx)
+		end
+		leaf = findleaf(leaf, new_state)
+	end
+
+	for idx in leaf.data
+		idx == new_idx && return finder
+	end
+	push!(leaf.data, new_idx)
+	return finder
+end
+
+function delete_from_finder!(
+	finder::BucketNTreeFinder{N,T,L},
+	state::SVector{N,T},
+	idx::Int,
+	all_states::AbstractVector{SVector{N,T}},
+) where {N,T,L}
+	_in_boundary(state, finder.tree.boundary) || return false
+	leaf = findleaf(finder.tree, state)
+	pos = findfirst(==(idx), leaf.data)
+	pos === nothing && return false
+	deleteat!(leaf.data, pos)
+	return true
 end
 
 """
@@ -157,7 +300,13 @@ end
 function find_nearest_neighbor(finder::NTreeFinder{N,T}, state::SVector{N,T}, all_states::AbstractVector) where {N,T}
     isleaf(finder.tree) && finder.tree.data == 0 && return -1, typemax(T)
     best_idx, min_dist_sq = _find_nearest_recursive(finder.tree, state, all_states, -1, typemax(T))
-    return best_idx, sqrt(min_dist_sq)
+	return best_idx, sqrt(min_dist_sq)
+end
+
+function find_nearest_neighbor(finder::BucketNTreeFinder{N,T}, state::SVector{N,T}, all_states::AbstractVector) where {N,T}
+	best_idx, min_dist_sq = _find_nearest_bucket_recursive(finder.tree, state, all_states, -1, typemax(T))
+	best_idx == -1 && return -1, typemax(T)
+	return best_idx, sqrt(min_dist_sq)
 end
 
 # This one is called a lot, we should understand why
@@ -202,7 +351,41 @@ function find_neighbors_in_range!(results::Vector{Int}, finder::NTreeFinder{N,T}
     # Start recursion from the root
     _query_recursive!(finder.tree, state, r_sq, query_ball, results, all_states)
     
-    return
+	return
+end
+
+function find_neighbors_in_range!(results::Vector{Int}, finder::BucketNTreeFinder{N,T}, state::SVector{N,T}, radius::Real, all_states::AbstractVector) where {N,T}
+	empty!(results)
+	r_sq = T(radius)^2
+	query_ball = Ball(state, T(radius))
+	_query_bucket_recursive!(finder.tree, state, r_sq, query_ball, results, all_states)
+	return
+end
+
+function _query_bucket_recursive!(
+	cell::Cell{Vector{Int}, N, T, L},
+	state::SVector{N, T},
+	r_sq::T,
+	query_ball::Ball{N, T},
+	results::Vector{Int},
+	all_states::AbstractVector{SVector{N, T}},
+) where {N, T, L}
+	intersects(query_ball, cell.boundary) || return
+
+	if isleaf(cell)
+		for idx in cell.data
+			@inbounds begin
+				v = all_states[idx] - state
+				dist_sq::T = sum(abs2, v)
+			end
+			dist_sq <= r_sq && push!(results, idx)
+		end
+	else
+		for child in children(cell)
+			_query_bucket_recursive!(child, state, r_sq, query_ball, results, all_states)
+		end
+	end
+	return
 end
 
 function _query_recursive!(cell::Cell{Int, N, T, L},
@@ -322,8 +505,37 @@ the returned tuple on the stack across recursive calls.
 
     for child in children(cell)
         best_idx, min_dist_sq = _find_nearest_recursive(child, query_point, all_states, best_idx, min_dist_sq)
-    end
-    return best_idx, min_dist_sq
+	end
+	return best_idx, min_dist_sq
+end
+
+@inline function _find_nearest_bucket_recursive(
+	cell::Cell{Vector{Int},N,T,L},
+	query_point::SVector{N,T},
+	all_states,
+	best_idx::Int,
+	min_dist_sq::T,
+) where {N,T,L}
+	if isleaf(cell)
+		for idx in cell.data
+			@inbounds begin
+				v = all_states[idx] - query_point
+				dist_sq = sum(abs2, v)
+			end
+			if dist_sq < min_dist_sq || (dist_sq == min_dist_sq && (best_idx == -1 || idx < best_idx))
+				min_dist_sq = dist_sq
+				best_idx = idx
+			end
+		end
+		return best_idx, min_dist_sq
+	end
+
+	_dist_sq_to_box(query_point, cell.boundary) > min_dist_sq && return best_idx, min_dist_sq
+
+	for child in children(cell)
+		best_idx, min_dist_sq = _find_nearest_bucket_recursive(child, query_point, all_states, best_idx, min_dist_sq)
+	end
+	return best_idx, min_dist_sq
 end
 
 # Dense (array-backed) cache for edge costs keyed by node index (Int)
