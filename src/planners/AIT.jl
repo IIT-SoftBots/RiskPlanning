@@ -22,9 +22,6 @@ ait_rgg_radius_fn = bit_ait_rgg_radius_fn
 # vanilla implementation:
 # - Paper reference: https://arxiv.org/abs/2002.06599
 # - OMPL reference: https://ompl.kavrakilab.org/classompl_1_1geometric_1_1AITstar.html
-# - Replace the full per-batch reverse Dijkstra pass with LPA*-style incremental
-#   reverse repair, including reverse-branch invalidation after collision failures.
-# - Use the persistent edge cache to repair only the affected reverse-search branch.
 # - Add true k-nearest mode. OMPL defaults to k-nearest; this implementation uses
 #   the existing radius-disc connection model for parity with the current RRT*/BIT*.
 # - Add graph pruning thresholds, sample recycling/drop policies, pruned-measure
@@ -79,7 +76,7 @@ function AITStar(;
 	use_heuristic = true,
 	informed_sampling = true,
 	use_graph_pruning = true,
-	reverse_search_expansions = -1,
+	reverse_search_expansions = 32,
 	convergence_log_frequency = -1,
 )
 	return AITStar(
@@ -120,119 +117,12 @@ end
 @inline vertex_state(state, key::AITVertexKey) = key[1] ? state.states[key[2]] : state.samples[key[2]]
 
 @inline function vertex_active(state, key::AITVertexKey)
-	return key[1] ? (1 <= key[2] <= state.node_count && state.node_active[key[2]]) : state.sample_active[key[2]]
+	return key[1] ?
+		(1 <= key[2] <= state.node_count && state.node_active[key[2]]) :
+		(1 <= key[2] <= length(state.sample_active) && state.sample_active[key[2]])
 end
 
-@inline function reverse_value(
-	state,
-	problem,
-	node_h::Vector{T},
-	sample_h::Vector{T},
-	x,
-	is_tree::Bool,
-	idx::Int,
-	use_h::Bool,
-) where {T}
-	h = is_tree ? node_h[idx] : sample_h[idx]
-	return isfinite(h) ? h : cost_to_go_lower_bound(problem.goal, x, use_h)
-end
-
-function set_reverse_value!(
-	node_h::Vector{T},
-	sample_h::Vector{T},
-	pq::PriorityQueue{AITVertexKey,T},
-	key::AITVertexKey,
-	new_cost::T,
-) where {T}
-	if key[1]
-		new_cost < node_h[key[2]] || return nothing
-		node_h[key[2]] = new_cost
-	else
-		new_cost < sample_h[key[2]] || return nothing
-		sample_h[key[2]] = new_cost
-	end
-	enqueue_best!(pq, key, new_cost)
-	return nothing
-end
-
-function compute_reverse_heuristics!(
-	node_h::Vector{T},
-	sample_h::Vector{T},
-	state,
-	sample_finder,
-	edge_cache::Dict{BatchEdge,CachedEdge{T}},
-	problem,
-	connection_radius::T,
-	use_h::Bool,
-	tree_neighbor_buffer::Vector{Int},
-	sample_neighbor_buffer::Vector{Int},
-	max_expansions::Int,
-) where {T}
-	fill!(view(node_h, 1:state.node_count), T(Inf))
-	resize!(sample_h, length(state.samples))
-	fill!(sample_h, T(Inf))
-
-	pq = PriorityQueue{AITVertexKey,T}()
-	for node_idx in 1:state.node_count
-		if state.node_active[node_idx] && state.states[node_idx] in problem.goal
-			set_reverse_value!(node_h, sample_h, pq, (true, node_idx), zero(T))
-		end
-	end
-	for sample_idx in eachindex(state.samples)
-		if state.sample_active[sample_idx] && state.samples[sample_idx] in problem.goal
-			set_reverse_value!(node_h, sample_h, pq, (false, sample_idx), zero(T))
-		end
-	end
-
-	expansions = 0
-	while !isempty(pq)
-		max_expansions > 0 && expansions >= max_expansions && break
-		key = dequeue!(pq)
-		vertex_active(state, key) || continue
-		expansions += 1
-
-		x = vertex_state(state, key)
-		current_h = key[1] ? node_h[key[2]] : sample_h[key[2]]
-
-		find_neighbors_in_range!(
-			tree_neighbor_buffer,
-			state.finder,
-			x,
-			connection_radius,
-			view(state.states, 1:state.node_count),
-		)
-		for node_idx in tree_neighbor_buffer
-			state.node_active[node_idx] || continue
-			key[1] && node_idx == key[2] && continue
-			reverse_edge = BatchEdge(node_idx, key[2], key[1])
-			edge_is_invalid(edge_cache, reverse_edge) && continue
-			x_neighbor = state.states[node_idx]
-			new_h = current_h + edge_lower_bound(x_neighbor, x, use_h)
-			set_reverse_value!(node_h, sample_h, pq, (true, node_idx), new_h)
-		end
-
-		find_neighbors_in_range!(
-			sample_neighbor_buffer,
-			sample_finder,
-			x,
-			connection_radius,
-			state.samples,
-		)
-		for sample_idx in sample_neighbor_buffer
-			state.sample_active[sample_idx] || continue
-			!key[1] && sample_idx == key[2] && continue
-			if key[1]
-				reverse_edge = BatchEdge(key[2], sample_idx, false)
-				edge_is_invalid(edge_cache, reverse_edge) && continue
-			end
-			x_neighbor = state.samples[sample_idx]
-			new_h = current_h + edge_lower_bound(x_neighbor, x, use_h)
-			set_reverse_value!(node_h, sample_h, pq, (false, sample_idx), new_h)
-		end
-	end
-
-	return nothing
-end
+include("informed_search_utils/ait_reverse_search.jl")
 
 function PlanningCore.plan!(
 	planner::AITStar,
@@ -261,8 +151,8 @@ function PlanningCore.plan!(
 	sizehint!(qbuf, 256)
 	sizehint!(sample_neighbor_buffer, 256)
 	sizehint!(tree_neighbor_buffer, 256)
-	node_h = fill(T(Inf), max_nodes)
-	sample_h = T[]
+	reverse_state = AITReverseState(T, max_nodes)
+	reverse_buffers = AITReverseBuffers()
 	edge_cache = Dict{BatchEdge,CachedEdge{T}}()
 
 	final_status = :failed
@@ -307,17 +197,15 @@ function PlanningCore.plan!(
 		)
 		connection_radius = min(T(connection_radius), problem.bvp.constraints.b)
 
-		@maybe_timeit to "Reverse Search" compute_reverse_heuristics!(
-			node_h,
-			sample_h,
+		@maybe_timeit to "Reverse Search" refresh_reverse_search!(
+			reverse_state,
 			state,
 			sample_finder,
 			edge_cache,
 			problem,
 			connection_radius,
 			use_h,
-			tree_neighbor_buffer,
-			sample_neighbor_buffer,
+			reverse_buffers,
 			planner.reverse_search_expansions,
 		)
 
@@ -328,7 +216,7 @@ function PlanningCore.plan!(
 			x = state.states[node_idx]
 			static_priority = state.costs[node_idx] + cost_to_go_lower_bound(problem.goal, x, use_h)
 			static_priority < best_cost || continue
-			adaptive_priority = state.costs[node_idx] + reverse_value(state, problem, node_h, sample_h, x, true, node_idx, use_h)
+			adaptive_priority = state.costs[node_idx] + reverse_estimate(reverse_state, state, problem, (true, node_idx), use_h)
 			enqueue!(vertex_queue, node_idx => adaptive_priority)
 		end
 
@@ -352,8 +240,7 @@ function PlanningCore.plan!(
 					planner.max_neighbors,
 					use_h,
 					sample_finder,
-					node_h,
-					sample_h,
+					reverse_state,
 					edge_cache,
 					sample_neighbor_buffer,
 					tree_neighbor_buffer,
@@ -374,8 +261,9 @@ function PlanningCore.plan!(
 					qbuf,
 					to,
 					use_h,
-					node_h,
-					sample_h,
+					reverse_state,
+					connection_radius,
+					reverse_buffers,
 				)
 
 				if accepted_idx != -1
@@ -384,7 +272,7 @@ function PlanningCore.plan!(
 					static_priority = state.costs[accepted_idx] + cost_to_go_lower_bound(problem.goal, x, use_h)
 					if static_priority < best_cost
 						adaptive_priority = state.costs[accepted_idx] +
-							reverse_value(state, problem, node_h, sample_h, x, true, accepted_idx, use_h)
+							reverse_estimate(reverse_state, state, problem, (true, accepted_idx), use_h)
 						enqueue_best!(vertex_queue, accepted_idx, adaptive_priority)
 					end
 					if planner.convergence_log_frequency > 0 && isfinite(best_cost)
@@ -429,8 +317,7 @@ function expand_vertex!(
 	max_neighbors::Int,
 	use_h::Bool,
 	sample_finder,
-	node_h::Vector{T},
-	sample_h::Vector{T},
+	reverse_state::AITReverseState{T},
 	edge_cache::Dict{BatchEdge,CachedEdge{T}},
 	sample_neighbor_buffer::Vector{Int},
 	tree_neighbor_buffer::Vector{Int},
@@ -449,7 +336,7 @@ function expand_vertex!(
 		static_priority = state.costs[node_idx] + edge_lb + cost_to_go_lower_bound(problem.goal, x_target, use_h)
 		static_priority < best_cost || continue
 		adaptive_priority = state.costs[node_idx] + edge_lb +
-			reverse_value(state, problem, node_h, sample_h, x_target, false, sample_idx, use_h)
+			reverse_estimate(reverse_state, state, problem, (false, sample_idx), use_h)
 		enqueue_best!(edge_queue, edge, adaptive_priority)
 		queued += 1
 		max_neighbors > 0 && queued >= max_neighbors && return nothing
@@ -469,7 +356,7 @@ function expand_vertex!(
 		static_priority = state.costs[node_idx] + edge_lb + cost_to_go_lower_bound(problem.goal, x_target, use_h)
 		static_priority < best_cost || continue
 		adaptive_priority = state.costs[node_idx] + edge_lb +
-			reverse_value(state, problem, node_h, sample_h, x_target, true, target_idx, use_h)
+			reverse_estimate(reverse_state, state, problem, (true, target_idx), use_h)
 		enqueue_best!(edge_queue, edge, adaptive_priority)
 		queued += 1
 		max_neighbors > 0 && queued >= max_neighbors && return nothing
@@ -492,8 +379,9 @@ function process_edge!(
 	qbuf::Vector{Int},
 	to::Union{Nothing,TimerOutput},
 	use_h::Bool,
-	node_h::Vector{T},
-	sample_h::Vector{T},
+	reverse_state::AITReverseState{T},
+	connection_radius::T,
+	reverse_buffers::AITReverseBuffers,
 ) where {T}
 	parent_idx = edge.parent
 	state.node_active[parent_idx] || return -1
@@ -520,7 +408,18 @@ function process_edge!(
 	edge_cost = if cached_cost === nothing
 		computed_cost = @maybe_timeit to "Steer: Cost Eval" problem.bvp(x_parent, x_target)
 		if !(problem.bvp.cost isa EuclideanLength || computed_cost <= planner.cost_steer_threshold)
-			cache_invalid_edge!(edge_cache, edge)
+			invalidate_reverse_edge!(
+				reverse_state,
+				state,
+				sample_finder,
+				edge_cache,
+				edge,
+				problem,
+				connection_radius,
+				use_h,
+				reverse_buffers,
+				planner.reverse_search_expansions,
+			)
 			return -1
 		end
 		computed_cost
@@ -534,7 +433,18 @@ function process_edge!(
 	if cached_cost === nothing
 		free = @maybe_timeit to "Collision Check" is_free_motion(problem.checker, x_parent, x_target)
 		if !free
-			cache_invalid_edge!(edge_cache, edge)
+			invalidate_reverse_edge!(
+				reverse_state,
+				state,
+				sample_finder,
+				edge_cache,
+				edge,
+				problem,
+				connection_radius,
+				use_h,
+				reverse_buffers,
+				planner.reverse_search_expansions,
+			)
 			return -1
 		end
 		cache_valid_edge!(edge_cache, edge, edge_cost)
@@ -544,10 +454,32 @@ function process_edge!(
 		rewire_batch_node!(state, edge.target, parent_idx, new_cost, planner.propagate_cost, qbuf)
 		edge.target
 	else
-		sample_reverse_h = sample_h[edge.target]
+		sample_idx = edge.target
 		consume_sample!(sample_finder, state, edge.target)
 		new_idx = add_batch_node!(state, x_target, parent_idx, new_cost)
-		node_h[new_idx] = sample_reverse_h
+		transfer_sample_reverse_state!(reverse_state, sample_idx, new_idx)
+		update_reverse_vertex!(
+			reverse_state,
+			(true, new_idx),
+			state,
+			sample_finder,
+			edge_cache,
+			problem,
+			connection_radius,
+			use_h,
+			reverse_buffers,
+		)
+		repair_reverse_search!(
+			reverse_state,
+			state,
+			sample_finder,
+			edge_cache,
+			problem,
+			connection_radius,
+			use_h,
+			reverse_buffers,
+			planner.reverse_search_expansions,
+		)
 		on_node_added!(planner.sampler, new_idx, parent_idx, state, problem)
 		new_idx
 	end
