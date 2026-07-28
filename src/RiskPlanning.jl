@@ -32,6 +32,7 @@ include("planners/AIT.jl")
 
 # --- 4. High-Level Utilities: Tools for running experiments and analyzing results ---
 include("scenarios.jl")
+include("mujoco.jl")
 include("simulationutils.jl")
 include("plotting.jl")
 include("plottingutils.jl")
@@ -95,6 +96,9 @@ export NominalDiskSpec, NominalBoxSpec, UncertainDiskSpec, UncertainBoxSpec, Sce
 export load_scenario_spec, build_planning_problem, inflate_obstacle
 export decompose_shape, decompose_composite, build_lshape_boxes, get_lshape_decomposition_scenario
 export decorate_borders
+using .Mujoco
+export MujocoExperimentBundle, H3Realization, sample_h3_realizations, build_mujoco_experiment_bundle
+export mujoco_experiment_bundle_dict, write_mujoco_experiment_bundle
 using .Simulation
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
 export mc_simulation_composite_h2, mc_simulation_composite_h3, run_composite_mc_validation
