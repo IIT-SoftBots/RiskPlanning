@@ -12,7 +12,9 @@ using Profile
 #problem = generate_local_minimum_scenario(mode = HybridMode(0.3, 1e-2), dist_type=:cauchy)
 #problem = generate_funnel_trap_scenario(mode=HybridMode(0.4, 1e-7))
 #problem = generate_complex_scenario(workspace = AxisAlignedBox(SVector(0.0, 0.0, 0.0), SVector(10.0, 10.0, 10.0)), mode = HybridMode(0.4, 0.000001), n_unc=20, n_boxes = 28, n_balls = 15)
-problem = get_paper_scenario(mode = EuclideanMode(0.3))#, dist_type = :cauchy)
+problem = get_paper_scenario(mode = RDMode(0.3))#, dist_type = :cauchy)
+#problem = get_paper_scenario(mode = HybridMode(0.3,1e-8))#, dist_type = :cauchy)
+#problem = get_paper_scenario(mode = EuclideanMode(0.3))#, dist_type = :cauchy)
 #problem = decorate_borders(get_paper_scenario(mode = RDMode(0.3)))#, dist_type = :cauchy)
 #problem = get_simple_3d_scenario(mode = HybridMode(1.0, 0.00000001))#, dist_type=:cauchy)
 #problem, decomposed = get_lshape_decomposition_scenario(mode = HybridMode(0.3, 0.0000000001), ball_radius = 0.02)
@@ -36,26 +38,30 @@ planner = RRTStar(
     max_time = 10.0
 )
 =#
-planner = AITStar(
-    n_samples = 5000,
-    batch_size = 250,
+planner = RRTStar(
+    n_samples = 10000,
+    #batch_size = 250,
     search_radius_factor = 0.5,
-    sampler = UniformSampler(goal_bias = 0.001),
+    cost_steer_threshold = 0.2,
+    sampler = UniformSampler(goal_bias = 0.000),
     max_neighbors = -1,
     max_time = 10.0,
+    #include_goal_sample = false,
     convergence_log_frequency = -1,
 )
 
 #problem_cc = make_cc_problem(problem, 0.1)
 ##
 # --- 3. Run the Planner ---
-solution = plan!(planner, problem, instrument=true);
+solution = plan!(planner, problem, instrument=false);
 #, RiskPlanning.make_brute_tree_finder)
 ##
 # --- 4 & 5. Process, Save, and Visualize ---
 validation_cost_func = problem.bvp.cost
 @info "Flag: $(solution.status). Cost: $(solution.cost). Planning time: $(solution.planning_time)s"
+@info "First Time Solution. Cost: $(solution.first_solution_info.cost). Planning time: $(solution.first_solution_info.time_found)s"
 
+##
 summarize_solution(solution, problem, planner)
 ##
 
@@ -67,7 +73,7 @@ summarize_solution(solution, problem, planner)
 # 
 ##
 @info "Generating plot..."
-fig = plot_solution(problem, solution, graph_edge_alpha=1.0, fontsize=45)
+fig = plot_solution(problem, solution, graph_edge_alpha=1.0, fontsize=45, show_graph=true)
 
 if false
     CairoMakie.activate!()

@@ -203,6 +203,7 @@ function PlanningCore.plan!(
     euclidean_search_radius = planner.search_radius_factor
 
     convergence_history = Tuple{Int, Float64, T}[]
+    samples_generated = 0
 
     # --- Pre-allocate a buffer for neighbor searches ---
     # This vector will be reused in every iteration, regardless of the finder type.
@@ -220,6 +221,7 @@ function PlanningCore.plan!(
             final_status = :timed_out_graceful
             break
         end
+        samples_generated = i
 
         euclidean_search_radius = planner.radius_computer(planner.search_radius_factor, planner.n_samples, i, N)
 
@@ -303,7 +305,7 @@ function PlanningCore.plan!(
             _, current_best_cost = find_best_goal_node_cost(state, problem.goal)
 
             # Log only if a solution exists and it's better than the last logged cost
-            if isfinite(current_best_cost) && (isempty(convergence_history) || current_best_cost < convergence_history[end][2])
+            if isfinite(current_best_cost) && (isempty(convergence_history) || current_best_cost < convergence_history[end][3])
                 push!(convergence_history, (i, time() - start_time, current_best_cost))
             end
         end
@@ -316,7 +318,7 @@ function PlanningCore.plan!(
     if planner.convergence_log_frequency > 0
         _, final_best_cost = find_best_goal_node_cost(state, problem.goal)
         if isfinite(final_best_cost)
-            push!(convergence_history, (state.node_count - 1, planning_time, final_best_cost))
+            push!(convergence_history, (samples_generated, planning_time, final_best_cost))
         end
     end
 

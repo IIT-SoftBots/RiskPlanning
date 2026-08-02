@@ -13,12 +13,14 @@ using Distributions
 using Printf
 
 
-should_save_plots = false
+should_save_plots = get(ENV, "B1_SAVE_PLOTS", "true") == "true"
+data_filename = get(ENV, "B1_DATA_FILENAME", "benchmark1_baseline_redoCCRRT_informed.jld2")
+timing_filename = get(ENV, "B1_TIMING_FILENAME", "benchmark1_isolated_timings.jld2")
 
 try
-    global data = wload(datadir("benchmarks", "benchmark1_baseline_redoCCRRT.jld2"))#"benchmark1_baseline_extended.jld2"))
+    global data = wload(datadir("benchmarks", data_filename))
 catch e
-    @error "Results file not found. Please run the `benchmark1_baseline_extended.jl` benchmark first."
+    @error "Results file not found. Run `benchmark1_informed_extension.jl` first." data_filename
     rethrow(e)
 end
 
@@ -64,6 +66,15 @@ function fit_line_with_confband(x_in, y_in; level=0.95, n_grid=250)
 end
 
 df = data["results"]
+timing_path = datadir("benchmarks", timing_filename)
+if isfile(timing_path)
+    runtime_df = wload(timing_path)["results"]
+    runtime_source_label = "warmed sequential artifact: $timing_filename"
+else
+    @warn "Isolated timing artifact not found; using contention-biased planning times from the collision benchmark" timing_path
+    runtime_df = df
+    runtime_source_label = "collision benchmark fallback: $data_filename"
+end
 base_theme = theme_latexfonts()
 
 publication_theme = Theme(fontsize = 50) 
@@ -75,9 +86,6 @@ df_success = @rsubset(df, :Status == ^(:success) || :Status == ^(:success_recove
 ##
 # --- 1. Paper Figure Reproduction: Collision Probability Distributions ---
 println("--- Analysis 1: Comparing Collision Probability Distributions ---")
-
-# Isolate the RD-RRT* (RDProb) Monte Carlo results
-rd_prob_data_h3 = @rsubset(df_success, :PlannerVariant == ^(:RDProb)).MC_Prob_H3
 
 # Find the best inflation factor (χ) for the baseline RRT*
 inflated_agg = @chain df_success begin
@@ -100,18 +108,37 @@ println("Optimal CC-RRT* threshold (δ) found: $(round(best_delta, digits=3))")
 best_ccrrt_data_h3 = @rsubset(df_success, :PlannerVariant == ^(:CCRRT), :ParameterValue == best_delta).MC_Prob_H3
 
 ##
-# Create the plot
-fig_prob_dist = Figure(size=(1200, 600))
+# Create the plot. Collision distributions remain conditional on finding a path;
+# failures are reported separately in the summary below.
+collision_specs = [
+    (:RDProb, nothing, "Proposed", :crimson),
+    (:BIT_RDProb, nothing, "BIT*-RD", :firebrick3),
+    (:Inflated, best_chi, "Inflated RRT*\nχ=$(round(best_chi, digits=2))", :dodgerblue),
+    (:BIT_Inflated, best_chi, "BIT*-Euclidean", :deepskyblue3),
+    (:AIT_Inflated, best_chi, "AIT*-Euclidean", :seagreen3),
+    (:CCRRT, best_delta, "CC-RRT*\nδ=$(round(best_delta, digits=3))", :mediumpurple),
+]
+
+fig_prob_dist = Figure(size=(2100, 700))
 ax_prob_dist = Axis(fig_prob_dist[1, 1],
-    xticks=(1:3, ["Proposed", "Inflated RRT* - χ=$(round(best_chi, digits=2))", "CC-RRT* - δ=$(round(best_delta, digits=3))"]),
-    ylabel="P(Collision)"
+    xticks=(1:length(collision_specs), getindex.(collision_specs, 3)),
+    ylabel="P(Collision)",
+    xticklabelsize=34,
 )
 
-violin!(ax_prob_dist, fill(1, length(rd_prob_data_h3)), rd_prob_data_h3, color=(:crimson, 0.5))
-violin!(ax_prob_dist, fill(2, length(best_inflated_data_h3)), best_inflated_data_h3, color=(:dodgerblue, 0.5))
-violin!(ax_prob_dist, fill(3, length(best_ccrrt_data_h3)), best_ccrrt_data_h3, color=(:mediumpurple, 0.5))
+for (position, (variant, parameter, _, color)) in enumerate(collision_specs)
+    rows = parameter === nothing ?
+        filter(row -> row.PlannerVariant == variant, df_success) :
+        filter(row -> row.PlannerVariant == variant && row.ParameterValue == parameter, df_success)
+    values = filter(isfinite, rows.MC_Prob_H3)
+    if isempty(values)
+        text!(ax_prob_dist, position, 0.05; text="No successful\npaths", align=(:center, :bottom), fontsize=25)
+    else
+        violin!(ax_prob_dist, fill(position, length(values)), values, color=(color, 0.5))
+    end
+end
 
-if false
+if should_save_plots
     CairoMakie.activate!()
     save(plotsdir("analysis1_prob_violin_with_ccrrt.pdf"), fig_prob_dist)
 else
@@ -198,51 +225,51 @@ println("Displayed Figure 2: Approximation Quality Scatter Plot.")
 ##
 # --- 3. Runtime Comparison ---
 println("--- Analysis 3: Comparing Runtimes of Planner Variants ---")
+println("Runtime source: $runtime_source_label")
 hybrid_params = sort(unique(@rsubset(df, :PlannerVariant == ^(:Hybrid)).ParameterValue))
 rep_lambda = hybrid_params[cld(length(hybrid_params), 2)] 
 
-time_rd_prob = @rsubset(df_success, :PlannerVariant == ^(:RDProb)).PlanningTime
-time_rd_risk = @rsubset(df_success, :PlannerVariant == ^(:RDRisk)).PlanningTime
-time_hybrid = @rsubset(df_success, :PlannerVariant == ^(:Hybrid), :ParameterValue == rep_lambda).PlanningTime
-time_inflated = @rsubset(df_success, :PlannerVariant == ^(:Inflated), :ParameterValue == best_chi).PlanningTime
-time_ccrrt = @rsubset(df_success, :PlannerVariant == ^(:CCRRT), :ParameterValue == best_delta).PlanningTime # NEW
+runtime_specs = [
+    (:Inflated, best_chi, "Inflated\nRRT*", :dodgerblue),
+    (:BIT_Inflated, best_chi, "BIT*-\nEuclidean", :deepskyblue3),
+    (:AIT_Inflated, best_chi, "AIT*-\nEuclidean", :seagreen3),
+    (:CCRRT, best_delta, "CC-RRT*", :mediumpurple),
+    (:RDProb, nothing, "Prob", :crimson),
+    (:BIT_RDProb, nothing, "BIT*-RD", :firebrick3),
+    (:RDRisk, nothing, "Risk", :orange),
+    (:Hybrid, rep_lambda, "Hybrid", :green),
+]
 
-fig_runtime = Figure(size=(1200, 600))
+fig_runtime = Figure(size=(2200, 700))
 ax_runtime = Axis(fig_runtime[1, 1],
-    # The labels for the x-axis remain the same
-    xticks=(1:5, ["Inflated RRT*", "CC-RRT*", "Prob", "Risk", "Hybrid"]),
-    # The y-axis label is still conceptually "Planning Time"
+    xticks=(1:length(runtime_specs), getindex.(runtime_specs, 3)),
     ylabel="Planning Time (s)",
-    # IMPORTANT: We DO NOT set yscale = log10 here. The axis is linear.
+    xticklabelsize=32,
 )
 
-# 1. Pre-transform all the data to log10 scale.
-#    We filter out non-positive values to avoid log errors.
-log_time_inflated = log10.(filter(t -> t > 0, time_inflated))
-log_time_ccrrt = log10.(filter(t -> t > 0, time_ccrrt))
-log_time_rd_prob = log10.(filter(t -> t > 0, time_rd_prob))
-log_time_rd_risk = log10.(filter(t -> t > 0, time_rd_risk))
-log_time_hybrid = log10.(filter(t -> t > 0, time_hybrid))
+all_log_data = Float64[]
+for (position, (variant, parameter, _, color)) in enumerate(runtime_specs)
+    # Runtime includes successful and failed timing runs so failure costs remain visible.
+    rows = parameter === nothing ?
+        filter(row -> row.PlannerVariant == variant, runtime_df) :
+        filter(row -> row.PlannerVariant == variant && row.ParameterValue == parameter, runtime_df)
+    values = log10.(filter(t -> isfinite(t) && t > 0, rows.PlanningTime))
+    append!(all_log_data, values)
+    if isempty(values)
+        text!(ax_runtime, position, 0.0; text="No runs", align=(:center, :bottom), fontsize=25)
+    else
+        violin!(ax_runtime, fill(position, length(values)), values, color=(color, 0.5))
+    end
+end
 
-# 2. Plot the LOG-TRANSFORMED data on the LINEAR axis.
-violin!(ax_runtime, fill(1, length(log_time_inflated)), log_time_inflated, color=(:dodgerblue, 0.5))
-violin!(ax_runtime, fill(2, length(log_time_ccrrt)), log_time_ccrrt, color=(:mediumpurple, 0.5))
-violin!(ax_runtime, fill(3, length(log_time_rd_prob)), log_time_rd_prob, color=(:crimson, 0.5))
-violin!(ax_runtime, fill(4, length(log_time_rd_risk)), log_time_rd_risk, color=(:orange, 0.5))
-violin!(ax_runtime, fill(5, length(log_time_hybrid)), log_time_hybrid, color=(:green, 0.5))
-##
-# 3. Manually create logarithmic ticks to make the linear axis look logarithmic.
-#    First, find the overall range of the log-transformed data.
-all_log_data = vcat(log_time_inflated, log_time_ccrrt, log_time_rd_prob, log_time_rd_risk, log_time_hybrid)
 min_log_val = floor(minimum(all_log_data))
 max_log_val = ceil(maximum(all_log_data))
 
-#    Generate tick positions (e.g., -1, 0, 1) and labels (e.g., "10⁻¹", "10⁰", "10¹")
 tick_values = min_log_val:0.5:max_log_val
-tick_labels = [L"10^{%$val}" for val in tick_values] # Using LaTeXStrings for nice formatting
+tick_labels = [L"10^{%$val}" for val in tick_values]
 ax_runtime.yticks = (tick_values, tick_labels)
 
-if false
+if should_save_plots
     CairoMakie.activate!()
     save(plotsdir("analysis1_violintime_with_ccrrt.pdf"), fig_runtime)
 else
@@ -253,6 +280,34 @@ end
 #
 println("Displayed Figure 3: Runtime Comparison Violin Plot.\n")
 ##
+#
+# --- Planner Success and Runtime Summary ---
+println("--- Planner Summary (plotted settings; runtimes include failures) ---")
+summary_rows = NamedTuple[]
+for (variant, parameter, label, _) in runtime_specs
+    collision_rows = parameter === nothing ?
+        filter(row -> row.PlannerVariant == variant, df) :
+        filter(row -> row.PlannerVariant == variant && row.ParameterValue == parameter, df)
+    timing_rows = parameter === nothing ?
+        filter(row -> row.PlannerVariant == variant, runtime_df) :
+        filter(row -> row.PlannerVariant == variant && row.ParameterValue == parameter, runtime_df)
+    successful = filter(row -> row.Status in (:success, :success_recovered), collision_rows)
+    finite_times = filter(isfinite, timing_rows.PlanningTime)
+    finite_h3 = filter(isfinite, successful.MC_Prob_H3)
+    push!(summary_rows, (
+        Planner=label,
+        Parameter=parameter === nothing ? NaN : parameter,
+        TotalRuns=nrow(collision_rows),
+        Successes=nrow(successful),
+        SuccessRate=nrow(collision_rows) == 0 ? NaN : nrow(successful) / nrow(collision_rows),
+        TimingRuns=nrow(timing_rows),
+        MedianRuntime=isempty(finite_times) ? NaN : median(finite_times),
+        MeanH3Success=isempty(finite_h3) ? NaN : mean(finite_h3),
+    ))
+end
+planner_summary = DataFrame(summary_rows)
+println(planner_summary)
+
 #
 # --- 4. Data Preparation for Paper Tables ---
 println("--- Analysis 4: Preparing DataFrames for Paper Tables ---")

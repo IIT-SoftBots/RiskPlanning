@@ -258,6 +258,7 @@ function PlanningCore.plan!(
 					first_solution_info_ref,
 					convergence_history,
 					start_time,
+					samples_generated,
 					qbuf,
 					to,
 					use_h,
@@ -275,7 +276,8 @@ function PlanningCore.plan!(
 							reverse_estimate(reverse_state, state, problem, (true, accepted_idx), use_h)
 						enqueue_best!(vertex_queue, accepted_idx, adaptive_priority)
 					end
-					if planner.convergence_log_frequency > 0 && isfinite(best_cost)
+					if planner.convergence_log_frequency > 0 && isfinite(best_cost) &&
+						(isempty(convergence_history) || best_cost < convergence_history[end][3])
 						push!(convergence_history, (samples_generated, time() - start_time, best_cost))
 					end
 				end
@@ -376,6 +378,7 @@ function process_edge!(
 	first_solution_info_ref,
 	convergence_history,
 	start_time,
+	samples_generated::Int,
 	qbuf::Vector{Int},
 	to::Union{Nothing,TimerOutput},
 	use_h::Bool,
@@ -488,7 +491,7 @@ function process_edge!(
 		new_first = record_first_solution!(first_solution_info_ref, state, accepted_idx, start_time)
 		if new_first && planner.convergence_log_frequency > 0
 			fsi = first_solution_info_ref[]
-			push!(convergence_history, (state.node_count - 1, fsi.time_found, fsi.cost))
+			push!(convergence_history, (samples_generated, fsi.time_found, fsi.cost))
 		end
 	end
 
