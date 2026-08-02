@@ -1,0 +1,86 @@
+# TidyBot-scale physical-world version of paper_default.toml.
+# Every spatial quantity is uniformly scaled about the fixed workspace origin
+# by α = 0.2838940391676091 / 0.1 = 2.838940391676091. Covariances use α².
+# The nominal paper-scale scenario remains in paper_default.toml.
+name = "paper_default_tidybot"
+start = [2.838940391676091, 11.355761566704365]
+tracking_margin = 0.05677880783352182
+
+[workspace]
+lo = [0.0, 0.0]
+hi = [24.130993329246774, 14.194701958380456]
+
+[goal]
+center = [22.71152313340873, 5.677880783352182]
+radius = 0.14194701958380457
+
+[robot]
+radius = 0.2838940391676091
+center_offset = [0.0, 0.0]
+
+[uncertainty]
+dist_type = "gaussian"
+
+# Box corners are scaled from the fixed workspace origin, preserving each
+# obstacle's original position and extent relative to the room.
+[[deterministic_obstacles]]
+shape = "box"
+lo = [7.438023826191359, 6.018553630353313]
+hi = [8.176148328027143, 13.854029111379324]
+
+[[deterministic_obstacles]]
+shape = "box"
+lo = [10.27696421786745, 0.34067284700113093]
+hi = [12.43455891554128, 8.176148328027143]
+
+[[deterministic_obstacles]]
+shape = "box"
+lo = [14.535374805381586, 7.438023826191359]
+hi = [18.822174796812483, 13.144294013460302]
+
+[[deterministic_obstacles]]
+shape = "box"
+lo = [14.535374805381586, 0.34067284700113093]
+hi = [22.3708502864076, 3.9177377405130054]
+
+[[uncertain_obstacles]]
+shape = "disk"
+mean = [11.355761566704365, 12.77523176254241]
+radius = 0.28389403916760914
+covariance = [[1.4104269458107495, -0.6608857688941798], [-0.6608857688941798, 1.0799840613636598]]
+severity = 2.1
+
+[[uncertain_obstacles]]
+shape = "disk"
+mean = [2.1292052937570682, 7.097350979190228]
+radius = 0.7097350979190228
+covariance = [[3.8041229624152786, -0.2579066415196799], [-0.2579066415196799, 3.3527863397558386]]
+severity = 0.1
+
+[[uncertain_obstacles]]
+shape = "disk"
+mean = [16.74974831088894, 5.961774822519792]
+radius = 0.1987258274173264
+covariance = [[5.641707783242998, 0.0], [0.0, 1.2089373821234994]]
+severity = 5.0
+
+[[uncertain_obstacles]]
+shape = "disk"
+mean = [7.6651390575254466, 4.542304626681746]
+radius = 0.48261986658493555
+covariance = [[1.8134060731852495, 0.04029791273744999], [0.04029791273744999, 2.035044593241224]]
+severity = 3.5
+
+[[uncertain_obstacles]]
+shape = "disk"
+mean = [21.57594697673829, 12.77523176254241]
+radius = 0.0
+covariance = [[1.1364011391960895, -0.4755153703019098], [-0.4755153703019098, 1.2653544599559297]]
+severity = 2.5
+
+[[uncertain_obstacles]]
+shape = "disk"
+mean = [20.298423800484052, 7.097350979190228]
+radius = 0.14194701958380457
+covariance = [[0.8623753325814297, 0.38685996227951985], [0.38685996227951985, 1.7811677429952895]]
+severity = 2.5
