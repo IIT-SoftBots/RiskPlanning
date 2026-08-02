@@ -1,1 +1,14 @@
 plots/
+.venv/
+__pycache__/
+data/mujoco/runs/
+data/mujoco/benchmarks/
+data/benchmarks/
+
+# Reproducible generated MuJoCo scenarios and downloaded source archives.
+data/mujoco/scenarios/generated/
+data/mujoco/gazebomeshes/*.zip
+
+# Local planning notes and imported model documentation.
+REVISION_IMPLEMENTATION_PLAN.md
+scripts/mujoco/models/**/*.md
