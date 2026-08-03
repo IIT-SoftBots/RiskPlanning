@@ -83,6 +83,11 @@ function BITStar(;
 	use_graph_pruning = true,
 	convergence_log_frequency = -1,
 )
+	n_samples >= 0 || throw(ArgumentError("n_samples must be nonnegative"))
+	batch_size > 0 || throw(ArgumentError("batch_size must be positive"))
+	max_time >= 0 || throw(ArgumentError("max_time must be nonnegative"))
+	(max_neighbors == -1 || max_neighbors > 0) ||
+		throw(ArgumentError("max_neighbors must be -1 or positive"))
 	return BITStar(
 		sampler,
 		propagate_cost,
@@ -140,14 +145,19 @@ function PlanningCore.plan!(
 	sizehint!(qbuf, 256)
 	sample_neighbor_buffer = Int[]
 	tree_neighbor_buffer = Int[]
+	candidate_buffer = BatchCandidate{T}[]
 	sizehint!(sample_neighbor_buffer, 256)
 	sizehint!(tree_neighbor_buffer, 256)
+	sizehint!(candidate_buffer, 256)
 
 	final_status = :failed
 	samples_generated = 0
-	use_h = use_euclidean_heuristic(problem, planner.use_heuristic)
+	use_h = planner.use_heuristic
 	sample_finder = make_sample_finder(state, problem.workspace)
 	edge_cache = Dict{BatchEdge,CachedEdge{T}}()
+	edge_estimate_cache = Dict{BatchEdge,T}()
+	vertex_queue = PriorityQueue{Int,T}()
+	edge_queue = PriorityQueue{BatchEdge,T}()
 
 	@maybe_timeit to "Main Loop" while samples_generated < planner.n_samples
 		if (time() - start_time) > planner.max_time
@@ -163,7 +173,7 @@ function PlanningCore.plan!(
 			problem,
 			batch_count;
 			include_goal_sample = planner.include_goal_sample,
-			use_informed_sampling = use_h && planner.informed_sampling,
+			use_informed_sampling = supports_informed_sampling(problem, use_h && planner.informed_sampling),
 			best_cost = T(best_cost),
 		)
 		samples_generated += batch_count
@@ -179,23 +189,24 @@ function PlanningCore.plan!(
 			@maybe_timeit to "Prune Edge Cache" prune_edge_cache!(edge_cache, state)
 			_, best_cost = find_best_goal_node_cost(state, problem.goal)
 		end
+		prune_edge_estimate_cache!(edge_estimate_cache, state)
 
 		connection_radius = compute_radius(
 			planner.radius_computer,
 			planner.search_radius_factor,
 			planner.n_samples,
-			max(state.node_count + active_sample_count(state), 2),
+			max(active_node_count(state) + active_sample_count(state), 2),
 			N,
 			problem.workspace,
 		)
 		connection_radius = min(T(connection_radius), problem.bvp.constraints.b)
 
-		vertex_queue = PriorityQueue{Int,T}()
-		edge_queue = PriorityQueue{BatchEdge,T}()
+		empty!(vertex_queue)
+		empty!(edge_queue)
 
 		for node_idx in 1:state.node_count
 			state.node_active[node_idx] || continue
-			priority = state.costs[node_idx] + cost_to_go_lower_bound(problem.goal, state.states[node_idx], use_h)
+			priority = state.costs[node_idx] + cost_to_go_lower_bound(problem, state.states[node_idx], use_h)
 			priority < best_cost && enqueue!(vertex_queue, node_idx => priority)
 		end
 
@@ -220,8 +231,10 @@ function PlanningCore.plan!(
 					use_h,
 					sample_finder,
 					edge_cache,
+					edge_estimate_cache,
 					sample_neighbor_buffer,
 					tree_neighbor_buffer,
+					candidate_buffer,
 				)
 			else
 				edge = dequeue!(edge_queue)
@@ -229,6 +242,7 @@ function PlanningCore.plan!(
 					state,
 					sample_finder,
 					edge_cache,
+					edge_estimate_cache,
 					planner,
 					edge,
 					problem,
@@ -244,9 +258,13 @@ function PlanningCore.plan!(
 
 				if accepted_idx != -1
 					_, best_cost = find_best_goal_node_cost(state, problem.goal)
-					node_priority = state.costs[accepted_idx] +
-						cost_to_go_lower_bound(problem.goal, state.states[accepted_idx], use_h)
-					node_priority < best_cost && enqueue_best!(vertex_queue, accepted_idx, node_priority)
+					affected_nodes = isempty(qbuf) ? (accepted_idx:accepted_idx) : qbuf
+					for affected_idx in affected_nodes
+						state.node_active[affected_idx] || continue
+						node_priority = state.costs[affected_idx] +
+							cost_to_go_lower_bound(problem, state.states[affected_idx], use_h)
+						node_priority < best_cost && enqueue_best!(vertex_queue, affected_idx, node_priority)
+					end
 					if planner.convergence_log_frequency > 0 && isfinite(best_cost) &&
 						(isempty(convergence_history) || best_cost < convergence_history[end][3])
 						push!(convergence_history, (samples_generated, time() - start_time, best_cost))
@@ -291,12 +309,15 @@ function expand_vertex!(
 	use_h::Bool,
 	sample_finder,
 	edge_cache::Dict{BatchEdge,CachedEdge{T}},
+	edge_estimate_cache::Dict{BatchEdge,T},
 	sample_neighbor_buffer::Vector{Int},
 	tree_neighbor_buffer::Vector{Int},
+	candidate_buffer::Vector{BatchCandidate{T}},
 ) where {T}
 	state.node_active[node_idx] || return nothing
 	x_parent = state.states[node_idx]
-	queued = 0
+	limited = max_neighbors > 0
+	limited && empty!(candidate_buffer)
 
 	if sample_finder !== nothing
 		find_neighbors_in_range!(
@@ -311,13 +332,16 @@ function expand_vertex!(
 			edge = BatchEdge(node_idx, sample_idx, false)
 			edge_is_invalid(edge_cache, edge) && continue
 			x_target = state.samples[sample_idx]
+			edge_lb = cached_edge_cost_lower_bound!(edge_estimate_cache, edge, problem, x_parent, x_target, use_h)
 			priority = state.costs[node_idx] +
-				edge_lower_bound(x_parent, x_target, use_h) +
-				cost_to_go_lower_bound(problem.goal, x_target, use_h)
+				edge_lb +
+				cost_to_go_lower_bound(problem, x_target, use_h)
 			priority < best_cost || continue
-			enqueue_best!(edge_queue, edge, priority)
-			queued += 1
-			max_neighbors > 0 && queued >= max_neighbors && return nothing
+			if limited
+				push!(candidate_buffer, BatchCandidate(sum(abs2, x_target - x_parent), priority, edge))
+			else
+				enqueue_best!(edge_queue, edge, priority)
+			end
 		end
 	end
 
@@ -336,13 +360,26 @@ function expand_vertex!(
 		edge = BatchEdge(node_idx, target_idx, true)
 		edge_is_invalid(edge_cache, edge) && continue
 		x_target = state.states[target_idx]
-		edge_lb = edge_lower_bound(x_parent, x_target, use_h)
+		edge_lb = cached_edge_cost_lower_bound!(edge_estimate_cache, edge, problem, x_parent, x_target, use_h)
 		state.costs[node_idx] + edge_lb < state.costs[target_idx] || continue
-		priority = state.costs[node_idx] + edge_lb + cost_to_go_lower_bound(problem.goal, x_target, use_h)
+		priority = state.costs[node_idx] + edge_lb + cost_to_go_lower_bound(problem, x_target, use_h)
 		priority < best_cost || continue
-		enqueue_best!(edge_queue, edge, priority)
-		queued += 1
-		max_neighbors > 0 && queued >= max_neighbors && return nothing
+		if limited
+			push!(candidate_buffer, BatchCandidate(sum(abs2, x_target - x_parent), priority, edge))
+		else
+			enqueue_best!(edge_queue, edge, priority)
+		end
+	end
+	if limited
+		sort!(candidate_buffer; by = candidate -> (
+			candidate.distance_squared,
+			!candidate.edge.target_is_tree,
+			candidate.edge.target,
+		))
+		for idx in 1:min(max_neighbors, length(candidate_buffer))
+			candidate = candidate_buffer[idx]
+			enqueue_best!(edge_queue, candidate.edge, candidate.priority)
+		end
 	end
 
 	return nothing
@@ -352,6 +389,7 @@ function process_edge!(
 	state,
 	sample_finder,
 	edge_cache::Dict{BatchEdge,CachedEdge{T}},
+	edge_estimate_cache::Dict{BatchEdge,T},
 	planner::BITStar,
 	edge::BatchEdge,
 	problem,
@@ -379,16 +417,20 @@ function process_edge!(
 		state.sample_active[edge.target] || return -1
 	end
 
-	edge_lb = edge_lower_bound(x_parent, x_target, use_h)
-	h_target = cost_to_go_lower_bound(problem.goal, x_target, use_h)
+	edge_lb = cached_edge_cost_lower_bound!(edge_estimate_cache, edge, problem, x_parent, x_target, use_h)
+	h_target = cost_to_go_lower_bound(problem, x_target, use_h)
 	state.costs[parent_idx] + edge_lb < target_current_cost || return -1
 	state.costs[parent_idx] + edge_lb + h_target < best_cost || return -1
 
 	cached_cost = cached_edge_cost(edge_cache, edge)
 	edge_cost = if cached_cost === nothing
-		computed_cost = @maybe_timeit to "Steer: Cost Eval" problem.bvp(x_parent, x_target)
+		computed_cost = if use_h && optimistic_edge_cost_is_exact(problem.bvp.cost)
+			edge_lb
+		else
+			@maybe_timeit to "Steer: Cost Eval" problem.bvp(x_parent, x_target)
+		end
 		if !(problem.bvp.cost isa EuclideanLength || computed_cost <= planner.cost_steer_threshold)
-			cache_invalid_edge!(edge_cache, edge)
+			cache_cost_rejected_edge!(edge_cache, edge)
 			return -1
 		end
 		computed_cost
@@ -402,7 +444,7 @@ function process_edge!(
 	if cached_cost === nothing
 		free = @maybe_timeit to "Collision Check" is_free_motion(problem.checker, x_parent, x_target)
 		if !free
-			cache_invalid_edge!(edge_cache, edge)
+			cache_collision_invalid_edge!(edge_cache, edge)
 			return -1
 		end
 		cache_valid_edge!(edge_cache, edge, edge_cost)
@@ -412,8 +454,14 @@ function process_edge!(
 		rewire_batch_node!(state, edge.target, parent_idx, new_cost, planner.propagate_cost, qbuf)
 		edge.target
 	else
+		empty!(qbuf)
 		consume_sample!(sample_finder, state, edge.target)
 		new_idx = add_batch_node!(state, x_target, parent_idx, new_cost)
+		cache_valid_edge!(edge_cache, BatchEdge(parent_idx, new_idx, true), edge_cost)
+		delete!(edge_cache, edge)
+		if haskey(edge_estimate_cache, edge)
+			edge_estimate_cache[BatchEdge(parent_idx, new_idx, true)] = pop!(edge_estimate_cache, edge)
+		end
 		on_node_added!(planner.sampler, new_idx, parent_idx, state, problem)
 		new_idx
 	end

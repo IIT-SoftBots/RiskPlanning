@@ -142,6 +142,14 @@ end
 struct RDProbHybrid{N_OBS, N, T, C} <: CostFunctional
     obstacles::SVector{N_OBS, UncertainObstacle{N, T, C}}
     λ::T
+	function RDProbHybrid(
+		obstacles::SVector{N_OBS,UncertainObstacle{N,T,C}},
+		λ::T,
+	) where {N_OBS,N,T,C}
+		isfinite(λ) && λ >= zero(T) ||
+			throw(ArgumentError("RDProbHybrid requires a finite, nonnegative λ"))
+		return new{N_OBS,N,T,C}(obstacles, λ)
+	end
 end
 
 struct CCProb{N_OBS,N,T, C} <: CostFunctional

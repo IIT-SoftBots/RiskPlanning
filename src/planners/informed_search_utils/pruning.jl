@@ -1,4 +1,5 @@
 active_sample_count(state::BatchInformedSearchState) = count(identity, state.sample_active)
+active_node_count(state::BatchInformedSearchState) = count(identity, view(state.node_active, 1:state.node_count))
 
 function mark_ancestors_to_keep!(keep::Vector{Bool}, tree::PlanningTree, node_idx::Int)
 	curr = node_idx
@@ -25,7 +26,7 @@ function prune_informed_graph!(
 	for node_idx in 1:state.node_count
 		state.node_active[node_idx] || continue
 		x = state.states[node_idx]
-		lower_bound = state.costs[node_idx] + cost_to_go_lower_bound(problem.goal, x, use_h)
+		lower_bound = state.costs[node_idx] + cost_to_go_lower_bound(problem, x, use_h)
 		lower_bound < best_cost && mark_ancestors_to_keep!(keep_nodes, state.tree, node_idx)
 	end
 
@@ -41,7 +42,7 @@ function prune_informed_graph!(
 	for sample_idx in eachindex(state.samples)
 		state.sample_active[sample_idx] || continue
 		x = state.samples[sample_idx]
-		lower_bound = edge_lower_bound(problem.start, x, use_h) + cost_to_go_lower_bound(problem.goal, x, use_h)
+		lower_bound = cost_to_come_lower_bound(problem, x, use_h) + cost_to_go_lower_bound(problem, x, use_h)
 		if lower_bound >= best_cost
 			consume_sample!(sample_finder, state, sample_idx)
 			samples_pruned += 1

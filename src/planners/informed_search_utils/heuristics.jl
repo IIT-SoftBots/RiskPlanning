@@ -1,15 +1,46 @@
-use_euclidean_heuristic(problem::PlanningProblem, requested::Bool) = requested && problem.bvp.cost isa EuclideanLength
+@inline optimistic_edge_cost(cost, x_from::SVector{N,T}, x_to::SVector{N,T}) where {N,T} = zero(T)
+@inline optimistic_edge_cost(::EuclideanLength, x_from::SVector, x_to::SVector) = norm(x_to - x_from)
+@inline optimistic_edge_cost(cost::RDProbHybrid, x_from::SVector, x_to::SVector) = cost(x_from, x_to)
 
-@inline function edge_lower_bound(x_from::SVector{N,T}, x_to::SVector{N,T}, use_heuristic::Bool) where {N,T}
-	return use_heuristic ? norm(x_to - x_from) : zero(T)
-end
+uses_optimistic_edge_cache(cost) = false
+uses_optimistic_edge_cache(::RDProbHybrid) = true
+optimistic_edge_cost_is_exact(cost) = cost isa Union{EuclideanLength,RDProbHybrid}
 
-@inline function cost_to_go_lower_bound(goal::GoalState, x::SVector{N,T}, use_heuristic::Bool) where {N,T}
-	if !use_heuristic
-		return zero(T)
-	end
+@inline static_point_cost_lower_bound(cost, x_from::SVector{N,T}, x_to::SVector{N,T}) where {N,T} = zero(T)
+@inline static_point_cost_lower_bound(::EuclideanLength, x_from::SVector, x_to::SVector) = norm(x_to - x_from)
+@inline static_point_cost_lower_bound(cost::RDProbHybrid, x_from::SVector, x_to::SVector) = cost.λ * norm(x_to - x_from)
+
+@inline static_goal_cost_lower_bound(cost, goal::GoalState, x::SVector{N,T}) where {N,T} = zero(T)
+@inline function static_goal_cost_lower_bound(::EuclideanLength, goal::GoalState, x::SVector{N,T}) where {N,T}
 	return max(norm(x - goal.region.c) - goal.region.r, zero(T))
 end
+@inline function static_goal_cost_lower_bound(cost::RDProbHybrid, goal::GoalState, x::SVector{N,T}) where {N,T}
+	return cost.λ * max(norm(x - goal.region.c) - goal.region.r, zero(T))
+end
+
+@inline function edge_cost_lower_bound(problem::PlanningProblem, x_from, x_to, requested::Bool)
+	return requested ? optimistic_edge_cost(problem.bvp.cost, x_from, x_to) : zero(eltype(x_from))
+end
+
+@inline function cached_edge_cost_lower_bound!(cache, key, problem::PlanningProblem, x_from, x_to, requested::Bool)
+	if requested && uses_optimistic_edge_cache(problem.bvp.cost)
+		return get!(cache, key) do
+			optimistic_edge_cost(problem.bvp.cost, x_from, x_to)
+		end
+	end
+	return edge_cost_lower_bound(problem, x_from, x_to, requested)
+end
+
+@inline function cost_to_come_lower_bound(problem::PlanningProblem, x, requested::Bool)
+	return requested ? static_point_cost_lower_bound(problem.bvp.cost, problem.start, x) : zero(eltype(x))
+end
+
+@inline function cost_to_go_lower_bound(problem::PlanningProblem, x, requested::Bool)
+	return requested ? static_goal_cost_lower_bound(problem.bvp.cost, problem.goal, x) : zero(eltype(x))
+end
+
+supports_informed_sampling(problem::PlanningProblem, requested::Bool) =
+	requested && problem.bvp.cost isa EuclideanLength
 
 @inline unit_ball_measure(dim::Int) = pi^(dim / 2) / gamma(dim / 2 + 1)
 @inline workspace_measure(workspace) = prod(workspace.hi - workspace.lo)

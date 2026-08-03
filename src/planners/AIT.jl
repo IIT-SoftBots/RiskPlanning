@@ -79,6 +79,11 @@ function AITStar(;
 	reverse_search_expansions = 32,
 	convergence_log_frequency = -1,
 )
+	n_samples >= 0 || throw(ArgumentError("n_samples must be nonnegative"))
+	batch_size > 0 || throw(ArgumentError("batch_size must be positive"))
+	max_time >= 0 || throw(ArgumentError("max_time must be nonnegative"))
+	(max_neighbors == -1 || max_neighbors > 0) ||
+		throw(ArgumentError("max_neighbors must be -1 or positive"))
 	return AITStar(
 		sampler,
 		propagate_cost,
@@ -122,6 +127,20 @@ end
 		(1 <= key[2] <= length(state.sample_active) && state.sample_active[key[2]])
 end
 
+function rebuild_ait_vertex_queue!(vertex_queue, state, problem, reverse_state, best_cost, use_h)
+	empty!(vertex_queue)
+	for node_idx in 1:state.node_count
+		state.node_active[node_idx] || continue
+		x = state.states[node_idx]
+		static_priority = state.costs[node_idx] + cost_to_go_lower_bound(problem, x, use_h)
+		static_priority < best_cost || continue
+		adaptive_priority = state.costs[node_idx] +
+			reverse_estimate(reverse_state, state, problem, (true, node_idx), use_h)
+		enqueue!(vertex_queue, node_idx => adaptive_priority)
+	end
+	return nothing
+end
+
 include("informed_search_utils/ait_reverse_search.jl")
 
 function PlanningCore.plan!(
@@ -157,8 +176,10 @@ function PlanningCore.plan!(
 
 	final_status = :failed
 	samples_generated = 0
-	use_h = use_euclidean_heuristic(problem, planner.use_heuristic)
+	use_h = planner.use_heuristic
 	sample_finder = make_sample_finder(state, problem.workspace)
+	vertex_queue = PriorityQueue{Int,T}()
+	edge_queue = PriorityQueue{BatchEdge,T}()
 
 	@maybe_timeit to "Main Loop" while samples_generated < planner.n_samples
 		if (time() - start_time) > planner.max_time
@@ -174,7 +195,7 @@ function PlanningCore.plan!(
 			problem,
 			batch_count;
 			include_goal_sample = planner.include_goal_sample,
-			use_informed_sampling = use_h && planner.informed_sampling,
+			use_informed_sampling = supports_informed_sampling(problem, use_h && planner.informed_sampling),
 			best_cost = T(best_cost),
 		)
 		samples_generated += batch_count
@@ -191,7 +212,7 @@ function PlanningCore.plan!(
 			planner.radius_computer,
 			planner.search_radius_factor,
 			planner.n_samples,
-			max(state.node_count + active_sample_count(state), 2),
+			max(active_node_count(state) + active_sample_count(state), 2),
 			N,
 			problem.workspace,
 		)
@@ -209,16 +230,8 @@ function PlanningCore.plan!(
 			planner.reverse_search_expansions,
 		)
 
-		vertex_queue = PriorityQueue{Int,T}()
-		edge_queue = PriorityQueue{BatchEdge,T}()
-		for node_idx in 1:state.node_count
-			state.node_active[node_idx] || continue
-			x = state.states[node_idx]
-			static_priority = state.costs[node_idx] + cost_to_go_lower_bound(problem.goal, x, use_h)
-			static_priority < best_cost || continue
-			adaptive_priority = state.costs[node_idx] + reverse_estimate(reverse_state, state, problem, (true, node_idx), use_h)
-			enqueue!(vertex_queue, node_idx => adaptive_priority)
-		end
+		empty!(edge_queue)
+		rebuild_ait_vertex_queue!(vertex_queue, state, problem, reverse_state, best_cost, use_h)
 
 		iteration_counter = 0
 		while !isempty(vertex_queue) || !isempty(edge_queue)
@@ -267,14 +280,18 @@ function PlanningCore.plan!(
 					reverse_buffers,
 				)
 
-				if accepted_idx != -1
+				if accepted_idx != -1 && accepted_idx != -2
 					_, best_cost = find_best_goal_node_cost(state, problem.goal)
-					x = state.states[accepted_idx]
-					static_priority = state.costs[accepted_idx] + cost_to_go_lower_bound(problem.goal, x, use_h)
-					if static_priority < best_cost
-						adaptive_priority = state.costs[accepted_idx] +
-							reverse_estimate(reverse_state, state, problem, (true, accepted_idx), use_h)
-						enqueue_best!(vertex_queue, accepted_idx, adaptive_priority)
+					affected_nodes = isempty(qbuf) ? (accepted_idx:accepted_idx) : qbuf
+					for affected_idx in affected_nodes
+						state.node_active[affected_idx] || continue
+						x = state.states[affected_idx]
+						static_priority = state.costs[affected_idx] + cost_to_go_lower_bound(problem, x, use_h)
+						if static_priority < best_cost
+							adaptive_priority = state.costs[affected_idx] +
+								reverse_estimate(reverse_state, state, problem, (true, affected_idx), use_h)
+							enqueue_best!(vertex_queue, affected_idx, adaptive_priority)
+						end
 					end
 					if planner.convergence_log_frequency > 0 && isfinite(best_cost) &&
 						(isempty(convergence_history) || best_cost < convergence_history[end][3])
@@ -334,8 +351,8 @@ function expand_vertex!(
 		edge = BatchEdge(node_idx, sample_idx, false)
 		edge_is_invalid(edge_cache, edge) && continue
 		x_target = state.samples[sample_idx]
-		edge_lb = edge_lower_bound(x_parent, x_target, use_h)
-		static_priority = state.costs[node_idx] + edge_lb + cost_to_go_lower_bound(problem.goal, x_target, use_h)
+		edge_lb = edge_cost_lower_bound(problem, x_parent, x_target, use_h)
+		static_priority = state.costs[node_idx] + edge_lb + cost_to_go_lower_bound(problem, x_target, use_h)
 		static_priority < best_cost || continue
 		adaptive_priority = state.costs[node_idx] + edge_lb +
 			reverse_estimate(reverse_state, state, problem, (false, sample_idx), use_h)
@@ -353,9 +370,9 @@ function expand_vertex!(
 		edge = BatchEdge(node_idx, target_idx, true)
 		edge_is_invalid(edge_cache, edge) && continue
 		x_target = state.states[target_idx]
-		edge_lb = edge_lower_bound(x_parent, x_target, use_h)
+		edge_lb = edge_cost_lower_bound(problem, x_parent, x_target, use_h)
 		state.costs[node_idx] + edge_lb < state.costs[target_idx] || continue
-		static_priority = state.costs[node_idx] + edge_lb + cost_to_go_lower_bound(problem.goal, x_target, use_h)
+		static_priority = state.costs[node_idx] + edge_lb + cost_to_go_lower_bound(problem, x_target, use_h)
 		static_priority < best_cost || continue
 		adaptive_priority = state.costs[node_idx] + edge_lb +
 			reverse_estimate(reverse_state, state, problem, (true, target_idx), use_h)
@@ -402,14 +419,18 @@ function process_edge!(
 		state.sample_active[edge.target] || return -1
 	end
 
-	edge_lb = edge_lower_bound(x_parent, x_target, use_h)
-	h_target_static = cost_to_go_lower_bound(problem.goal, x_target, use_h)
+	edge_lb = edge_cost_lower_bound(problem, x_parent, x_target, use_h)
+	h_target_static = cost_to_go_lower_bound(problem, x_target, use_h)
 	state.costs[parent_idx] + edge_lb < target_current_cost || return -1
 	state.costs[parent_idx] + edge_lb + h_target_static < best_cost || return -1
 
 	cached_cost = cached_edge_cost(edge_cache, edge)
 	edge_cost = if cached_cost === nothing
-		computed_cost = @maybe_timeit to "Steer: Cost Eval" problem.bvp(x_parent, x_target)
+		computed_cost = if use_h && optimistic_edge_cost_is_exact(problem.bvp.cost)
+			edge_lb
+		else
+			@maybe_timeit to "Steer: Cost Eval" problem.bvp(x_parent, x_target)
+		end
 		if !(problem.bvp.cost isa EuclideanLength || computed_cost <= planner.cost_steer_threshold)
 			invalidate_reverse_edge!(
 				reverse_state,
@@ -422,8 +443,9 @@ function process_edge!(
 				use_h,
 				reverse_buffers,
 				planner.reverse_search_expansions,
+				EDGE_COST_REJECTED,
 			)
-			return -1
+			return -2
 		end
 		computed_cost
 	else
@@ -447,8 +469,9 @@ function process_edge!(
 				use_h,
 				reverse_buffers,
 				planner.reverse_search_expansions,
+				EDGE_COLLISION_INVALID,
 			)
-			return -1
+			return -2
 		end
 		cache_valid_edge!(edge_cache, edge, edge_cost)
 	end
@@ -458,9 +481,12 @@ function process_edge!(
 		edge.target
 	else
 		sample_idx = edge.target
+		empty!(qbuf)
 		consume_sample!(sample_finder, state, edge.target)
 		new_idx = add_batch_node!(state, x_target, parent_idx, new_cost)
-		transfer_sample_reverse_state!(reverse_state, sample_idx, new_idx)
+		cache_valid_edge!(edge_cache, BatchEdge(parent_idx, new_idx, true), edge_cost)
+		delete!(edge_cache, edge)
+		transfer_sample_reverse_state!(reverse_state, state, sample_idx, new_idx, reverse_buffers)
 		update_reverse_vertex!(
 			reverse_state,
 			(true, new_idx),

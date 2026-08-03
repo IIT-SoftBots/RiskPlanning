@@ -15,6 +15,12 @@ struct BatchEdge
 	target_is_tree::Bool
 end
 
+struct BatchCandidate{T}
+	distance_squared::T
+	priority::T
+	edge::BatchEdge
+end
+
 function make_batch_state(
 	problem::PlanningProblem{N,T},
 	max_nodes::Int,
@@ -86,6 +92,7 @@ function rewire_batch_node!(
 	cost_delta = state.costs[node_idx] - new_cost
 	tree_rewire!(state.tree, node_idx, new_parent_idx)
 	state.costs[node_idx] = new_cost
+	empty!(qbuf)
 	propagate_cost && propagate_cost_delta!(state, node_idx, cost_delta, qbuf)
 	return nothing
 end
