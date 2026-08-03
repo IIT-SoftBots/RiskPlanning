@@ -272,7 +272,16 @@ function plot_sampling_mode(
 	ablines!(ax, 0, 1, color = :red, linestyle = :dashdot, linewidth = 2, label = "Perfect fit")
 	xlims!(ax, 0, 1.08 * axis_max)
 	ylims!(ax, 0, 1.08 * axis_max)
-	Legend(fig[2, 1], ax, orientation = :vertical, framevisible = false, tellwidth = false)
+	Legend(
+		fig[0, 1],
+		ax,
+		orientation = :vertical,
+		framevisible = true,
+		framecolor = :black,
+		backgroundcolor = :white,
+		tellwidth = false,
+		halign = :left,
+	)
 	rowsize!(fig.layout, 1, Aspect(1, 1.0))
 	rowgap!(fig.layout, 10)
 
