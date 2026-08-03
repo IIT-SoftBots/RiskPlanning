@@ -14,6 +14,7 @@ const B1_ANYTIME_VARIANTS = (
 	:BIT_Inflated,
 	:BIT_RDProb,
 	:AIT_Inflated,
+	:AIT_RDProb,
 )
 
 const B1_ANYTIME_CONFIGURATIONS = (
@@ -22,14 +23,10 @@ const B1_ANYTIME_CONFIGURATIONS = (
 	(variant = :RDProb, goal_bias = 0.01),
 	(variant = :RDRisk, goal_bias = 0.01),
 	(variant = :Hybrid, goal_bias = 0.01),
-	(variant = :Inflated, goal_bias = 0.0),
-	(variant = :RDProb, goal_bias = 0.0),
-	(variant = :BIT_Inflated, goal_bias = 0.01),
-	(variant = :BIT_RDProb, goal_bias = 0.01),
 	(variant = :BIT_Inflated, goal_bias = 0.0),
 	(variant = :BIT_RDProb, goal_bias = 0.0),
-	(variant = :AIT_Inflated, goal_bias = 0.01),
 	(variant = :AIT_Inflated, goal_bias = 0.0),
+	(variant = :AIT_RDProb, goal_bias = 0.0),
 )
 
 const B1_ANYTIME_SUMMARY_COLUMNS = [
@@ -66,7 +63,8 @@ function make_anytime_planner(
 	n_samples::Int,
 	cost_steer_threshold::Float64,
 	search_radius_factor::Float64,
-	informed_batch_size::Int,
+	bit_batch_size::Int,
+	ait_batch_size::Int,
 	max_time::Float64,
 	reverse_search_expansions::Int,
 	convergence_log_frequency::Int,
@@ -84,28 +82,35 @@ function make_anytime_planner(
 	elseif variant in (:BIT_Inflated, :BIT_RDProb)
 		return BITStar(
 			n_samples = n_samples,
-			batch_size = informed_batch_size,
+			batch_size = bit_batch_size,
 			search_radius_factor = search_radius_factor,
 			cost_steer_threshold = cost_steer_threshold,
 			sampler = UniformSampler(goal_bias = goal_bias),
 			max_time = max_time,
-			include_goal_sample = false,
+			include_goal_sample = true,
 			convergence_log_frequency = convergence_log_frequency,
 		)
-	elseif variant == :AIT_Inflated
+	elseif variant in (:AIT_Inflated, :AIT_RDProb)
 		return AITStar(
 			n_samples = n_samples,
-			batch_size = informed_batch_size,
+			batch_size = ait_batch_size,
 			search_radius_factor = search_radius_factor,
 			cost_steer_threshold = cost_steer_threshold,
 			sampler = UniformSampler(goal_bias = goal_bias),
 			max_time = max_time,
-			include_goal_sample = false,
+			include_goal_sample = true,
 			reverse_search_expansions = reverse_search_expansions,
 			convergence_log_frequency = convergence_log_frequency,
 		)
 	end
 	error("Unsupported benchmark variant: $variant")
+end
+
+function benchmark1_finder_factory(variant::Symbol)
+	if variant in (:BIT_Inflated, :BIT_RDProb, :AIT_Inflated, :AIT_RDProb)
+		return make_bucket_ntree_finder
+	end
+	return make_ntree_finder
 end
 
 function empty_anytime_summary()
@@ -207,7 +212,7 @@ function anytime_result(
 	started_at = time()
 
 	try
-		sol = plan!(planner, problem, make_ntree_finder)
+		sol = plan!(planner, problem, benchmark1_finder_factory(variant))
 		validate_anytime_run(sol)
 		Random.seed!(20_000_000 * configuration_index + run_id)
 		mc_probs = run_monte_carlo_validation(
@@ -274,7 +279,7 @@ function anytime_result(
 	end
 end
 
-function benchmark1_anytime_problems(; max_step, chi, delta, risk_case, lambda)
+function benchmark1_anytime_problems(; max_step, chi, delta, risk_case, lambda, rd_hybrid_lambda)
 	base_rd_problem = get_paper_scenario(mode = RDMode(max_step))
 	return base_rd_problem, Dict(
 		:Inflated => get_paper_scenario(mode = EuclideanMode(max_step, chi)),
@@ -282,23 +287,24 @@ function benchmark1_anytime_problems(; max_step, chi, delta, risk_case, lambda)
 		:AIT_Inflated => get_paper_scenario(mode = EuclideanMode(max_step, chi)),
 		:CCRRT => make_cc_problem(base_rd_problem, delta),
 		:RDProb => base_rd_problem,
-		:BIT_RDProb => base_rd_problem,
+		:BIT_RDProb => get_paper_scenario(mode = HybridMode(max_step, rd_hybrid_lambda)),
+		:AIT_RDProb => get_paper_scenario(mode = HybridMode(max_step, rd_hybrid_lambda)),
 		:RDRisk => get_paper_scenario(mode = RiskMode(max_step), sev_case = risk_case),
 		:Hybrid => get_paper_scenario(mode = HybridMode(max_step, lambda)),
 	)
 end
 
 """
-	run_benchmark1_anytime_10000(; ...)
+	run_benchmark1_anytime_5000(; ...)
 
 Run the selected benchmark-1 planner and goal-bias configurations sequentially
 with convergence logging, final-path Monte Carlo validation, and atomic per-run
 checkpoints.
 Run this script with `julia --threads=1` so all planner timings are comparable.
 """
-function run_benchmark1_anytime_10000(;
+function run_benchmark1_anytime_5000(;
 	n_runs::Int = 100,
-	n_samples::Int = 10000,
+	n_samples::Int = 5000,
 	n_mc_samples::Int = 10000,
 	max_step::Float64 = 0.3,
 	cost_steer_threshold::Float64 = 0.2,
@@ -306,12 +312,14 @@ function run_benchmark1_anytime_10000(;
 	delta::Float64 = 0.2,
 	risk_case::Int = 1,
 	lambda::Float64 = 1.0e-4,
+	rd_hybrid_lambda::Float64 = 1.0e-8,
 	search_radius_factor::Float64 = 0.5,
-	informed_batch_size::Int = 250,
-	max_time::Float64 = 30.0,
+	bit_batch_size::Int = 1000,
+	ait_batch_size::Int = 500,
+	max_time::Float64 = 300.0,
 	reverse_search_expansions::Int = 32,
 	configurations = collect(B1_ANYTIME_CONFIGURATIONS),
-	output_filename::String = "benchmark1_anytime_10000.jld2",
+	output_filename::String = "benchmark1_anytime_5000_bucket_v3.jld2",
 )
 	Threads.nthreads() == 1 || error(
 		"Anytime benchmark requires one Julia thread; run with `julia --threads=1`",
@@ -323,9 +331,10 @@ function run_benchmark1_anytime_10000(;
 		:Inflated => chi,
 		:BIT_Inflated => chi,
 		:AIT_Inflated => chi,
+		:AIT_RDProb => rd_hybrid_lambda,
 		:CCRRT => delta,
 		:RDProb => 0.0,
-		:BIT_RDProb => 0.0,
+		:BIT_RDProb => rd_hybrid_lambda,
 		:RDRisk => Float64(risk_case),
 		:Hybrid => lambda,
 	)
@@ -335,13 +344,15 @@ function run_benchmark1_anytime_10000(;
 		delta,
 		risk_case,
 		lambda,
+		rd_hybrid_lambda,
 	)
 	validation_cost_func = base_rd_problem.bvp.cost
 	planner_kwargs = (
 		n_samples = n_samples,
 		cost_steer_threshold,
 		search_radius_factor = search_radius_factor,
-		informed_batch_size = informed_batch_size,
+		bit_batch_size = bit_batch_size,
+		ait_batch_size = ait_batch_size,
 		max_time = max_time,
 		reverse_search_expansions = reverse_search_expansions,
 	)
@@ -355,14 +366,22 @@ function run_benchmark1_anytime_10000(;
 		"delta" => delta,
 		"risk_case" => risk_case,
 		"lambda" => lambda,
+		"rd_hybrid_lambda" => rd_hybrid_lambda,
+		"rd_rrt_planning_objective" => "RDProb",
+		"bit_rd_planning_objective" => "RDProbHybrid",
+		"ait_rd_planning_objective" => "RDProbHybrid",
+		"validation_objective" => "RDProb",
 		"search_radius_factor" => search_radius_factor,
-		"informed_batch_size" => informed_batch_size,
-		"goal_biases" => [0.0, 0.01],
-		"informed_include_goal_sample" => false,
+		"bit_batch_size" => bit_batch_size,
+		"ait_batch_size" => ait_batch_size,
+		"rrt_goal_bias" => 0.01,
+		"informed_goal_bias" => 0.0,
+		"informed_include_goal_sample" => true,
+		"informed_goal_samples_per_batch" => 1,
 		"max_time" => max_time,
 		"ait_reverse_search_expansions" => reverse_search_expansions,
 		"convergence_log_frequency" => 1,
-		"finder" => "make_ntree_finder",
+		"finder" => "BIT/AIT: make_bucket_ntree_finder; RRT: make_ntree_finder",
 		"julia_threads" => Threads.nthreads(),
 		"warmup_runs_per_variant" => 1,
 		"gc_before_each_recorded_run" => true,
@@ -410,7 +429,7 @@ function run_benchmark1_anytime_10000(;
 			convergence_log_frequency = 1,
 			goal_bias,
 		)
-		plan!(warmup, problem, make_ntree_finder)
+		plan!(warmup, problem, benchmark1_finder_factory(variant))
 
 		for (missing_index, run_id) in enumerate(missing_ids)
 			summary_row, history_rows = anytime_result(
@@ -436,8 +455,8 @@ function run_benchmark1_anytime_10000(;
 end
 
 function measure_logging_overhead(;
-	n_samples::Int = 10000,
-	variants = [:Inflated, :BIT_Inflated, :AIT_Inflated],
+	n_samples::Int = 5000,
+	variants = [:Inflated, :BIT_Inflated, :AIT_Inflated, :AIT_RDProb],
 )
 	Threads.nthreads() == 1 || error("Logging overhead check requires one Julia thread")
 	_, problems = benchmark1_anytime_problems(
@@ -446,13 +465,15 @@ function measure_logging_overhead(;
 		delta = 0.2,
 		risk_case = 1,
 		lambda = 1.0e-4,
+		rd_hybrid_lambda = 1.0e-8,
 	)
 	planner_kwargs = (
 		n_samples = n_samples,
 		cost_steer_threshold = 0.2,
 		search_radius_factor = 0.5,
-		informed_batch_size = 250,
-		max_time = 30.0,
+		bit_batch_size = 1000,
+		ait_batch_size = 500,
+		max_time = 300.0,
 		reverse_search_expansions = 32,
 	)
 	rows = NamedTuple[]
@@ -463,10 +484,10 @@ function measure_logging_overhead(;
 				variant;
 				planner_kwargs...,
 				convergence_log_frequency = logging ? 1 : -1,
-				goal_bias = 0.01,
+				goal_bias = variant in (:BIT_Inflated, :BIT_RDProb, :AIT_Inflated, :AIT_RDProb) ? 0.0 : 0.01,
 			)
 			GC.gc()
-			sol = plan!(planner, problems[variant], make_ntree_finder)
+			sol = plan!(planner, problems[variant], benchmark1_finder_factory(variant))
 			push!(rows, (
 				PlannerVariant = variant,
 				Logging = logging,
@@ -505,7 +526,7 @@ if abspath(PROGRAM_FILE) == @__FILE__
 			join(B1_ANYTIME_VARIANTS, ','),
 		))
 		measure_logging_overhead(
-			n_samples = parse(Int, get(ENV, "B1_ANYTIME_N_SAMPLES", "10000")),
+			n_samples = parse(Int, get(ENV, "B1_ANYTIME_N_SAMPLES", "5000")),
 			variants = variants,
 		)
 	else
@@ -514,15 +535,15 @@ if abspath(PROGRAM_FILE) == @__FILE__
 			"B1_ANYTIME_CONFIGURATIONS",
 			format_anytime_configurations(B1_ANYTIME_CONFIGURATIONS),
 		))
-		run_benchmark1_anytime_10000(
+		run_benchmark1_anytime_5000(
 			n_runs = parse(Int, get(ENV, "B1_ANYTIME_N_RUNS", "100")),
-			n_samples = parse(Int, get(ENV, "B1_ANYTIME_N_SAMPLES", "10000")),
+			n_samples = parse(Int, get(ENV, "B1_ANYTIME_N_SAMPLES", "5000")),
 			n_mc_samples = parse(Int, get(ENV, "B1_ANYTIME_N_MC_SAMPLES", "10000")),
 			configurations = configurations,
 			output_filename = get(
 				ENV,
 				"B1_ANYTIME_OUTPUT_FILENAME",
-				"benchmark1_anytime_10000.jld2",
+				"benchmark1_anytime_5000_bucket_v3.jld2",
 			),
 		)
 	end
