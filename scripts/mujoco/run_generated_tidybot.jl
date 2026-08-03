@@ -28,7 +28,9 @@ MUJOCO_RUNNER = joinpath(PROJECT_ROOT, "scripts", "mujoco", "mujoco_runner.py")
 		align_heading_with_path=false, heading_lookahead=0.2,
 		tracking_margin=0.01, mujoco_max_tracking_error=1.0e6,
 		rollout_count=10, view=true, view_fps=50, view_speed=2,
-		view_overlay=true, keep_viewer_open_on_done=true)
+		view_overlay=true, keep_viewer_open_on_done=true,
+		save_screenshots=false, screenshot_times=(0.0, 0.33, 0.67, 1.0),
+		screenshot_camera_mode="angled", screenshot_camera_height_scale=1.8)
 
 Generate one reproducible nominal scenario, plan in its inflated robot-center
 configuration space with `HybridMode(0.3, 1e-8)`, and evaluate the same nominal
@@ -66,6 +68,16 @@ function run_generated_tidybot(
 	overlay_update_stride::Integer = 5,
 	max_overlay_geoms::Integer = 512,
 	keep_viewer_open_on_done::Bool = true,
+	save_screenshots::Bool = false,
+	screenshot_times = (0.0, 0.33, 0.67, 1.0),
+	screenshot_realization::Integer = 0,
+	screenshot_width::Integer = 1600,
+	screenshot_height::Integer = 1000,
+	screenshot_camera_mode::AbstractString = "angled",
+	screenshot_camera_height_scale::Real = 1.8,
+	screenshot_camera_x_offset_scale::Real = 0.0,
+	screenshot_camera_y_offset_scale::Real = 0.0,
+	screenshot_dirname::AbstractString = "screenshots",
 )
 	spec = generate_seeded_scenario_spec(
 		scenario_seed;
@@ -127,6 +139,7 @@ function run_generated_tidybot(
 	mjcf_path = joinpath(run_dir, "scene.mjcf")
 	summary_path = joinpath(run_dir, "summary.json")
 	plan_plot_path = joinpath(run_dir, plan_plot_filename)
+	screenshot_dir = joinpath(run_dir, screenshot_dirname)
 	write_mujoco_experiment_bundle(bundle_path, bundle)
 	if plot_plan
 		fig = plot_solution(problem, solution; graph_edge_alpha = 1.0, fontsize = 35, show_graph = true)
@@ -142,6 +155,23 @@ function run_generated_tidybot(
 		"--evaluate", "--summary-output", summary_path,
 	]
 	run(Cmd(Cmd(evaluate_command); dir = project_root))
+
+	if save_screenshots
+		screenshot_command = String[
+			"uv", "run", "--project", project_root, "python", mujoco_runner, bundle_path,
+			"--xml-output", mjcf_path,
+			"--screenshot-times", join(string.(screenshot_times), ","),
+			"--screenshot-dir", screenshot_dir,
+			"--screenshot-realization", string(screenshot_realization),
+			"--screenshot-width", string(screenshot_width),
+			"--screenshot-height", string(screenshot_height),
+			"--screenshot-camera-mode", screenshot_camera_mode,
+			"--screenshot-camera-height-scale", string(screenshot_camera_height_scale),
+			"--screenshot-camera-x-offset-scale", string(screenshot_camera_x_offset_scale),
+			"--screenshot-camera-y-offset-scale", string(screenshot_camera_y_offset_scale),
+		]
+		run(Cmd(Cmd(screenshot_command); dir = project_root))
+	end
 
 	if view
 		view_command = String[
@@ -178,6 +208,7 @@ function run_generated_tidybot(
 		mjcf_path = mjcf_path,
 		summary_path = summary_path,
 		plan_plot_path = plan_plot_path,
+		screenshot_dir = screenshot_dir,
 	)
 end
 
@@ -194,5 +225,11 @@ end
 		project_root = PROJECT_ROOT,
 		mujoco_runner = MUJOCO_RUNNER,
 		align_heading_with_path = true,
-		view_overlay= false
-	)
+		view = false,
+		view_overlay = false,
+		save_screenshots = true,
+		screenshot_times = (0.0, 0.25, 0.5, 0.75, 1.0),
+		screenshot_camera_mode = "angled",
+		screenshot_camera_height_scale = 0.6,
+		screenshot_camera_y_offset_scale = -0.3
+	);

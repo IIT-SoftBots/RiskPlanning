@@ -16,7 +16,9 @@ import math
 import multiprocessing
 import os
 import random
+import struct
 import time
+import zlib
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -41,6 +43,8 @@ DEFAULT_VIEW_FPS = 50.0
 DEFAULT_VIEW_SPEED = 2.0
 DEFAULT_OVERLAY_UPDATE_STRIDE = 5
 DEFAULT_MAX_OVERLAY_GEOMS = 512
+DEFAULT_SCREENSHOT_WIDTH = 1600
+DEFAULT_SCREENSHOT_HEIGHT = 1000
 SUMMARY_SAMPLE_HZ = 20.0
 ROOM_WALL_HEIGHT = 0.8
 ROOM_WALL_THICKNESS = 0.05
@@ -85,7 +89,16 @@ def load_bundle(path: str | Path) -> dict[str, Any]:
     return bundle
 
 
-def build_mjcf(bundle: Mapping[str, Any]) -> str:
+def build_mjcf(
+    bundle: Mapping[str, Any],
+    *,
+    offscreen_width: int | None = None,
+    offscreen_height: int | None = None,
+    screenshot_camera_mode: str | None = None,
+    screenshot_camera_height_scale: float = 1.8,
+    screenshot_camera_x_offset_scale: float = 0.0,
+    screenshot_camera_y_offset_scale: float = 0.0,
+) -> str:
     """Build MJCF with TidyBot, fixed geometry, and resettable uncertain bodies."""
     _validate_bundle(bundle)
     rollout = _rollout_config(bundle)
@@ -100,6 +113,7 @@ def build_mjcf(bundle: Mapping[str, Any]) -> str:
         integrator="implicitfast",
     )
     ET.SubElement(root, "size", nconmax="400", njmax="200")
+    _add_offscreen_visual(root, offscreen_width, offscreen_height)
     _add_defaults(root)
     _add_mujoco_assets(root, bundle)
 
@@ -107,6 +121,15 @@ def build_mjcf(bundle: Mapping[str, Any]) -> str:
     _add_workspace_visual(worldbody, bundle["workspace"])
     _add_workspace_walls(worldbody, bundle["workspace"])
     _add_overview_camera(worldbody, bundle["workspace"])
+    if screenshot_camera_mode is not None:
+        _add_screenshot_camera(
+            worldbody,
+            bundle["workspace"],
+            screenshot_camera_mode,
+            screenshot_camera_height_scale,
+            screenshot_camera_x_offset_scale,
+            screenshot_camera_y_offset_scale,
+        )
     _add_goal_marker(worldbody, bundle["goal"])
 
     for index, obstacle in enumerate(bundle["deterministic_obstacles"]):
@@ -128,10 +151,30 @@ def build_mjcf(bundle: Mapping[str, Any]) -> str:
     return ET.tostring(root, encoding="unicode")
 
 
-def build_model(bundle: Mapping[str, Any]) -> Any:
+def build_model(
+    bundle: Mapping[str, Any],
+    *,
+    offscreen_width: int | None = None,
+    offscreen_height: int | None = None,
+    screenshot_camera_mode: str | None = None,
+    screenshot_camera_height_scale: float = 1.8,
+    screenshot_camera_x_offset_scale: float = 0.0,
+    screenshot_camera_y_offset_scale: float = 0.0,
+) -> Any:
     """Compile the generated model with the native ``mujoco`` Python bindings."""
     mujoco = _native_mujoco()
-    return getattr(mujoco, "MjModel").from_xml_string(build_mjcf(bundle), _mujoco_assets())
+    return getattr(mujoco, "MjModel").from_xml_string(
+        build_mjcf(
+            bundle,
+            offscreen_width=offscreen_width,
+            offscreen_height=offscreen_height,
+            screenshot_camera_mode=screenshot_camera_mode,
+            screenshot_camera_height_scale=screenshot_camera_height_scale,
+            screenshot_camera_x_offset_scale=screenshot_camera_x_offset_scale,
+            screenshot_camera_y_offset_scale=screenshot_camera_y_offset_scale,
+        ),
+        _mujoco_assets(),
+    )
 
 
 def reset_h3_environment(model: Any, data: Any, bundle: Mapping[str, Any], realization_index: int) -> Any:
@@ -674,6 +717,17 @@ def _add_defaults(root: ET.Element) -> None:
     ET.SubElement(collision, "geom", type="mesh", group="3")
 
 
+def _add_offscreen_visual(root: ET.Element, width: int | None, height: int | None) -> None:
+    if width is None and height is None:
+        return
+    if width is None or height is None:
+        raise ValueError("offscreen_width and offscreen_height must be provided together.")
+    if width <= 0 or height <= 0:
+        raise ValueError("offscreen_width and offscreen_height must be positive.")
+    visual = ET.SubElement(root, "visual")
+    ET.SubElement(visual, "global", offwidth=str(width), offheight=str(height))
+
+
 def _add_mujoco_assets(root: ET.Element, bundle: Mapping[str, Any]) -> None:
     asset = ET.SubElement(root, "asset")
     ET.SubElement(asset, "material", name="black", rgba="0.11372549 0.11372549 0.10196078 1")
@@ -791,6 +845,32 @@ def _add_overview_camera(worldbody: ET.Element, workspace: Mapping[str, Any]) ->
         pos=_vector((center_x, center_y - 0.35 * span, height)),
         xyaxes="1 0 0 0 0.7 0.7",
     )
+
+
+def _add_screenshot_camera(
+    worldbody: ET.Element,
+    workspace: Mapping[str, Any],
+    mode: str,
+    height_scale: float,
+    x_offset_scale: float,
+    y_offset_scale: float,
+) -> None:
+    lo_x, lo_y = _xy(workspace["lo"], "workspace.lo")
+    hi_x, hi_y = _xy(workspace["hi"], "workspace.hi")
+    center_x = (lo_x + hi_x) / 2
+    center_y = (lo_y + hi_y) / 2
+    span = max(hi_x - lo_x, hi_y - lo_y)
+    height = max(1.0, height_scale * span)
+    mode = mode.lower()
+    if mode == "topdown":
+        pos = (center_x + x_offset_scale * span, center_y + y_offset_scale * span, height)
+        xyaxes = "1 0 0 0 1 0"
+    elif mode in ("angled", "overview"):
+        pos = (center_x + x_offset_scale * span, center_y + (y_offset_scale - 0.5) * span, height)
+        xyaxes = "1 0 0 0 0.55 0.85"
+    else:
+        raise ValueError("screenshot camera mode must be 'angled', 'topdown', or 'overview'.")
+    ET.SubElement(worldbody, "camera", name="screenshot", pos=_vector(pos), xyaxes=xyaxes)
 
 
 def _add_goal_marker(worldbody: ET.Element, goal: Mapping[str, Any]) -> None:
@@ -1284,6 +1364,47 @@ def main() -> None:
     parser.add_argument("--view-realization", type=int, default=0, help="Zero-based embedded H3 realization to display")
     parser.add_argument("--view-fps", type=float, default=DEFAULT_VIEW_FPS, help="Maximum viewer refresh rate")
     parser.add_argument("--view-speed", type=float, default=DEFAULT_VIEW_SPEED, help="Simulated seconds per wall-clock second")
+    parser.add_argument(
+        "--screenshot-times",
+        help="Comma-separated normalized path times in [0, 1] to render headlessly as PNG screenshots",
+    )
+    parser.add_argument(
+        "--screenshot-dir",
+        type=Path,
+        help="Directory for headless PNG screenshots; defaults to a screenshots directory next to the bundle",
+    )
+    parser.add_argument(
+        "--screenshot-realization",
+        type=int,
+        default=0,
+        help="Zero-based embedded H3 realization to render for headless screenshots",
+    )
+    parser.add_argument("--screenshot-width", type=int, default=DEFAULT_SCREENSHOT_WIDTH, help="Headless screenshot width in pixels")
+    parser.add_argument("--screenshot-height", type=int, default=DEFAULT_SCREENSHOT_HEIGHT, help="Headless screenshot height in pixels")
+    parser.add_argument(
+        "--screenshot-camera-mode",
+        choices=("angled", "topdown", "overview"),
+        default="angled",
+        help="Camera mode for headless screenshots",
+    )
+    parser.add_argument(
+        "--screenshot-camera-height-scale",
+        type=float,
+        default=1.8,
+        help="Screenshot camera height as a multiple of the larger workspace dimension",
+    )
+    parser.add_argument(
+        "--screenshot-camera-x-offset-scale",
+        type=float,
+        default=0.0,
+        help="Screenshot camera x offset as a multiple of the larger workspace dimension",
+    )
+    parser.add_argument(
+        "--screenshot-camera-y-offset-scale",
+        type=float,
+        default=0.0,
+        help="Screenshot camera y offset as a multiple of the larger workspace dimension",
+    )
     parser.add_argument("--no-overlay", action="store_false", dest="view_overlay", help="Disable planned/executed path viewer overlays")
     parser.set_defaults(close_viewer_on_done=False)
     parser.add_argument(
@@ -1319,7 +1440,18 @@ def main() -> None:
         raise SystemExit("bundle is required unless --measure-robot is used")
 
     bundle = load_bundle(arguments.bundle)
-    xml = build_mjcf(bundle)
+    screenshot_times = _parse_screenshot_times(arguments.screenshot_times) if arguments.screenshot_times is not None else None
+    offscreen_width = arguments.screenshot_width if screenshot_times is not None else None
+    offscreen_height = arguments.screenshot_height if screenshot_times is not None else None
+    xml = build_mjcf(
+        bundle,
+        offscreen_width=offscreen_width,
+        offscreen_height=offscreen_height,
+        screenshot_camera_mode=arguments.screenshot_camera_mode if screenshot_times is not None else None,
+        screenshot_camera_height_scale=arguments.screenshot_camera_height_scale,
+        screenshot_camera_x_offset_scale=arguments.screenshot_camera_x_offset_scale,
+        screenshot_camera_y_offset_scale=arguments.screenshot_camera_y_offset_scale,
+    )
     output_path = arguments.xml_output or arguments.bundle.with_suffix(".mjcf")
     output_path.write_text(xml, encoding="utf-8")
     if arguments.evaluate:
@@ -1340,11 +1472,140 @@ def main() -> None:
             arguments.close_viewer_on_done,
             arguments.max_overlay_geoms,
         )
+    if screenshot_times is not None:
+        screenshot_dir = arguments.screenshot_dir or arguments.bundle.parent / "screenshots"
+        saved_paths = _render_screenshots(
+            bundle,
+            screenshot_times,
+            screenshot_dir,
+            arguments.screenshot_realization,
+            arguments.screenshot_width,
+            arguments.screenshot_height,
+            arguments.screenshot_camera_mode,
+            arguments.screenshot_camera_height_scale,
+            arguments.screenshot_camera_x_offset_scale,
+            arguments.screenshot_camera_y_offset_scale,
+        )
+        print(json.dumps({"screenshots": [str(path) for path in saved_paths]}, indent=2))
     elif not arguments.evaluate:
         model = build_model(bundle)
         _validate_tidybot_model(model)
         realization_count = len(bundle["h3"]["realizations"])
         print(f"Compiled {model.nbody} bodies, {model.ngeom} geoms, and {model.nu} actuators with {realization_count} H3 states: {output_path}")
+
+
+def _parse_screenshot_times(value: str) -> list[float]:
+    fractions = []
+    for item in value.split(","):
+        stripped = item.strip()
+        if not stripped:
+            continue
+        fraction = float(stripped)
+        if not 0.0 <= fraction <= 1.0:
+            raise ValueError("screenshot times must be normalized values in [0, 1].")
+        fractions.append(fraction)
+    if not fractions:
+        raise ValueError("--screenshot-times must contain at least one normalized value.")
+    return sorted(fractions)
+
+
+def _render_screenshots(
+    bundle: Mapping[str, Any],
+    screenshot_times: Sequence[float],
+    screenshot_dir: Path,
+    realization_index: int = 0,
+    width: int = DEFAULT_SCREENSHOT_WIDTH,
+    height: int = DEFAULT_SCREENSHOT_HEIGHT,
+    camera_mode: str = "angled",
+    camera_height_scale: float = 1.8,
+    camera_x_offset_scale: float = 0.0,
+    camera_y_offset_scale: float = 0.0,
+) -> list[Path]:
+    """Replay one realization without a viewer and save PNG frames from normalized path times."""
+    if width <= 0 or height <= 0:
+        raise ValueError("screenshot width and height must be positive.")
+    if not screenshot_times:
+        return []
+    mujoco = _native_mujoco()
+    model = build_model(
+        bundle,
+        offscreen_width=width,
+        offscreen_height=height,
+        screenshot_camera_mode=camera_mode,
+        screenshot_camera_height_scale=camera_height_scale,
+        screenshot_camera_x_offset_scale=camera_x_offset_scale,
+        screenshot_camera_y_offset_scale=camera_y_offset_scale,
+    )
+    data = mujoco.MjData(model)
+    selected_realization = _view_realization_index(bundle, realization_index)
+    if selected_realization is None:
+        _reset_tidybot_pose(mujoco, model, data, bundle)
+    else:
+        reset_h3_environment(model, data, bundle, selected_realization)
+
+    rollout = _rollout_config(bundle)
+    path = [_xy(point, f"robot_centerline[{index}]") for index, point in enumerate(bundle["robot_centerline"])]
+    profile = ArcLengthProfile(path, rollout["max_speed"], rollout["max_acceleration"])
+    target_times = [(fraction, fraction * profile.total_time) for fraction in screenshot_times]
+    max_requested_time = max((time_value for _, time_value in target_times), default=0.0)
+    if max_requested_time > rollout["max_simulation_time"]:
+        raise ValueError("normalized screenshot times exceed rollout.max_simulation_time after scaling to the path duration.")
+    x_actuator = _actuator_id(model, "joint_x")
+    y_actuator = _actuator_id(model, "joint_y")
+    yaw_actuator = _actuator_id(model, "joint_th")
+    steps_per_control = max(1, int(round(rollout["control_timestep"] / model.opt.timestep)))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    saved_paths = []
+    step = 0
+    last_yaw_reference = rollout["initial_yaw"]
+    with mujoco.Renderer(model, height=height, width=width) as renderer:
+        for index, (fraction, target_time) in enumerate(target_times):
+            while float(data.time) < target_time:
+                if step % steps_per_control == 0:
+                    ref = profile.reference_at(float(data.time))
+                    data.ctrl[x_actuator] = ref[0]
+                    data.ctrl[y_actuator] = ref[1]
+                    if rollout["heading_mode"] == "path_tangent":
+                        last_yaw_reference = profile.heading_at(
+                            float(data.time), rollout["heading_lookahead"], last_yaw_reference
+                        )
+                    else:
+                        last_yaw_reference = rollout["initial_yaw"]
+                    data.ctrl[yaw_actuator] = last_yaw_reference
+                mujoco.mj_step(model, data)
+                step += 1
+            renderer.update_scene(data, camera="screenshot")
+            image = renderer.render()
+            filename = f"screenshot_{index:03d}_u{fraction:05.3f}_t{target_time:07.3f}.png"
+            output_path = screenshot_dir / filename
+            _write_png_rgb(output_path, image)
+            saved_paths.append(output_path)
+    return saved_paths
+
+
+def _write_png_rgb(path: Path, image: Any) -> None:
+    """Write an RGB/RGBA uint8 image as PNG without adding an image dependency."""
+    height = len(image)
+    if height == 0:
+        raise ValueError("Cannot write an empty PNG image.")
+    width = len(image[0])
+    color_type = 6 if len(image[0][0]) == 4 else 2
+    bytes_per_pixel = 4 if color_type == 6 else 3
+    raw_rows = []
+    for row in image:
+        row_bytes = bytearray()
+        for pixel in row:
+            row_bytes.extend(int(channel) & 0xFF for channel in pixel[:bytes_per_pixel])
+        raw_rows.append(b"\x00" + bytes(row_bytes))
+    raw = b"".join(raw_rows)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        checksum = zlib.crc32(kind + data) & 0xFFFFFFFF
+        return struct.pack("!I", len(data)) + kind + data + struct.pack("!I", checksum)
+
+    header = struct.pack("!IIBBBBB", width, height, 8, color_type, 0, 0, 0)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
 def _view_bundle(
