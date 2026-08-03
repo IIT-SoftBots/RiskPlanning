@@ -6,7 +6,7 @@ using ..RiskCostsDefinitions
 using ..CollisionChecking
 using ..SolutionUtils
 using ..Dynamics
-using GLMakie
+using CairoMakie
 using ColorSchemes
 using StaticArrays
 using LinearAlgebra

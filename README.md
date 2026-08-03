@@ -1,118 +1,142 @@
 # RiskPlanning.jl
-    
+
+RiskPlanning.jl is a Julia package for risk-aware motion planning with uncertain obstacles. It contains RRT*-style and informed sampling planners, risk-density cost models, collision checking utilities, plotting helpers, and scripts used to run benchmarks and reproduce paper figures.
+
+The main package is intended to be usable in both interactive desktop sessions and headless environments such as GitHub Actions. Package-level plotting uses `CairoMakie`; scripts that need an interactive window can explicitly activate `GLMakie`.
+
+## Requirements
+
+- Julia 1.11.6 or newer 1.x release
+- A local clone of this repository
+- Optional: OpenGL/display support if running scripts that use `GLMakie`
+
+## Setup
+
+From the repository root:
+
+```bash
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+```
+
+Optional precompile step:
+
+```bash
+julia --project=. -e 'using Pkg; Pkg.precompile()'
+```
+
 ## Quick Start
 
-To run a basic planning scenario and visualize the result, you can use the following script, which is a simplified version of `scripts/prova.jl`:
+This example runs the paper scenario with `RRTStar` and saves a plot using the headless-safe Cairo backend.
 
 ```julia
+using CairoMakie
 using RiskPlanning
-using GLMakie # For plotting
 
-# 1. Load a pre-defined scenario from the paper
 problem = get_paper_scenario()
 
-# 2. Configure the RRT* planner
-# We'll use a FrontierSampler and 5000 samples.
 planner = RRTStar(
-    n_samples=5000,
-    sampler=FrontierSampler(goal_bias=0.05)
+	n_samples = 5000,
+	sampler = FrontierSampler(goal_bias = 0.05),
 )
 
-# 3. Run the planner
-# We must specify a neighbor-finding strategy, like the Quadtree-based one.
 solution = plan!(planner, problem, make_ntree_finder)
 
-# 4. Summarize and plot the results
 if is_successful(solution)
-    summarize_solution(solution, problem, planner)
-    fig = plot_solution(problem, solution)
-    display(fig) # Show the plot
+	summarize_solution(solution, problem, planner)
+	fig = plot_solution(problem, solution)
+	mkpath("plots")
+	save("plots/example_solution.png", fig)
 else
-    @error "Planning failed to find a solution."
+	@error "Planning failed to find a solution."
 end
 ```
 
-## Directory Structure
-
-The project is organized to separate concerns and facilitate modular development.
-
--   `src/`: Contains all core source code.
-    -   `planners/`: The main RRT* algorithm implementation.
-    -   `samplers/`: Sampler implementations (`UniformSampler`, `FrontierSampler`, etc.).
-    -   `finders/`: Neighbor-finding strategies (`KDTreeFinder`, `NTreeFinder`).
-    -   `risk_computation.jl`: The core mathematical formulas for cost functions.
-    -   `planning_core.jl`: Defines the abstract interfaces (`AbstractPlanner`, `PlanningProblem`).
-    -   `...`: Other core modules for geometry, dynamics, etc.
--   `scripts/`: Executable scripts for running benchmarks and examples.
-    -   `prova.jl`: A simple script to test a single planner run.
-    -   `sampler_finder_benchmark.jl`: A comprehensive benchmark for comparing samplers and finders.
-    -   `vsRRTinflated.jl`: The script to reproduce the paper's comparison against RRT* with inflated obstacles.
--   `data/`: Default output directory for benchmark results (managed by `DrWatson.jl`).
--   `plots/`: Default output directory for saved plots (managed by `DrWatson.jl`).
--   `Project.toml`: The Julia project file defining dependencies.
-
-## Key Architectural Components
-
-The framework is built from the following orthogonal components:
-
-- **`planning_core.jl`**: Defines the fundamental interfaces (`AbstractPlanner`, `PlanningProblem`, `PlannerSolution`). 
-
-- **`planners/RRT.jl`**: Contains the `RRTStar` algorithm. This implementation acts as a "scaffolding" that executes the sample, connect, and rewire steps. It is agnostic to the specific cost function or sampling strategy being used.
-
-- **`sampling_utils.jl`**: Defines the `AbstractSampler` interface and a suite of concrete sampling strategies (e.g., `UniformSampler`, `FrontierSampler`, `MahalanobisFrontierSampler`). The sampler guide the search based on its specific heuristic.
-
-- **`risk_costs_definitions.jl` & `risk_computation.jl`**: The mathematical core of the risk-aware functionality.
-    - `_definitions`: Defines the cost function types (`RDProb`, `RDRisk`, etc.) and their required data structures (`UncertainObstacle`).
-    - `_computation`: Implements the actual mathematical formulas for both the **forward problem** (calculating the cost of a given path) and the **inverse problem** (finding a path segment that corresponds to a given cost budget).
-
-- **`neighbor_finders.jl`**: Provides an abstraction (`NeighborFinder`) for the spatial
-  data structures (e.g., `KDTreeFinder`, `NTreeFinder`) used for efficient
-  nearest-neighbor and range queries.
-
-- **`reporting_utils.jl`**: (Optional) Provides utilities for summarizing and
-  pretty-printing single-run or multi-run benchmark results.
-
-## 3. Theory vs. Practice: The Asymptotic Optimality Gap
-
-While the RRT* algorithm provides a theoretical guarantee of asymptotic optimality, our implementation, RD-RRT*, makes several practical compromises for the sake of computational feasibility. It is crucial to understand these deviations:
-
-1.  **Heuristic `Near` Neighbor Search**: The RRT* proof requires finding neighbors within a "ball" defined by the problem's cost metric. For Risk Density, this is computationally intractable. We instead use a **Euclidean ball** as a fast, heuristic-based filter to generate a candidate set of neighbors. The exact risk cost is then computed only for this small set.
-
-2.  **Fixed Rewiring Radius**: The optimality proof requires the search radius to shrink as a function of the number of samples (`n`). Our implementation uses a **fixed Euclidean radius**, which simplifies the algorithm but forgoes the guarantee of converging to the optimal path.
-
-3.  **Heuristic `steer` Function**: The theoretical `steer` function is assumed to be able to connect any two sufficiently close points. Our implementation is a practical heuristic that truncates motion based on both a maximum Euclidean distance and a maximum risk-cost budget.
-
-Consequently RD-RRT* it is **not guaranteed to be asymptotically optimal**.
-
-## The Anatomy of a Planner Call (A High-Level Trace)
+For an interactive local window, load and activate `GLMakie` in your script before display:
 
 ```julia
-plan!(planner, problem, finder_factory)
- │
- ├─ [GENERIC RRT* LOGIC in planners/RRT.jl]
- │   The main loop iterates, performing the RRT* steps. For each iteration:
- │
- ├─ STEP 1: SAMPLE
- │   └─ sample(sampler, state, problem)
- │        │
- │        └─ [DISPATCH ON SAMPLER TYPE in sampling_utils.jl]
- │           This calls the specialized logic for `UniformSampler`,
- │           `FrontierSampler`, etc.
- │
- ├─ STEP 2: STEER
- │   └─ steer_towards(problem.bvp, x_nearest, x_rand, ...)
- │        │
- │        └─ [DISPATCH ON COST TYPE in risk_computation.jl]
- │           Julia inspects `problem.bvp.cost` and selects the appropriate
- │           `steer_towards` method (e.g., the one for `RiskCosts`).
- │           This is where the forward and inverse problems are solved.
- │
- └─ STEP 3: CHOOSE PARENT / REWIRE
-     ├─ [HEURISTIC FILTERING in planners/RRT.jl]
-     │   `find_neighbors_in_range!(..., finder, x_new, euclidean_radius)`
-     │   This uses the geometric `finder` with a Euclidean radius.
-     │
-     └─ [EXACT EVALUATION in planners/RRT.jl]
-        For each candidate in the small filtered set:
-        └─ `cost = bvp(candidate_state, x_new)`  <-- Calls the true risk function.
+using GLMakie
+
+GLMakie.activate!()
+display(GLMakie.Screen(), fig)
 ```
+
+## Running Tests
+
+Run the package test suite with:
+
+```bash
+julia --project=. test/runtests.jl
+```
+
+The current test entrypoint is `test/runtests.jl`. It includes regression tests for neighbor finding, informed search behavior, benchmark configuration, convergence history, scenario specs, and MuJoCo bundle serialization.
+
+## CI
+
+This repository has GitHub Actions CI configured in `.github/workflows/CI.yml`.
+
+CI runs on pushes to `main`, tags, and pull requests. The workflow installs Julia, builds the package, and runs:
+
+```bash
+julia --project=. --color=yes test/runtests.jl
+```
+
+If CI fails on package import with `GLFWError` or a missing `DISPLAY`, check for new package-level imports of `GLMakie`. Library code should avoid requiring an interactive OpenGL backend during import; use `CairoMakie` or backend-independent Makie APIs instead.
+
+## Repository Layout
+
+- `src/RiskPlanning.jl`: module entrypoint and public exports
+- `src/planners/RRT.jl`: `RRTStar` implementation and core tree expansion logic
+- `src/planners/BIT.jl`: `BITStar` implementation
+- `src/planners/AIT.jl`: `AITStar` implementation
+- `src/planners/informed_search_utils/`: informed-search helpers, heuristics, pruning, edge caches, and batch state
+- `src/risk_costs_definitions.jl`: risk and cost model types such as `RDProb`, `RDRisk`, and `RDProbHybrid`
+- `src/risk_computation.jl`: forward and inverse risk-cost computations and steering logic
+- `src/collision_checking.jl`: deterministic and probabilistic collision checks
+- `src/neighbor_finders.jl`: nearest-neighbor abstractions and implementations
+- `src/sampling_utils.jl`: `UniformSampler`, `FrontierSampler`, `MahalanobisFrontierSampler`, and related hooks
+- `src/scenarios.jl`: predefined and generated planning scenarios
+- `src/plotting.jl`: scenario and solution plotting helpers
+- `src/mujoco.jl`: utilities for MuJoCo experiment bundles
+- `scripts/`: benchmark, analysis, plotting, and reproduction scripts
+- `test/`: package tests included by `test/runtests.jl`
+
+## Main Concepts
+
+- `PlanningProblem`: start, goal, workspace, collision checker, and boundary-value problem.
+- `PlannerSolution`: output tree, path, costs, status, timing, and convergence history.
+- `RRTStar`, `BITStar`, `AITStar`: planner implementations exposed by the package.
+- `NeighborFinder`: spatial data structure abstraction used by planners for nearest and range queries.
+- `AbstractSampler`: sampler interface used to swap exploration strategies without changing planner logic.
+- `RiskCosts`: cost models for risk-density planning under uncertainty.
+
+## Benchmarks And Analysis
+
+Benchmark scripts live under `scripts/benchmarks/`. Examples:
+
+```bash
+julia --project=. scripts/benchmarks/benchmark1_anytime_5000.jl
+julia --project=. scripts/benchmarks/benchmark7_timing_breakdown.jl
+julia --project=. scripts/benchmarks/benchmark9_mujoco_rd_probability.jl
+```
+
+Analysis scripts live under `scripts/analysis_*.jl`. For example:
+
+```bash
+julia --project=. scripts/analysis_b7_timing_breakdown.jl
+```
+
+Most scripts call `@quickactivate "RiskPlanning"`, but running them from the repository root with `--project=.` is still recommended.
+
+## Notes On Optimality
+
+RD-RRT* uses RRT* structure but makes practical approximations for tractability:
+
+1. Neighbor filtering is Euclidean, then candidate edges are evaluated with the actual risk cost.
+2. The implementation commonly uses fixed or configured radius functions rather than the exact shrinking radius required by the classical proof.
+3. Steering is constrained by both geometric and risk-cost budgets.
+
+Because of these approximations, the risk-aware planner is not guaranteed to be asymptotically optimal in the strict classical RRT* sense.
+
+## License
+
+This project is licensed under the MIT License. See `LICENSE` for details.

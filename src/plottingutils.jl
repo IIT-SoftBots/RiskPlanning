@@ -5,7 +5,7 @@ module PlottingUtils
 using ..RiskPlanning
 using ..PlanningCore
 using DataFrames, Statistics
-using GLMakie, ColorSchemes
+using CairoMakie, ColorSchemes
 using Infiltrator
 
 export plot_benchmark_inflated, plot_benchmark_hybrid, plot_paper_comparison_hybrid, plot_paper_comparison_inflated
