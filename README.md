@@ -2,7 +2,7 @@
 
 RiskPlanning.jl is a Julia package for risk-aware motion planning with uncertain obstacles. It contains RRT*-style and informed sampling planners, risk-density cost models, collision checking utilities, plotting helpers, and scripts used to run benchmarks and reproduce paper figures.
 
-The main package is intended to be usable in both interactive desktop sessions and headless environments such as GitHub Actions. Package-level plotting uses `CairoMakie`; scripts that need an interactive window can explicitly activate `GLMakie`.
+The main package is intended to be usable in both interactive desktop sessions and headless environments. Package-level plotting uses `CairoMakie`; scripts that need an interactive window can explicitly activate `GLMakie`.
 
 ## Requirements
 
@@ -23,6 +23,12 @@ Optional precompile step:
 ```bash
 julia --project=. -e 'using Pkg; Pkg.precompile()'
 ```
+
+## DrWatson
+
+This project uses `DrWatson.jl` for project activation and reproducible paths in scripts. Most scripts start with `@quickactivate "RiskPlanning"`, and generated benchmark data or figures are typically written relative to the project with DrWatson helpers such as `datadir`, `plotsdir`, and `srcdir`.
+
+Running scripts from the repository root with `--project=.` is still recommended so the local environment and manifest are used consistently.
 
 ## Quick Start
 
@@ -70,18 +76,6 @@ julia --project=. test/runtests.jl
 
 The current test entrypoint is `test/runtests.jl`. It includes regression tests for neighbor finding, informed search behavior, benchmark configuration, convergence history, scenario specs, and MuJoCo bundle serialization.
 
-## CI
-
-This repository has GitHub Actions CI configured in `.github/workflows/CI.yml`.
-
-CI runs on pushes to `main`, tags, and pull requests. The workflow installs Julia, builds the package, and runs:
-
-```bash
-julia --project=. --color=yes test/runtests.jl
-```
-
-If CI fails on package import with `GLFWError` or a missing `DISPLAY`, check for new package-level imports of `GLMakie`. Library code should avoid requiring an interactive OpenGL backend during import; use `CairoMakie` or backend-independent Makie APIs instead.
-
 ## Repository Layout
 
 - `src/RiskPlanning.jl`: module entrypoint and public exports
@@ -126,16 +120,6 @@ julia --project=. scripts/analysis_b7_timing_breakdown.jl
 ```
 
 Most scripts call `@quickactivate "RiskPlanning"`, but running them from the repository root with `--project=.` is still recommended.
-
-## Notes On Optimality
-
-RD-RRT* uses RRT* structure but makes practical approximations for tractability:
-
-1. Neighbor filtering is Euclidean, then candidate edges are evaluated with the actual risk cost.
-2. The implementation commonly uses fixed or configured radius functions rather than the exact shrinking radius required by the classical proof.
-3. Steering is constrained by both geometric and risk-cost budgets.
-
-Because of these approximations, the risk-aware planner is not guaranteed to be asymptotically optimal in the strict classical RRT* sense.
 
 ## License
 
