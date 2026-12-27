@@ -13,6 +13,7 @@ include("geometry.jl")
 include("dynamics.jl")
 include("risk_costs_definitions.jl")
 include("risk_computation.jl")
+include("entry_count.jl")
 include("collision_checking.jl")
 include("planning_core.jl")
 
@@ -29,11 +30,13 @@ include("planners/informed_search_utils.jl")
 include("planners/RRT.jl")
 include("planners/BIT.jl")
 include("planners/AIT.jl")
+include("planners/SpaceTime.jl")
 
 # --- 4. High-Level Utilities: Tools for running experiments and analyzing results ---
 include("scenarios.jl")
 include("mujoco.jl")
 include("simulationutils.jl")
+include("error_simulation.jl")
 include("plotting.jl")
 include("plottingutils.jl")
 include("reporting_utils.jl")
@@ -72,6 +75,13 @@ export RiskCosts, RDensity, RDProb, RDRisk, RDProbHybrid
 export RDSteering, RDProbSteering, RDRiskSteering, HybridSteering, CCProbSteering
 export is_probabilistically_feasible
 
+# Entry count: moving Gaussian errors and polygons
+using .EntryCount
+export ConvexPolygon, box_polygon, regular_polygon, minkowski_difference
+export AbstractErrorModel, FrozenError, SettledError, PredictionError, TrackingLoop, ConstantVelocity, joint_covariance
+export MovingObstacle, EntryCountCost, entry_rate, entry_count, SpaceTimeSteering, BoundedSpeed
+export OnePoint, OnePointTilted, UpperBound, LowerBound, LogQuadratic, GaussPoints, FirstOrder
+
 # Planners & Components
 using .RRTPlanner
 export RRTStar, constant_radius_fn, shrinking_radius_fn, linear_decay_fn, exponential_decay_fn
@@ -79,6 +89,8 @@ using .BITPlanner
 export BITStar, bit_constant_radius_fn, bit_rgg_radius_fn
 using .AITPlanner
 export AITStar, ait_constant_radius_fn, ait_rgg_radius_fn
+using .SpaceTimePlanner
+export SpaceTimeGraph, refine_path
 using .NeighborFinders
 export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder, make_bucket_ntree_finder
 export BucketNTreeFinder, delete_from_finder!
@@ -104,6 +116,8 @@ export mujoco_experiment_bundle_dict, write_mujoco_experiment_bundle
 using .Simulation
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
 export mc_simulation_composite_h2, mc_simulation_composite_h3, run_composite_mc_validation
+using .ErrorSimulation
+export simulate_dynamics, SimulationResult
 using .SolutionUtils
 export is_successful, get_path, get_path_indices, get_tree, get_states, get_costs_to_come, evaluate_path_cost
 export get_parent, get_children, get_edge_cost, get_cost_from_parent
