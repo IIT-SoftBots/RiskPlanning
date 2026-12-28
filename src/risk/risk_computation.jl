@@ -201,7 +201,8 @@ function _compute_risk_density(
 
     val = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
     
-    return val / (sqrt(2.0 * π * c) * ctx.sqrt_det_cov)
+    pinorm, twonorm = _get_normalization_coeffs(ctx)
+    return val / (pinorm * twonorm * sqrt(2 * c) * ctx.sqrt_det_cov)
 end
 
 # TODO check this
@@ -411,7 +412,7 @@ end
 
 function _obstacle_collision_prob(xf::S, obs::UncertainObstacle{N,T}, poly::UncPoly{M,T}) where {N, M, T, S<:AbstractVector{T}}
     return mapreduce(+, zip(poly.a, poly.b)) do (aj, bj)
-        _halfspace_collision_prob(xf, aj, bj, obs.covariance)
+        _halfspace_collision_prob(xf, aj, bj, get_shape_matrix(obs))
     end
 end
 
