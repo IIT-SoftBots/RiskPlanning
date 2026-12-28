@@ -144,6 +144,7 @@ export generate_seeded_scenario_spec, planning_workspace
 export build_planning_problem, inflate_obstacle
 export decompose_shape, decompose_composite, build_lshape_boxes, get_lshape_decomposition_scenario
 export decorate_borders
+export sliding_robot, bicycle_robot, pedestrian_scene, drawn_scene, paper_scene, paper_scenes
 using .Mujoco
 export MujocoExperimentBundle, H3Realization, sample_h3_realizations, build_mujoco_experiment_bundle
 export mujoco_experiment_bundle_dict, write_mujoco_experiment_bundle
