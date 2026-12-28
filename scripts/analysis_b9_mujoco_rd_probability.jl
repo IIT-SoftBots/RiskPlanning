@@ -341,10 +341,8 @@ function geometric_h3_collision_summary(row; n_geometric_h3_samples::Integer = 1
 	spec = load_scenario_spec(String(row.ScenarioPath))
 	bundle = JSON.parsefile(String(row.BundlePath))
 	path = [_bundle_svector2(point) - spec.robot_center_offset for point in bundle["robot_centerline"]]
-	problem = build_planning_problem(spec, HybridMode(0.3, 1.0e-8))
-	validation_cost = RDProb(problem.bvp.cost.obstacles)
 	Random.seed!(hash((:benchmark9_geometric_h3, Int(row.ScenarioSeed), String(row.HeadingMode))))
-	rate = mc_simulation_h3(path, validation_cost, n_geometric_h3_samples)
+	rate = mc_simulation_h3(path, spec, n_geometric_h3_samples)
 	count = round(Int, rate * n_geometric_h3_samples)
 	ci_low, ci_high = wilson_interval(count, n_geometric_h3_samples)
 	return (count = count, n = n_geometric_h3_samples, rate = rate, ci_low = ci_low, ci_high = ci_high)

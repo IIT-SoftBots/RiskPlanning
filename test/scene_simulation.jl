@@ -46,6 +46,20 @@ using Statistics
 		@test h2 ≈ 1 - exp(-3Λ) rtol = 0.03
 	end
 
+	@testset "a scenario is validated with its true shapes" begin
+		scenario(obstacle) = ScenarioSpec("room", AxisAlignedBox(SVector(-1.0, -3.0), SVector(7.0, 3.0)), false, nothing, SVector(0.0, 0.0), GoalState(SVector(6.0, 0.0), 0.1),
+			0.28, SVector(0.0, 0.0), 0.0, :gaussian, RiskPlanning.Scenarios.NominalObstacleSpec{2, Float64}[], RiskPlanning.Scenarios.UncertainObstacleSpec{2, Float64}[obstacle])
+		covariance, path = SMatrix{2, 2}(0.04, 0.0, 0.0, 0.04), [SVector(0.0, 0.0), SVector(6.0, 0.0)]
+		cost(spec) = build_planning_problem(spec).bvp.cost
+		round = scenario(UncertainDiskSpec(SVector(3.0, 0.8), 0.3, covariance, 1.0))
+		@test mc_simulation_h3(path, round, 100_000) ≈ mc_simulation_h3(path, cost(round), 100_000) rtol = 0.05
+		# a desk is not its circumscribed disk
+		desk = scenario(UncertainBoxSpec(SVector(3.0, 1.2), SVector(1.6, 0.8), covariance, 1.0, nothing))
+		count = entry_count(EntryCountCost(Scene(desk); rule = GaussPoints{6}(), nodes = Val(20), corner_sides = 6), [SVector(p..., p[1]) for p in path])
+		@test mc_simulation_h3(path, desk, 400_000) ≈ count rtol = 0.1
+		@test mc_simulation_h3(path, cost(desk), 100_000) > 50count
+	end
+
 	@testset "heavy tails and 3D" begin
 		cauchy = RDProb(SVector(UncertainObstacle(SVector(1.0, 0.8), SMatrix{2, 2}(0.05, 0.0, 0.0, 0.05), 0.2, 1.0; dist_type = :cauchy)))
 		@test 0 < mc_simulation_h3([SVector(-3.0, 0.0), SVector(5.0, 0.0)], cauchy, 20_000) < 1

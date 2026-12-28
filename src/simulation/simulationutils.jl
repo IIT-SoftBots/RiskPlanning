@@ -1,6 +1,9 @@
 """
 Validation of planned paths under the hypotheses H2 and H3 of the first Risk Density paper. Both are the Monte Carlo of a
 scene whose errors do not move: under H3 the error is drawn once, under H2 again at every small step of the path.
+
+The truth to validate against is anything that `Scene` accepts: a `ScenarioSpec` with the true shapes, or a Risk Density
+cost with its balls.
 """
 module Simulation
 
@@ -12,6 +15,7 @@ using ..SolutionUtils
 using ..ErrorModels
 using ..Scenes
 using ..MonteCarlo
+using ..Scenarios: ScenarioSpec
 using StaticArrays
 
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
@@ -25,37 +29,36 @@ _collision_probability(scene, path, n_samples; step = Inf) =
 	length(path) < 2 ? 0.0 : simulate(scene, unit_speed_path(path); runs = n_samples, dt = step, stop = true, seed = rand(1:typemax(Int))).collision
 
 """
-	mc_simulation_h2(path, cost_func, n_samples) -> Float64
+	mc_simulation_h2(path, truth, n_samples) -> Float64
 
 Collision probability if every small step of the path meets a new draw of each obstacle, conditioned on no collision
 during the step before. It does not depend on how the path is cut into segments, and tends to `1 - (1 - P₀) exp(-Λ)`
 with the entry count `Λ`.
 """
-mc_simulation_h2(path::AbstractVector{<:SVector}, cost_func::RiskCosts, n_samples::Int) =
-	_collision_probability(Scene(cost_func; error = RedrawnError), path, n_samples; step = H2_STEP)
+mc_simulation_h2(path::AbstractVector{<:SVector}, truth, n_samples::Int) =
+	_collision_probability(Scene(truth; error = RedrawnError), path, n_samples; step = H2_STEP)
 
 """
-	mc_simulation_h3(path, cost_func, n_samples) -> Float64
+	mc_simulation_h3(path, truth, n_samples) -> Float64
 
 Collision probability if each obstacle is drawn once and stands still.
 """
-mc_simulation_h3(path::AbstractVector{<:SVector}, cost_func::RiskCosts, n_samples::Int) =
-	_collision_probability(Scene(cost_func; error = FrozenError), path, n_samples)
+mc_simulation_h3(path::AbstractVector{<:SVector}, truth, n_samples::Int) =
+	_collision_probability(Scene(truth; error = FrozenError), path, n_samples)
 
 """
-	run_monte_carlo_validation(solution, validation_cost_func; n_samples = 10000) -> (h2, h3)
+	run_monte_carlo_validation(solution, truth; n_samples = 10000) -> (h2, h3)
 
-Validate a planned path against the uncertain obstacles of `validation_cost_func`, which need not be the cost that the
-planner used. A failed plan counts as a certain collision.
+Validate a planned path against the uncertain obstacles of `truth`, a scenario or a cost, which need not be the cost that
+the planner used. A failed plan counts as a certain collision.
 """
-function run_monte_carlo_validation(solution::PlannerSolution, validation_cost_func::RiskCosts; n_samples::Int = 10000)
+function run_monte_carlo_validation(solution::PlannerSolution, truth; n_samples::Int = 10000)
 	is_successful(solution) || return (h2 = 1.0, h3 = 1.0)
-	isempty(validation_cost_func.obstacles) && return (h2 = 0.0, h3 = 0.0)
-	return (
-		h2 = mc_simulation_h2(solution.path, validation_cost_func, n_samples),
-		h3 = mc_simulation_h3(solution.path, validation_cost_func, n_samples),
-	)
+	isempty(_uncertain(truth)) && return (h2 = 0.0, h3 = 0.0)
+	return (h2 = mc_simulation_h2(solution.path, truth, n_samples), h3 = mc_simulation_h3(solution.path, truth, n_samples))
 end
+_uncertain(cost::RiskCosts) = cost.obstacles
+_uncertain(spec::ScenarioSpec) = spec.uncertain_obstacles
 
 # --- Composite obstacles ---
 
