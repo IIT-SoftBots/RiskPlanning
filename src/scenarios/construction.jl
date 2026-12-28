@@ -9,16 +9,16 @@ function _build_problem(
 	uncertain_obstacles::AbstractVector{UncertainObstacle{N,T,C}},
 	mode::PlanningMode
 ) where {N,T,C}
-	hard_uncertain = _determinized_uncertain_obstacles(mode, uncertain_obstacles)
-	checker = CollisionChecker(SimpleConvexSet[deterministic_obstacles...; hard_uncertain...])
+	checker = _build_checker(deterministic_obstacles, uncertain_obstacles, mode)
 	static_uncertain = _static_uncertain_obstacles(mode, uncertain_obstacles)
 	bvp = _build_bvp(mode, static_uncertain)
 	return PlanningProblem(start_state, goal, workspace, checker, bvp)
 end
 
-function _build_checker(deterministic_obstacles, uncertain_obstacles, mode::PlanningMode)
+"Everything that the planner must not touch: the certain obstacles, and the uncertain ones if the mode treats them as certain."
+function _build_checker(deterministic_obstacles, uncertain_obstacles::AbstractVector{<:UncertainObstacle{N,T}}, mode::PlanningMode) where {N,T}
 	hard_uncertain = _determinized_uncertain_obstacles(mode, uncertain_obstacles)
-	return CollisionChecker(SimpleConvexSet[deterministic_obstacles...; hard_uncertain...])
+	return CollisionChecker{N,T}(SimpleConvexSet[deterministic_obstacles...; hard_uncertain...])
 end
 
 """

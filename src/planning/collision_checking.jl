@@ -21,47 +21,36 @@ export is_free_state, is_free_motion, rand_free_state, is_probabilistically_feas
 "Abstract supertype for all collision checking strategies."
 abstract type AbstractCollisionChecker end
 
-# TODO we can probably make this better
 """
-    CollisionChecker(obstacles::Vector{<:SimpleConvexSet})
+    CollisionChecker{N,T}(obstacles)
+    CollisionChecker(obstacles)
 
-A container for all obstacles in the environment. Provides methods to check for collisions.
+Certain obstacles, boxes and balls, that the robot must not touch. The short form reads dimension and number type from
+the obstacles, so it needs at least one.
 """
 struct CollisionChecker{N,T} <: AbstractCollisionChecker
-    # Store each concrete type in its own vector
+    # one vector per concrete type, so that the checks are type stable
     boxes::Vector{AxisAlignedBox{N, T}}
     balls::Vector{Ball{N, T}}
 end
 
-# Method 1: For when you ONLY have AxisAlignedBoxes
-function CollisionChecker(obstacles::Vector{AxisAlignedBox{N,T}}) where {N,T}
-    # This is now fully type-stable. No sorting or filtering is needed.
-    return CollisionChecker{N,T}(obstacles, Ball{N,T}[])
+function CollisionChecker{N,T}(obstacles::AbstractVector) where {N,T}
+	checker = CollisionChecker{N,T}(AxisAlignedBox{N,T}[], Ball{N,T}[])
+	foreach(o -> _add_obstacle!(checker, o), obstacles)
+	return checker
 end
+_add_obstacle!(checker::CollisionChecker, box::AxisAlignedBox) = push!(checker.boxes, box)
+_add_obstacle!(checker::CollisionChecker, ball::Ball) = push!(checker.balls, ball)
+_add_obstacle!(::CollisionChecker, shape) = throw(ArgumentError("The collision checker knows boxes and balls, not $(typeof(shape))."))
 
-# Method 2: For when you ONLY have Balls
-function CollisionChecker(obstacles::Vector{Ball{N,T}}) where {N,T}
-    return CollisionChecker{N,T}(AxisAlignedBox{N,T}[], obstacles)
-end
-
-# Constructor, whatever if it is not performant for our usecase
+CollisionChecker(boxes::Vector{AxisAlignedBox{N,T}}) where {N,T} = CollisionChecker{N,T}(boxes, Ball{N,T}[])
+CollisionChecker(balls::Vector{Ball{N,T}}) where {N,T} = CollisionChecker{N,T}(AxisAlignedBox{N,T}[], balls)
 function CollisionChecker(obstacles::Vector{<:SimpleConvexSet})
-
-    if isempty(obstacles)
-        # We can return a default empty checker. The types don't matter much if it's empty.
-        return CollisionChecker{Any, Any}([], [])
-    end
-
-    # Infer N and T from the first element
-    first_obs = first(obstacles)
-    N = dimension(first_obs)
-    T = eltype(isa(first_obs, AxisAlignedBox) ? first_obs.lo : first_obs.c)
-    
-    boxes = AxisAlignedBox{N, T}[obs for obs in obstacles if isa(obs, AxisAlignedBox)]
-    balls = Ball{N, T}[obs for obs in obstacles if isa(obs, Ball)]
-
-    return CollisionChecker(boxes, balls)
+	isempty(obstacles) && throw(ArgumentError("The dimension of an empty scene is unknown; use CollisionChecker{N, T}(obstacles)."))
+	return CollisionChecker{_dimension_and_type(first(obstacles))...}(obstacles)
 end
+_dimension_and_type(::Union{AxisAlignedBox{N,T}, Ball{N,T}}) where {N,T} = (N, T)
+_dimension_and_type(shape) = throw(ArgumentError("The collision checker knows boxes and balls, not $(typeof(shape))."))
 
 """
     ChanceConstraintChecker
