@@ -15,6 +15,8 @@ using StaticArrays
 
 	flat = UncertainObstacle(SVector(0.0, 0.0), SMatrix{2, 2}(0.04, 0.0, 0.0, 0.04), 0.2, 1.0)
 	chance = RiskPlanning.CCProb(SVector(flat), SVector(UncPoly([SVector(1.0, 0.0)], [0.2])))
+	edge = (SVector(-1.0, 0.0), SVector(0.0, 0.0))
+	@test CCProbSteering(SVector(flat), SVector(UncPoly([SVector(1.0, 0.0)], [0.2])), 0.3)(edge...) == chance(edge...)
 	@test chance(SVector(-1.0, 0.0), SVector(0.0, 0.0)) ≈ 0.15865525393 rtol = 1e-8
 end
 

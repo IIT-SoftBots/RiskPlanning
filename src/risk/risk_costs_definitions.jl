@@ -182,7 +182,7 @@ function HybridSteering(obstacles::SVector{N_OBS,UncertainObstacle{N,T,C}}, λ::
     return SteeringBVP(dynamics, cost_func, constraints)
 end
 
-function CCProbSteering(obstacles::SVector{N_OBS,UncertainObstacle{N,T,C}}, polytopes::Vector{<:UncPoly}, b::T=one(T)) where {N_OBS,N,T,C}
+function CCProbSteering(obstacles::SVector{N_OBS,UncertainObstacle{N,T,C}}, polytopes::SVector{N_OBS,UncPoly{N,T}}, b::T=one(T)) where {N_OBS,N,T,C}
     dynamics = SingleIntegratorDynamics{N}()
     cost_func = CCProb(obstacles, polytopes)
     constraints = BoundedControlNorm(b)
