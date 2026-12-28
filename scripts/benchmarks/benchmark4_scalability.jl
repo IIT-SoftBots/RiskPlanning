@@ -87,6 +87,12 @@ function run_scalability_benchmark(;
     @info "Complexity Levels (n_unc): $n_unc_levels"
     @info "Runs per level: $n_runs_per_level | Total simulations: $total_runs"
 
+    # The number of obstacles is part of the type of the problem, so every level compiles its own planner code.
+    # An unrecorded run per level keeps that out of the times.
+    for n_unc in n_unc_levels
+        run_single_scalability_trial(n_unc, 0; sampler, planner_defaults, scenario_generator)
+    end
+
     # --- Main Execution Loop (Serial) ---
     results_list = []
     for (i, (n_unc, run_id)) in enumerate(all_runs_to_do)
