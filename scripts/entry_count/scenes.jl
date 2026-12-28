@@ -1,146 +1,93 @@
-# The 100 random scenes of the paper: simulated collision probability of every plan, and planning on random space-time graphs.
-# Usage: julia -t 4 --project=. scripts/entry_count/scenes.jl run <folder with the scenes *.json> <output folder> <shard> <shards>
-#        julia --project=. scripts/entry_count/scenes.jl report <output folder>
+# Planning in the scenes of random_scenes.jl: which cost for the search, and are several ways around the obstacles needed?
+# Usage: julia -t auto --project=. scripts/entry_count/scenes.jl run <results.json> [paper|new] [number of scenes]
+#        julia -t 8 --project=. scripts/entry_count/scenes.jl time <times.json>
+#        julia --project=. scripts/entry_count/scenes.jl report <results.json>
 using DrWatson
 @quickactivate "RiskPlanning"
-using JSON, LinearAlgebra, NearestNeighbors, Optim, Printf, Random, RiskPlanning, StaticArrays, Statistics
+using JSON, Printf, RiskPlanning, StaticArrays, Statistics
+include("scene_planning.jl")
 
-include("paper_scenes.jl")
-const VMAX, LAMBDA = 1.5, 0.01
-
-"Best path for each way of passing the obstacles, on one random space-time graph (labels with crossing numbers)."
-function paths_by_side(scene, cost, seed, n; reach = 2.0, keep = 6, horizon = 14.0)
-	rng = Xoshiro(seed)
-	start, goal = SVector(0.0, 0.0, 0.0), SVector(10.0, 0.0)
-	states = [start]
-	for i in 1:n
-		push!(states, i <= 0.03n ? SVector(goal..., horizon * rand(rng)) : SVector(11rand(rng) - 0.5, 9rand(rng) - 4.5, horizon * rand(rng)))
-	end
-	sort!(states; by = x -> x[3])
-	scale = SVector(1 / VMAX, 1 / VMAX, 1.0)
-	tree = KDTree([x .* scale for x in states])
-	t_edges = @elapsed parents = begin
-		out = [Tuple{Int, Float64}[] for _ in states]
-		Threads.@threads :dynamic for j in eachindex(states)
-			x = states[j]
-			for i in inrange(tree, (x - SVector(0, 0, reach / 2)) .* scale, reach * sqrt(5) / 2)
-				d = x - states[i]
-				0 < d[3] <= reach && d[1]^2 + d[2]^2 <= (VMAX * d[3])^2 || continue
-				push!(out[j], (i, cost(states[i], x)))
-			end
-		end
-		out
-	end
-	# crossing of the ray that leaves each obstacle downwards, in relative coordinates
-	function crossing(o, a, b)
-		p = SVector(a[1], a[2]) - nominal_position(o.motion, a[3])
-		q = SVector(b[1], b[2]) - nominal_position(o.motion, b[3])
-		(p[1] < 0) == (q[1] < 0) && return Int8(0)
-		y = p[2] - p[1] * (q[2] - p[2]) / (q[1] - p[1])
-		return y < 0 ? Int8(q[1] >= 0 ? 1 : -1) : Int8(0)
-	end
-	K = length(scene.obstacles)
-	labels = [Tuple{Float64, NTuple{K, Int8}, Int, Int}[] for _ in states]
-	push!(labels[1], (0.0, ntuple(_ -> Int8(0), K), 0, 0))
-	t_sweep = @elapsed for j in 2:length(states)
-		L = labels[j]
-		for (i, c) in parents[j]
-			isempty(labels[i]) && continue
-			length(L) == keep && labels[i][1][1] + c >= L[end][1] && continue
-			s = map(o -> crossing(o, states[i], states[j]), scene.obstacles)
-			for (m, (ci, si, _, _)) in enumerate(labels[i])
-				new = (ci + c, si .+ s, i, m)
-				k = findfirst(l -> l[2] == new[2], L)
-				if k === nothing
-					push!(L, new)
-				elseif new[1] < L[k][1]
-					L[k] = new
-				else
-					continue
-				end
-				sort!(L; by = first)
-				length(L) > keep && pop!(L)
-			end
-		end
-	end
-	best = Dict{NTuple{K, Int8}, Tuple{Float64, Int, Int}}()
-	for j in eachindex(states), (m, l) in enumerate(labels[j])
-		(states[j][1], states[j][2]) == (goal[1], goal[2]) || continue
-		haskey(best, l[2]) && best[l[2]][1] <= l[1] || (best[l[2]] = (l[1], j, m))
-	end
-	paths = map(sort!(collect(values(best)))) do (c, j, m)
-		p = [states[j]]
-		while j != 1
-			_, _, j, m = labels[j][m]
-			push!(p, states[j])
-		end
-		(c, reverse!(p))
-	end
-	return paths, t_edges, t_sweep, sum(length, parents)
+"Plans of all methods for one scene. The names are the rows of the table in the note."
+function plans(scene, seed)
+	costs = search_costs(scene)
+	refined(cost, path) = refine_path(cost, path, VMAX)[1]
+	rd, mid, count = (refined(c, best_path(c, seed, 3000)) for c in (costs.rd, costs.mid, costs.count))
+	classes = paths_by_side(scene, costs.count, seed, 2000)
+	ways, winner = refine_classes(costs.count, classes)
+	# a second, larger graph: only to know better what the best plan costs
+	reference, _ = refine_classes(costs.count, paths_by_side(scene, costs.count, seed + 1000, 4000))
+	return (; rd, rd_refined = refined(costs.count, rd), mid, mid_refined = refined(costs.count, mid), count, ways, reference), length(classes), winner
 end
 
-function run_scenes(folder, output, shard, shards; runs = 100_000)
-	names = sort([parse(Int, f[1:(end - 5)]) for f in readdir(folder) if occursin(r"^\d+\.json$", f)])
-	for id in names
-		id % shards == shard && !isfile(joinpath(output, "$id.json")) || continue
-		started = time()
-		D = JSON.parsefile(joinpath(folder, "$id.json"))
-		scene = read_scene(D)
-		cost = EntryCountCost(scene, LAMBDA; rule = UpperBound())
-		row = Dict{String, Any}("scene" => id)
-		t_sim = @elapsed for k in ("rd", "mid", "count", "rd+", "mid+")
-			path = read_path(D[k])
-			sim = simulate(scene, space_time_path(path); runs = runs, stop = true, seed = id)
-			N = entry_count(cost, path)
-			abs(N - D[k]["count"]) < 0.02 * D[k]["count"] + 1e-6 || @warn "count differs from the Python value" id k N D[k]["count"]
-			row[k] = Dict("P" => sim.collision, "start" => sim.start, "N" => N, "J" => N + LAMBDA * path[end][3])
-		end
-		best = minimum(row[k]["J"] for k in ("count", "rd+", "mid+"))
-		problem = PlanningProblem(SVector(0.0, 0.0, 0.0), GoalState(SVector(10.0, 0.0, 0.0), 1e-9), AxisAlignedBox(SVector(-0.5, -4.5, 0.0), SVector(10.5, 4.5, 14.0)),
-			CollisionChecker(AxisAlignedBox{3, Float64}[]), SpaceTimeSteering(cost, VMAX, 2.0))
-		for n in (1000, 3000)
-			t = @elapsed s = plan!(SpaceTimeGraph(n_samples = n, seed = id, goal_fraction = 0.03), problem)
-			tr = @elapsed J = is_successful(s) ? refine_path(cost, s.path, VMAX)[2] : Inf
-			row["graph$n"] = Dict("t" => t, "J" => s.cost / best, "tr" => tr, "Jr" => J / best)
-		end
-		t = @elapsed (paths, te, ts, ne) = paths_by_side(scene, cost, id, 2000)
-		m = min(8, length(paths))
-		vals = fill(Inf, m)
-		tr = @elapsed Threads.@threads :dynamic for k in 1:m
-			vals[k] = refine_path(cost, paths[k][2], VMAX)[2]
-		end
-		row["sides"] = Dict("t" => t, "edges" => te, "sweep" => ts, "n_edges" => ne, "tr" => tr, "classes" => length(paths), "J1" => vals[1] / best, "J" => minimum(vals) / best, "winner" => argmin(vals))
-		open(io -> JSON.print(io, row), joinpath(output, "$id.json"), "w")
-		println("scene $id: $(round(time() - started; digits = 1)) s, simulation $(round(t_sim; digits = 1)) s")
-		flush(stdout)
+function run_scene(scene, seed, grid_best; runs = 50_000)
+	P, classes, winner = plans(scene, seed)
+	cost = search_costs(scene).count
+	row = Dict{String, Any}("scene" => seed, "classes" => classes, "winner" => winner)
+	for (name, path) in pairs(P)
+		N = entry_count(cost, path)
+		sim = simulate(scene, space_time_path(path); runs, stop = true, seed)
+		row[string(name)] = Dict("N" => N, "J" => N + λ * path[end][3], "T" => path[end][3], "P" => sim.collision, "sides" => sides(scene, path), "path" => path)
 	end
+	careful = ("rd_refined", "mid_refined", "count", "ways", "reference")
+	first_of = argmin(k -> row[k]["J"], careful)
+	row["best"] = min(row[first_of]["J"], grid_best)
+	row["best_sides"] = row[first_of]["sides"]
+	row["grid_best"] = isfinite(grid_best) ? grid_best : nothing
+	return row
 end
 
-function report(output)
-	rows = [JSON.parsefile(joinpath(output, f)) for f in readdir(output) if endswith(f, ".json")]
-	println(length(rows), " scenes")
-	col(f) = Float64[f(r) for r in rows]
-	show_line(name, x) = @printf("%-44s median %.4g  mean %.4g  max %.4g\n", name, median(x), mean(x), maximum(x))
-	for k in ("rd", "mid", "count", "rd+", "mid+")
-		show_line("P simulated, $k", col(r -> r[k]["P"]))
-		x = [r[k]["N"] / r[k]["P"] for r in rows if r[k]["P"] > 1e-3 && r[k]["start"] < 1e-4]
-		isempty(x) || @printf("    count / P where P > 0.1%% (%d scenes): median %.3f  5%% %.3f  95%% %.3f  max %.3f;  pooled %.3f\n", length(x), median(x), quantile(x, 0.05), quantile(x, 0.95), maximum(x), sum(col(r -> r[k]["N"])) / sum(col(r -> r[k]["P"])))
-		c = col(r -> r[k]["J"] / min(r["count"]["J"], r["rd+"]["J"], r["mid+"]["J"]))
-		@printf("    cost within 5%%: %.2f, 20%%: %.2f, 100%%: %.2f of the best\n", mean(c .< 1.05), mean(c .< 1.2), mean(c .< 2))
+function run_all(file, source, n)
+	scenes = source == "new" ? [(random_scene(k), Inf) for k in 1:n] : paper_scenes()[1:n]
+	rows = Vector{Any}(undef, n)
+	done = Threads.Atomic{Int}(0)
+	Threads.@threads :dynamic for k in 1:n
+		rows[k] = run_scene(scenes[k][1], k, scenes[k][2])
+		Threads.atomic_add!(done, 1) % 20 == 19 && println(done[], " scenes")
 	end
-	for k in ("graph1000", "graph3000")
-		show_line("$k: time [s]", col(r -> r[k]["t"])); show_line("$k: cost / best, before refinement", col(r -> r[k]["J"]))
-		show_line("$k: time of L-BFGS [s]", col(r -> r[k]["tr"])); x = col(r -> r[k]["Jr"]); show_line("$k: cost / best, refined", x); @printf("    within 5%%: %.2f\n", mean(x .< 1.05))
-	end
-	for (n, f) in ("time" => "t", "edge costs" => "edges", "sweep" => "sweep", "number of edges" => "n_edges", "L-BFGS, all classes in parallel" => "tr", "classes" => "classes", "cost / best, first class" => "J1", "cost / best, best class" => "J")
-		show_line("sides: $n", col(r -> r["sides"][f]))
-	end
-	x = col(r -> r["sides"]["J"]); y = col(r -> r["sides"]["J1"])
-	@printf("sides: within 5%%: first class %.2f, best class %.2f; better than all earlier plans by over 0.5%%: %.2f; winner is not the first class: %.2f\n", mean(y .< 1.05), mean(x .< 1.05), mean(x .< 0.995), mean(col(r -> r["sides"]["winner"]) .> 1))
+	drawn = run_scene(drawn_scene(), 1, Inf; runs = 400_000)
+	open(io -> JSON.print(io, Dict("source" => source, "scenes" => rows, "drawn" => drawn)), file, "w")
 end
-if ARGS[1] == "run"
-	mkpath(ARGS[3])
-	run_scenes(ARGS[2], ARGS[3], parse(Int, ARGS[4]), parse(Int, ARGS[5]))
-else
-	report(ARGS[2])
+
+"Time of every step, one scene after the other: the median over ten scenes."
+function time_all(file)
+	T = Dict{String, Vector{Float64}}()
+	timed(f, key) = (t = @elapsed y = f(); push!(get!(T, key, Float64[]), t); y)
+	for (k, (scene, _)) in enumerate(paper_scenes()[1:11])
+		costs = search_costs(scene)
+		for name in (:rd, :mid, :count)
+			path = timed(() -> best_path(costs[name], k, 3000), "graph 3000, $name")
+			timed(() -> refine_path(costs[name], path, VMAX), "refine, $name")
+		end
+		classes = timed(() -> paths_by_side(scene, costs.count, k, 2000), "graph 2000 with ways")
+		timed(() -> refine_classes(costs.count, classes), "refine 8 ways")
+		k == 1 && empty!(T) # compilation
+	end
+	r = Dict(k => median(v) for (k, v) in T)
+	r["threads"] = Threads.nthreads()
+	foreach(println, sort!(collect(r); by = first))
+	open(io -> JSON.print(io, r, 1), file, "w")
+end
+
+function report(file)
+	rows = JSON.parsefile(file)["scenes"]
+	@printf("%-14s %10s %12s %12s %12s %9s %9s %9s\n", "", "same sides", "entries", "simulated", "cost / best", "worst", "within 5%", "factor 2")
+	for name in ("rd", "mid", "count", "rd_refined", "mid_refined", "ways", "reference")
+		loss = [r[name]["J"] / r["best"] for r in rows]
+		@printf("%-14s %9.0f%% %12.4f %12.4f %12.4f %9.3f %8.0f%% %8.0f%%\n", name, 100mean(r[name]["sides"] == r["best_sides"] for r in rows), median(r[name]["N"] for r in rows),
+			median(r[name]["P"] for r in rows), median(loss), maximum(loss), 100mean(loss .< 1.05), 100mean(loss .< 2))
+		@printf("%14s entries summed over the scenes / simulated P(C): %.3f\n", "", sum(r[name]["N"] for r in rows) / sum(r[name]["P"] for r in rows))
+	end
+	@printf("ways around the obstacles: median %d per scene; the best one after refinement was not the first in %.0f%%\n", median(r["classes"] for r in rows), 100mean(r["winner"] > 1 for r in rows))
+	grid = [r["best"] / r["grid_best"] for r in rows if r["grid_best"] !== nothing]
+	isempty(grid) || @printf("best plan here / best plan of the grid search: median %.4f, smallest %.3f; grid search beaten by over 0.5%% in %.0f%%\n", median(grid), minimum(grid), 100mean(grid .< 0.995))
+end
+
+if abspath(PROGRAM_FILE) == @__FILE__
+	if ARGS[1] == "run"
+		run_all(ARGS[2], get(ARGS, 3, "paper"), parse(Int, get(ARGS, 4, "100")))
+	elseif ARGS[1] == "time"
+		time_all(ARGS[2])
+	else
+		report(ARGS[2])
+	end
 end
