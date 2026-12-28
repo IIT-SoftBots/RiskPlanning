@@ -33,9 +33,10 @@ A high-performance neighbor finder using a `KDTree` from `NearestNeighbors.jl`.
 It is efficient for general N-dimensional Euclidean searches but requires rebuilding
 the tree for every new point added.
 """
-struct KDTreeFinder{N,T} <: NeighborFinder{N, T}
-    tree::KDTree{SVector{N,T}, Euclidean}
+struct KDTreeFinder{N,T,K<:KDTree{SVector{N,T},Euclidean}} <: NeighborFinder{N,T}
+    tree::K
 end
+KDTreeFinder{N,T}(tree::K) where {N,T,K<:KDTree{SVector{N,T},Euclidean}} = KDTreeFinder{N,T,K}(tree)
 KDTreeFinder(states::AbstractVector{SVector{N,T}}) where {N,T} = KDTreeFinder(KDTree(states))
 
 """
@@ -299,7 +300,16 @@ end
 
 function find_nearest_neighbor(finder::NTreeFinder{N,T}, state::SVector{N,T}, all_states::AbstractVector) where {N,T}
     isleaf(finder.tree) && finder.tree.data == 0 && return -1, typemax(T)
-    best_idx, min_dist_sq = _find_nearest_recursive(finder.tree, state, all_states, -1, typemax(T))
+    # Start with a nearby upper bound so the search can prune from the root.
+    # Keep the original traversal order to give equidistant neighbors the same tie-break.
+    initial_bound = typemax(T)
+    if _in_boundary(state, finder.tree.boundary)
+        leaf = findleaf(finder.tree, state)
+        if leaf.data != 0
+            @inbounds initial_bound = sum(abs2, all_states[leaf.data] - state)
+        end
+    end
+    best_idx, min_dist_sq = _find_nearest_recursive(finder.tree, state, all_states, -1, initial_bound)
 	return best_idx, sqrt(min_dist_sq)
 end
 
@@ -320,8 +330,7 @@ function find_neighbors_in_range! end # Forward declaration
 
 function find_neighbors_in_range!(results::Vector{Int}, finder::KDTreeFinder, state::SVector, radius::Real, all_states::AbstractVector)
     empty!(results)
-    neighbors = inrange(finder.tree, state, radius)
-    append!(results, neighbors)
+    inrange!(results, finder.tree, state, radius)
     return
 end
 
@@ -493,7 +502,7 @@ the returned tuple on the stack across recursive calls.
                 v = all_states[cell.data] - query_point
                 dist_sq = sum(abs2, v)
             end
-            if dist_sq < min_dist_sq
+            if dist_sq < min_dist_sq || (best_idx == -1 && dist_sq == min_dist_sq && isfinite(dist_sq))
                 min_dist_sq = dist_sq
                 best_idx = cell.data
             end
