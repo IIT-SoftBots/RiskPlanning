@@ -14,61 +14,10 @@ using LinearAlgebra
 using SpecialFunctions
 using StaticArrays
 
-export ConvexPolygon, box_polygon, regular_polygon, minkowski_difference, translate
 export AbstractErrorModel, FrozenError, SettledError, PredictionError, TrackingLoop, ConstantVelocity, position_variance, velocity_variance, JointCovariance, joint_covariance
 export MovingObstacle, collision_mass
 export AbstractSideRule, OnePoint, OnePointTilted, UpperBound, LowerBound, LogQuadratic, GaussPoints
 export EntryCountCost, side_flux, entry_rate, entry_count, SpaceTimeSteering, FirstOrder
-
-# --- Shapes ---
-
-"""
-	ConvexPolygon(vertices)
-
-Convex polygon with vertices in counterclockwise order.
-"""
-struct ConvexPolygon{M, T} <: SimpleConvexSet
-	vertices::SVector{M, SVector{2, T}}
-end
-ConvexPolygon(v::AbstractVector{SVector{2, T}}) where {T} = ConvexPolygon(SVector{length(v), SVector{2, T}}(v))
-Geometry.dimension(::ConvexPolygon) = 2
-
-"Rectangle of size `a` x `b` centred at the origin, rotated by `θ`."
-function box_polygon(a::T, b::T, θ::T = zero(T)) where {T}
-	s, c = sincos(θ)
-	R = SMatrix{2, 2, T}(c, s, -s, c)
-	return ConvexPolygon(SVector{4}(R * SVector(a, b) / 2, R * SVector(-a, b) / 2, R * SVector(-a, -b) / 2, R * SVector(a, -b) / 2))
-end
-
-"Regular polygon with `M` vertices on a circle of radius `r`, one side facing the x axis."
-regular_polygon(::Val{M}, r::T) where {M, T} =
-	ConvexPolygon(SVector{M}(ntuple(i -> r * SVector(cospi((2i - 1) / M), sinpi((2i - 1) / M)), M)))
-
-"Polygon moved by `v`, for instance to draw a car around its rear axle."
-translate(S::ConvexPolygon, v) = ConvexPolygon(map(x -> x + v, S.vertices))
-
-_cross(a, b) = a[1] * b[2] - a[2] * b[1]
-
-"Convex hull (counterclockwise, no collinear points) by the monotone chain."
-function _convex_hull(points::Vector{SVector{2, T}}) where {T}
-	p = sort(points; by = Tuple)
-	chain(q) = begin
-		h = SVector{2, T}[]
-		for x in q
-			while length(h) >= 2 && _cross(h[end] - h[end - 1], x - h[end]) <= 1e-12
-				pop!(h)
-			end
-			push!(h, x)
-		end
-		h
-	end
-	lower, upper = chain(p), chain(reverse(p))
-	return vcat(lower[1:(end - 1)], upper[1:(end - 1)])
-end
-
-"Collision set `A - B = {a - b}` of a robot `A` and an obstacle `B`."
-minkowski_difference(A::ConvexPolygon, B::ConvexPolygon) =
-	ConvexPolygon(_convex_hull([a - b for a in A.vertices for b in B.vertices]))
 
 # --- Error models: joint covariance of the relative position and velocity error ---
 

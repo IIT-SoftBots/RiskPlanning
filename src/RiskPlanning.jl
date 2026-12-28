@@ -60,6 +60,7 @@ export plot_benchmark_inflated, plot_benchmark_hybrid
 # Core Types
 using .Geometry
 export AxisAlignedBox, Ball, SetComplement
+export ConvexPolygon, RoundedPolygon, CompoundShape, box_polygon, regular_polygon, disk, capsule, translate, outer_polygon, minkowski_difference
 using .Dynamics
 export SteeringBVP, BoundedControlNorm, SingleIntegratorDynamics, CostFunctional
 export BicycleDynamics, ArcSegment, steer, end_pose, path_length, truncate_path, path_curvature, steer_angle, min_turning_radius
@@ -81,7 +82,6 @@ export is_probabilistically_feasible
 
 # Entry count: moving Gaussian errors and polygons
 using .EntryCount
-export ConvexPolygon, box_polygon, regular_polygon, minkowski_difference, translate
 export AbstractErrorModel, FrozenError, SettledError, PredictionError, TrackingLoop, ConstantVelocity, joint_covariance
 export MovingObstacle, EntryCountCost, entry_rate, entry_count, SpaceTimeSteering
 export OnePoint, OnePointTilted, UpperBound, LowerBound, LogQuadratic, GaussPoints, FirstOrder
