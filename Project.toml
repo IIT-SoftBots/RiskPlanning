@@ -48,4 +48,5 @@ RiskPlanningMakieExt = "Makie"
 [compat]
 DataStructures = "0.19"
 DrWatson = "2.19.0"
+TimerOutputs = "1"
 julia = "1.11.6"
