@@ -13,18 +13,24 @@ end
 scene_source = :drawn
 seed = 4221
 paper_index = 1
+# How many of each, for :random: boxes known within 2 to 30 cm are uncertain
+pedestrians = 2
+uncertain = 4
+certain = 0
 speed = 1.4
 time_weight = 0.01
+risk_limit = 0.05 # soft limit on the expected entries of the whole path; Inf for none
+steepness = 10.0 # exceeding the limit by 100 % is as bad as this many more seconds
 show_graph = true
 show_uncertainty = true
 snapshots = 6
 
-function bicycle_scene(source, seed, index)
+function bicycle_scene(source, seed, index; numbers...)
 	examples = BicycleExamples
 	layout = if source == :drawn
 		examples.drawn_scene()
 	elseif source == :random
-		examples.random_scene(seed)
+		examples.random_scene(seed; numbers...)
 	elseif source == :paper
 		first(examples.paper_scenes()[index])
 	else
@@ -36,7 +42,7 @@ function bicycle_scene(source, seed, index)
 	return RiskPlanning.Scene(Robot(body, model), layout.obstacles)
 end
 
-scene = bicycle_scene(scene_source, seed, paper_index)
+scene = bicycle_scene(scene_source, seed, paper_index; pedestrians, uncertain, certain)
 initial = initial_moments(scene.robot.error; position_std = 0.05, heading_std = 0.03)
 
 ## Search a small graph through two rows of intermediate poses.
@@ -55,7 +61,8 @@ end
 
 routes = bicycle_routes(scene.robot.error.dynamics, speed)
 scores = pose_entry_counts(ContactLines(), scene, routes, initial)
-costs = first.(scores) .+ time_weight .* duration.(routes)
+objective = SoftRiskLimit(risk_limit; steepness, time_weight)
+costs = path_value.(Ref(objective), first.(scores), duration.(routes))
 best = argmin(costs)
 path = routes[best]
 bound_rule = HeadingBound()
@@ -132,3 +139,9 @@ end
 
 fig = bicycle_view(scene, routes, path, initial; show_graph, show_uncertainty, snapshots)
 display(fig)
+
+## The candidates and the chosen path in one picture (view = :spacetime for the time as an axis), and the player
+using GLMakie: GLMakie
+GLMakie.activate!()
+display(GLMakie.Screen(), plot_plan(scene, path, initial; graph = collect(zip(routes, costs))))
+display(GLMakie.Screen(), play_plan(scene, path, initial))

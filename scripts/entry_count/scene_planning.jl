@@ -35,8 +35,8 @@ search_costs(scene) = (
 	count = EntryCountCost(scene, λ; rule = UpperBound()), # exact here, because the covariances are isotropic
 )
 
-planning_problem(cost) = PlanningProblem(SVector(0.0, 0.0, 0.0), GoalState(SVector(GOAL..., 0.0), 1e-9), AxisAlignedBox(SVector(-0.5, -4.5, 0.0), SVector(10.5, 4.5, HORIZON)),
-	CollisionChecker(AxisAlignedBox{3, Float64}[]), SteeringBVP(SingleIntegratorDynamics{2}(), cost, BoundedSpeed(VMAX, REACH)))
+planning_problem(cost; vmax = VMAX, reach = REACH, horizon = HORIZON) = PlanningProblem(SVector(0.0, 0.0, 0.0), GoalState(SVector(GOAL..., 0.0), 1e-9), AxisAlignedBox(SVector(-0.5, -4.5, 0.0), SVector(10.5, 4.5, horizon)),
+	CollisionChecker(AxisAlignedBox{3, Float64}[]), SteeringBVP(SingleIntegratorDynamics{2}(), cost, BoundedSpeed(vmax, reach)))
 "Best path on one random graph."
 best_path(cost, seed, n) = plan!(SpaceTimeGraph(n_samples = n, seed = seed, goal_fraction = 0.03), planning_problem(cost)).path
 

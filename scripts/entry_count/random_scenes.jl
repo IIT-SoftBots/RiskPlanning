@@ -21,21 +21,36 @@ function paper_scenes(file = joinpath(@__DIR__, "paper_scenes.json"))
 	end
 end
 
-"A new scene, drawn like those of the paper (which come from another random number generator)."
-function random_scene(seed)
+"""
+	random_scene(seed; pedestrians = 2, uncertain = 4, certain = 0)
+
+A new scene, drawn like those of the paper (which come from another random number generator), with the given numbers of
+pedestrians, of boxes known within 2 to 30 cm, and of boxes whose place is certain. More certain boxes leave the rest as it is.
+"""
+function random_scene(seed; pedestrians = 2, uncertain = 4, certain = 0)
+	pedestrians + uncertain + certain > 0 || throw(ArgumentError("a scene needs at least one obstacle"))
 	rng = Xoshiro(seed)
 	between(a, b) = a + (b - a) * rand(rng)
 	boxes = Tuple{SVector{2, Float64}, SVector{2, Float64}, Float64}[]
-	while length(boxes) < 4
-		half, p = SVector(between(0.2, 0.6), between(0.2, 0.6)), SVector(between(2, 8), between(-2.2, 2.2))
-		all(b -> hypot((b[1] - p)...) > 1.2, boxes) && push!(boxes, (p, half, rand(rng, (0.02, 0.1, 0.2, 0.3))))
+	function add_boxes!(n)
+		attempts = 0
+		while n > 0
+			(attempts += 1) > 10_000 && error("No room for so many boxes; ask for fewer or try another seed.")
+			half, p = SVector(between(0.2, 0.6), between(0.2, 0.6)), SVector(between(2, 8), between(-2.2, 2.2))
+			all(b -> hypot((b[1] - p)...) > 1.2, boxes) || continue
+			push!(boxes, (p, half, rand(rng, (0.02, 0.1, 0.2, 0.3))))
+			n -= 1
+		end
 	end
-	people = map(1:2) do _
+	add_boxes!(uncertain)
+	people = map(1:pedestrians) do _
 		x, side, speed, tilt = between(2.5, 8.5), rand(rng, (-1, 1)), between(0.6, 1.2), between(-0.4, 0.4)
 		v = speed * SVector(sin(tilt), side * cos(tilt))
 		pedestrian(SVector(x, 0.0) - v * (x / 1.4 + between(-1.2, 1.2)), v)
 	end
-	return Scene(ROBOT, (people..., (furniture(b...) for b in boxes)...))
+	add_boxes!(certain)
+	known = [Obstacle(box_polygon(2half[1], 2half[2]), p, NoError()) for (p, half, _) in boxes[(uncertain + 1):end]]
+	return Scene(ROBOT, (people..., (furniture(b...) for b in boxes[1:uncertain])..., known...))
 end
 
 "The scene drawn in the paper: two boxes known within 3 cm, one within 25 cm, two pedestrians."
