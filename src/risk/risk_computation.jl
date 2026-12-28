@@ -1,40 +1,15 @@
 """
-Implements the forward (cost calculation) and inverse (steering) problems for all 
-defined risk and cost functionals.
+Risk of a straight edge, in closed form: Risk Density for Gaussian and Cauchy obstacles, and chance constraints.
 """
 module RiskComputation
 
 using ..RiskCostsDefinitions
-using ..Dynamics
-using ..TimingMacros
-using StaticArrays
 using LinearAlgebra
-using SpecialFunctions
-using SimpleNonlinearSolve
-using LoopVectorization
 using SLEEFPirates
-using TimerOutputs
-using TimerOutputs: TimerOutput
-using Infiltrator
+using SpecialFunctions
+using StaticArrays
 
-export steer_towards
-
-function (bvp::SteeringBVP{D, C, SC})(x0::S, xf::S) where {D, C, SC, S <: AbstractVector{<:Number}}
-    # Inside this function, the compiler knows the exact type of `bvp.cost` is `C`.
-    # Therefore, this call is type-stable.
-    return bvp.cost(x0, xf)
-end
-
-# TODO we should generalize RD to take in either cauchy or normal (or whatever stable distribution is in our interest, but lets keep it simple for now) and any dimension
-
-# So probably a dispatch based on the distribution type that should be contained in UncertainObstacle
-
-# --- COST COMPUTATION (Forward Problem) ---
-
-(::EuclideanLength)(x0::S, xf::S) where {S <: AbstractVector{<:Number}} = norm(x0 - xf)
-
-"Length of the shortest path that the bicycle can drive between two poses."
-(bvp::SteeringBVP{<:BicycleDynamics, EuclideanLength})(x0::SVector{3, T}, xf::SVector{3, T}) where {T} = path_length(steer(bvp.dynamics, x0, xf))
+export cost_rate
 
 """
     fast_erf(x)
@@ -63,10 +38,6 @@ Much faster than SpecialFunctions.erf for scalar evaluations (cause its a polyno
     return sign_x * y
 end
 
-# Fallback for non-Float64 types (like Integers or Float32)
-#
-
-
 """
     _get_rd_quadratic_coeffs(x0, xf, s, mean, inv_shape_mat) -> (d, a, b, c)
 
@@ -89,19 +60,6 @@ function _get_rd_quadratic_coeffs(x0::S, xf::S, s::T, mean::S, inv_shape_mat::M)
     return d, a, b, c
 end
 
-# For Dual numbers
-function _get_rd_quadratic_coeffs(x0::AbstractVector, xf::AbstractVector, s::T, mean::AbstractVector, inv_shape_mat::M) where {T, M <: AbstractMatrix{T}}
-    d = (xf - x0) * s
-    diff = x0 - mean
-    
-    # These return scalars/duals
-    a = dot(diff, inv_shape_mat * diff)
-    b = dot(diff, inv_shape_mat * d)
-    c = dot(d, inv_shape_mat * d)
-    
-    return d, a, b, c
-end
-
 function _get_normalization_coeffs(ctx::GaussianContext{2,T,4}) where {T}
 
     pinorm = sqrt(T(pi))
@@ -115,31 +73,16 @@ _get_normalization_coeffs(ctx::GaussianContext{3,T,9}) where {T} = (T(pi), sqrt(
 _get_normalization_coeffs(ctx::GaussianContext{N,T,M}) where {T, N, M} = (sqrt(T(pi)^(N-1)), sqrt(T(2)^(N-2)))
 
 """
-    risk_density_single(x0, xf, s, obs) -> Float64
+    risk_density_single(x0, xf, s, obs)
 
-Barrier function that delegates to specific implementations based on the distribution context.
-Arguments are loosely typed (AbstractVector) to allow passing both SVectors and Dual-number vectors (for AD).
+Risk density of one obstacle along the straight edge from `x0` to `x0 + s (xf - x0)`: twice the integral of the density
+of its position, in closed form for each distribution context.
 """
-function risk_density_single(
-    x0::V1, 
-    xf::V1, 
-    s::T, 
-    obs::UncertainObstacle{N,T,C}
-) where {N, T, C, V1 <: SVector{N,T}}
-    return _compute_risk_density(obs.context, x0, xf, s, obs.mean)
-end
+risk_density_single(x0::V, xf::V, s::T, obs::UncertainObstacle{N,T}) where {N, T, V <: SVector{N,T}} =
+    _compute_risk_density(obs.context, x0, xf, s, obs.mean)
 
-function risk_density_single(
-    x0::AbstractVector, 
-    xf::AbstractVector, 
-    s::D, 
-    obs::UncertainObstacle{N,T,C}
-) where {N, T, D, C}
-    return _compute_risk_density(obs.context, x0, xf, s, obs.mean)
-end
-
-# --- Gaussian: Optimized Implementation (Float64 only) ---
-# This path uses SLEEFPirates and fast_erf for maximum performance during planning.
+# --- Gaussian ---
+# SLEEFPirates and fast_erf, for maximum performance during planning.
 function _compute_risk_density(
     ctx::GaussianContext{N,T,L}, 
     x0::S, 
@@ -183,29 +126,6 @@ function _compute_risk_density(
     return val / (pinorm * twonorm * sqrt_2_c * ctx.sqrt_det_cov)
 end
 
-# --- Gaussian: Generic / AD Implementation ---
-# This path uses standard exp/erf to support ForwardDiff.Dual types.
-# TODO this probably is not useful anymore and we can pass directly through the subfunction
-function _compute_risk_density(
-    ctx::GaussianContext{N,T,L}, 
-    x0::AbstractVector, 
-    xf::AbstractVector, 
-    s::T, 
-    mean::AbstractVector
-) where {N, T, L}
-    d, a, b, c = _get_rd_quadratic_coeffs(x0, xf, s, mean, ctx.covariance_inv)
-
-    # Distance-based pruning (same logic as optimized path, see comment above).
-    c < 1e-12 && return zero(T)
-    #a - b^2 / c > 25.0 && return zero(T)
-
-    val = norm(d) * exp((b^2 - a * c) / (2 * c)) * (erf((b + c) / sqrt(2 * c)) - erf(b / sqrt(2 * c)))
-    
-    pinorm, twonorm = _get_normalization_coeffs(ctx)
-    return val / (pinorm * twonorm * sqrt(2 * c) * ctx.sqrt_det_cov)
-end
-
-# TODO check this
 # --- Cauchy Implementation N=2 ---
 # PDF ∝ (1 + x'Σ⁻¹x)^(-3/2). Integral is algebraic.
 function _compute_risk_density(
@@ -246,54 +166,15 @@ function _compute_risk_density(
     return (L / (T(π) * ctx.sqrt_det)) * integral_val
 end
 
-# Copy paste AD
-function _compute_risk_density(
-    ctx::CauchyContext{2,T}, 
-    x0::AbstractVector, 
-    xf::AbstractVector, 
-    s::T, 
-    mean::AbstractVector
-) where {T}
-    d, a, b, c = _get_rd_quadratic_coeffs(x0, xf, s, mean, ctx.sigma_inv)
-
-    # Distance-based pruning (same logic as optimized Cauchy 2D path, see comment above).
-    c < 1e-12 && return zero(T)
-
-    # K is proportional to the discriminant. K > 0 is guaranteed if Σ is PD.
-    K = c * (a + 1) - b^2
-    
-    if abs(K) < 1e-12
-        return zero(T)
-    end
-
-    # Primitive P(s) = (cs + b) / (K * sqrt(cs^2 + 2bs + a + 1))
-    
-    # Evaluate at s=1
-    numer_1 = c + b
-    denom_sqrt_1 = sqrt(c + 2*b + a + 1)
-    term1 = numer_1 / (K * denom_sqrt_1)
-
-    # Evaluate at s=0
-    numer_0 = b
-    denom_sqrt_0 = sqrt(a + 1)
-    term0 = numer_0 / (K * denom_sqrt_0)
-    
-    integral_val = term1 - term0
-    
-    # 2D Normalization: r_d = (L / (π * sqrt(|Σ|))) * Integral
-    L = norm(d)
-    return (L / (T(π) * ctx.sqrt_det)) * integral_val
-end
-
 # --- Cauchy Implementation N=3 ---
 # PDF ∝ (1 + x'Σ⁻¹x)^(-2). Integral involves arctan.
 function _compute_risk_density(
     ctx::CauchyContext{3,T}, 
-    x0::AbstractVector, 
-    xf::AbstractVector, 
+    x0::S, 
+    xf::S, 
     s::T, 
-    mean::AbstractVector
-) where {T}
+    mean::S
+) where {T, S <: SVector{3,T}}
     d, a, b, c = _get_rd_quadratic_coeffs(x0, xf, s, mean, ctx.sigma_inv)
 
     # Distance-based pruning: Cauchy 3D PDF ∝ (1 + r²)^(-2).
@@ -337,70 +218,48 @@ function _compute_risk_density(
     return (2 * L / (T(π)^2 * ctx.sqrt_det)) * integral_val
 end
 
-
+# --- Cost of an edge ---
 
 # The risk density is twice the integral of the density along the path, so that it needs half the cross-section:
 # half of the width 2r in the plane, half of the area πr² in space.
 _cross_section(radius::T, ::Val{2}) where T = radius
 _cross_section(radius::T, ::Val{3}) where T = T(π) * radius^2 / 2
 
-function (cost::RDProb{N_OBS, N, T, C})(x0::S, xf::S) where {N_OBS, N, T, S <: SVector{N,T}, C}
+
+"Risk of the straight edge from `x0` to `xf`: the first-order collision probability with each obstacle, weighted and added up."
+function _edge_risk(cost, x0::S, xf::S) where {N, T, S <: SVector{N,T}}
     total_risk = zero(T)
     for obs in cost.obstacles
-        r = risk_density_single(x0, xf, one(T), obs)
-        total_risk += r * _cross_section(obs.radius, Val(N))
+        total_risk += risk_density_single(x0, xf, one(T), obs) * _cross_section(obs.radius, Val(N)) * _weight(cost, obs)
     end
     return total_risk
 end
+(cost::RDProb{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: SVector{N,T}} = _edge_risk(cost, x0, xf)
+(cost::RDRisk{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: SVector{N,T}} = _edge_risk(cost, x0, xf)
+(cost::RDProbHybrid{N_OBS, N, T})(x0::S, xf::S) where {N_OBS, N, T, S <: SVector{N,T}} = _edge_risk(cost, x0, xf) + cost.λ * norm(x0 - xf)
 
-function (cost::RDRisk{N_OBS, N, T, C})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}, C}
-    total_risk = zero(T)
-    for obs in cost.obstacles
-        r = risk_density_single(x0, xf, one(T), obs)
-        total_risk += r * _cross_section(obs.radius, Val(N)) * obs.severity
-    end
-    return total_risk
-end
+# --- Rate along a path ---
 
-function (cost::RDProbHybrid{N_OBS, N, T, C})(x0::S, xf::S) where {N_OBS, N, T, S <: AbstractVector{T}, C}
-    total_risk = zero(T)
-    for obs in cost.obstacles
-        r = risk_density_single(x0, xf, one(T), obs)
-        total_risk += r * _cross_section(obs.radius, Val(N))
-    end
-    return total_risk + cost.λ * norm(x0 - xf)
-end
+"Probability density of the obstacle position at `x`."
+_position_density(ctx::GaussianContext{N,T}, x) where {N,T} = exp(-dot(x, ctx.covariance_inv * x) / 2) / (sqrt(T(2π))^N * ctx.sqrt_det_cov)
+_position_density(ctx::CauchyContext{2,T}, x) where {T} = (1 + dot(x, ctx.sigma_inv * x))^(-T(1.5)) / (T(2π) * ctx.sqrt_det)
+_position_density(ctx::CauchyContext{3,T}, x) where {T} = (1 + dot(x, ctx.sigma_inv * x))^(-2) / (T(π)^2 * ctx.sqrt_det)
 
-## AD methods for Duals (ForwardDiff IIRC) (the only thing that is changed is V1 V2 type templating)
-# Again for derivative
-function (cost::RDProb{N_OBS, N, T, C})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector, C}
-    total_risk = zero(T)
-    for obs in cost.obstacles
-        r = risk_density_single(x0, xf, one(T), obs)
-        total_risk += r * _cross_section(obs.radius, Val(N))
-    end
-    return total_risk
-end
+_weight(::Union{RDProb,RDProbHybrid}, obs) = one(obs.severity)
+_weight(::RDRisk, obs) = obs.severity
+_length_weight(cost) = zero(first(cost.obstacles).radius)
+_length_weight(cost::RDProbHybrid) = cost.λ
 
-# For derivative
-function (cost::RDRisk{N_OBS, N, T, C})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector, C}
-    total_risk = zero(T)
-    for obs in cost.obstacles
-        r = risk_density_single(x0, xf, one(T), obs)
-        total_risk += r * _cross_section(obs.radius, Val(N)) * obs.severity
-    end
-    return total_risk
-end
+"""
+    cost_rate(cost, x)
 
-# For derivative
-function (cost::RDProbHybrid{N_OBS, N, T, C})(x0::V1, xf::V2) where {N_OBS, N, T, V1<:AbstractVector, V2<:AbstractVector, C}
-    total_risk = zero(T)
-    for obs in cost.obstacles
-        r = risk_density_single(x0, xf, one(T), obs)
-        total_risk += r * _cross_section(obs.radius, Val(N))
-    end
-    return total_risk + cost.λ * norm(x0 - xf)
-end
+Growth of the cost per unit length for a path that passes through `x`: the derivative of the edge cost by the position
+of its end. It is positive, so the cost grows along every straight edge.
+"""
+cost_rate(cost::Union{RDProb,RDRisk,RDProbHybrid}, x::SVector{N}) where {N} =
+	_length_weight(cost) + sum(o -> 2 * _weight(cost, o) * _cross_section(o.radius, Val(N)) * _position_density(o.context, x - o.mean), cost.obstacles)
+
+# --- Chance constraints ---
 
 function _halfspace_collision_prob(xf::S, aj::S, bj::T, obs_cov) where {T, S <: AbstractVector{T}}
     mean_z = dot(aj, xf)
@@ -424,93 +283,4 @@ function (cost::CCProb{N_OBS, N, T, C})(x0::S, xf::S) where {N_OBS, N, T, S <: A
     end
 end
 
-mutable struct InverseCostProblem{C <: RiskCosts, S <: SVector, T}
-    cost_function::C
-    x0::S
-    xf_dir::S # Pre-calculate the direction vector (xf - x0)
-    max_cost::T
-    best_s::T
-    best_res::T
-end
-
-# Make the struct callable, matching the signature needed by the SciML solver.
-# The `_` is for the unused parameters `p`.
-function (p::InverseCostProblem)(s, _)
-    # We solve for s[1], which is the fraction along the direction vector
-    x_new = p.x0 + p.xf_dir * s
-
-    residual = p.cost_function(p.x0, x_new) - p.max_cost
-    
-    val_s = SciMLBase.value(s)
-    val_res = SciMLBase.value(residual)
-    
-    # Logic: If we are feasible (res <= 0) and better than previous best feasible
-    if val_res <= 0 && val_res > p.best_res
-        p.best_s = val_s
-        p.best_res = val_res
-    end
-    
-    return residual
-end
-
-
-function inverse_problem(cost::C, x0::S, xf::S, max_cost::T, guess::T=T(0.9)) where {C<:RiskCosts, T, S<:AbstractVector{T}}
-    f = InverseCostProblem(cost, x0, xf - x0, max_cost, T(NaN), T(-Inf))
-
-    nlf  = NonlinearFunction{false}(f)
-    prob = NonlinearProblem{false}(nlf, guess)  # explicitly OOP
-
-    sol = solve(prob, SimpleHalley(); abstol=T(1e-6), maxiters=100)
-
-    s_sol = SciMLBase.successful_retcode(sol.retcode) ? sol.u : f.best_s
-    return T(s_sol)
-end
-
-
-
-# --- STEERING LOGIC ---
-
-
-"""
-    steer_towards(bvp, x0, xf, max_dist, cost_bound) -> (x_new, cost)
-
-Computes a new state `x_new` by steering from `x0` towards `xf`, respecting
-both a maximum Euclidean distance `max_dist` and a maximum cost `cost_bound`.
-"""
-function steer_towards(bvp::SteeringBVP{<:Any, <:EuclideanLength}, x0::S, xf::S, max_dist::T, ::T, to::Union{TimerOutput, Nothing}=nothing)  where {T,S <: AbstractVector{T}}
-    dist = norm(x0 - xf)
-    x_new = dist > max_dist ? x0 + (xf - x0) * (max_dist / dist) : xf
-    cost = bvp.cost(x0, x_new)
-    return x_new, cost
-end
-
-# A bicycle follows its shortest path towards `xf` for at most `max_dist`.
-function steer_towards(bvp::SteeringBVP{<:BicycleDynamics, <:EuclideanLength}, x0::SVector{3, T}, xf::SVector{3, T}, max_dist::T, ::T, to::Union{TimerOutput, Nothing}=nothing) where {T}
-	path = truncate_path(steer(bvp.dynamics, x0, xf), max_dist)
-	return end_pose(x0, path), path_length(path)
-end
-
-function steer_towards(bvp::SteeringBVP{D, C, SC}, x0::S, xf::S, max_dist::T, cost_bound::T, to::Union{TimerOutput, Nothing}=nothing) where {D, C<:RiskCosts, SC, T, S<:AbstractVector{T}}
-    dist = norm(x0 - xf)
-    xf_truncated = dist > max_dist ? x0 + (xf - x0) * (max_dist / dist) : xf
-
-    cost_full = @maybe_timeit to "Steer: Cost Eval" bvp.cost(x0, xf_truncated) ::T
-
-    if cost_full <= cost_bound
-        return xf_truncated, cost_full
-    end
-
-    # Cost exceeds bound — solve the inverse problem to find the max feasible step
-    s = @maybe_timeit to "Steer: Inverse Problem" inverse_problem(bvp.cost, x0, xf_truncated, cost_bound, cost_bound / cost_full) ::T
-    s_safe = isnan(s) ? zero(T) : clamp(s, zero(T), one(T))
-    x_new = x0 + (xf_truncated - x0) * s_safe
-
-    # Recompute cost for the shortened segment. The inverse solver targets cost_bound
-    # but solver tolerance means exact cost may differ slightly. The caller (RRT*)
-    # typically recomputes the edge cost anyway during choose_best_parent, so this
-    # is mainly for correctness of the returned value.
-    final_cost = @maybe_timeit to "Steer: Cost Eval" bvp.cost(x0, x_new) ::T
-    return x_new, final_cost
-end
-
-end
+end # module RiskComputation

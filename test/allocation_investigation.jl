@@ -88,7 +88,7 @@ import RiskPlanning: find_neighbors_in_range!, find_nearest_neighbor, update_fin
 import RiskPlanning: is_free_motion, is_free_state
 import RiskPlanning: EdgeCostCache, reset!, hascost, cost, setcost!, ensure_capacity!
 import RiskPlanning: sample, on_planner_init!, on_node_added!
-const _steer_towards = RiskPlanning.RiskComputation.steer_towards
+const _steer_towards = RiskPlanning.Steering.steer_towards
 
 Random.seed!(SEED)
 problem = get_paper_scenario(mode=HybridMode(0.3, 1e-8))

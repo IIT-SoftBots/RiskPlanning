@@ -20,6 +20,7 @@ include("risk/entry_count.jl")
 include("risk/entry_count_cost.jl")
 include("risk/pose_entry_count.jl")
 include("planning/collision_checking.jl")
+include("planning/steering.jl")
 include("core/planning_core.jl")
 
 

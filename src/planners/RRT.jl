@@ -15,7 +15,7 @@ using ..RiskCostsDefinitions
 using ..PlanningCore
 using ..PlanningCore: would_create_cycle, rewire_with_costs!
 using ..NeighborFinders
-using ..RiskComputation
+using ..Steering
 using ..SamplingUtils
 using ..SolutionUtils
 using ..TimingMacros
