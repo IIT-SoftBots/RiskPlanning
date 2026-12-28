@@ -114,6 +114,7 @@ function timing_result_row(
 	started_at = time()
 
 	try
+		# If this benchmark is rerun: use make_growing_kdtree_finder, now the default of the planners, for all of them.
 		sol = plan!(planner, problem, make_ntree_finder)
 		return (
 			PlannerVariant = variant,

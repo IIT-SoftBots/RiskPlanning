@@ -57,6 +57,7 @@ function run_lshape_radius_benchmark(;
             )
             
             # 3. Plan
+            # If this benchmark is rerun: use make_growing_kdtree_finder, now the default of the planners, for all of them.
             sol = plan!(planner, problem, make_ntree_finder)
             
             # 4. Evaluate & Validate

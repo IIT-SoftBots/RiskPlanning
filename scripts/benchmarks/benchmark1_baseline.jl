@@ -37,6 +37,7 @@ function run_paper_reproduction_benchmark(;
     
     # --- Planner Configuration ---
     sampler_factory = () -> UniformSampler(goal_bias=0.05),
+    # If this benchmark is rerun: use make_growing_kdtree_finder, now the default of the planners, for all of them.
     finder_factory = make_ntree_finder,
     planner_defaults = Dict(
         :search_radius_factor => 0.4,

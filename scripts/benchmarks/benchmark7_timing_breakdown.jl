@@ -183,6 +183,7 @@ function run_timing_breakdown_benchmark(;
 					cost_steer_threshold=config.steer_threshold,
 					sampler=sampler
 				)
+				# If this benchmark is rerun: use make_growing_kdtree_finder, now the default of the planners, for all of them.
 				run_seeded(instrument) = (Random.seed!(run_id); plan!(planner, problem, make_ntree_finder; instrument))
 				sol = run_seeded(false)
 				do_instrument = run_id <= instrument_limit

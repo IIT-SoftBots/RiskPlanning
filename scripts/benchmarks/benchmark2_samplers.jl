@@ -41,6 +41,7 @@ function run_sampler_benchmark(;
     ),
     
     # --- Fixed Parameters for Consistency ---
+    # If this benchmark is rerun: use make_growing_kdtree_finder, now the default of the planners, for all of them.
     finder_factory = make_ntree_finder,
     mode::PlanningMode = HybridMode(0.3, 1e-8),
     

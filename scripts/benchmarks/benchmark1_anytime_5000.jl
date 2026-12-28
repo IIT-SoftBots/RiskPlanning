@@ -106,6 +106,7 @@ function make_anytime_planner(
 	error("Unsupported benchmark variant: $variant")
 end
 
+# If this benchmark is rerun: use make_growing_kdtree_finder, now the default of the planners, for all of them.
 function benchmark1_finder_factory(variant::Symbol)
 	if variant in (:BIT_Inflated, :BIT_RDProb, :AIT_Inflated, :AIT_RDProb)
 		return make_bucket_ntree_finder

@@ -84,6 +84,7 @@ function informed_result_row(
 
 	started_at = time()
 	try
+		# If this benchmark is rerun: use make_growing_kdtree_finder, now the default of the planners, for all of them.
 		sol = plan!(planner, problem, make_ntree_finder)
 		mc_probs = run_monte_carlo_validation(sol, validation_cost_func; n_samples = n_mc_samples)
 		rd_approx = is_successful(sol) ? evaluate_path_cost(sol.path, validation_cost_func) : Inf

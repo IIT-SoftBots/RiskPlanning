@@ -46,6 +46,7 @@ function run_sensitivity_benchmark(;
 
     # --- Fixed "Best" Planner Configuration ---
     sampler_factory = () -> UniformSampler(goal_bias=0.1),
+    # If this benchmark is rerun: use make_growing_kdtree_finder, now the default of the planners, for all of them.
     finder_factory = make_ntree_finder,
     planner_defaults::Dict = Dict(
         :propagate_cost => true,
