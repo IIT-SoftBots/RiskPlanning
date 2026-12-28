@@ -78,21 +78,16 @@ The current test entrypoint is `test/runtests.jl`. It includes regression tests 
 
 ## Repository Layout
 
-- `src/RiskPlanning.jl`: module entrypoint and public exports
-- `src/planners/RRT.jl`: `RRTStar` implementation and core tree expansion logic
-- `src/planners/BIT.jl`: `BITStar` implementation
-- `src/planners/AIT.jl`: `AITStar` implementation
-- `src/planners/informed_search_utils/`: informed-search helpers, heuristics, pruning, edge caches, and batch state
-- `src/risk_costs_definitions.jl`: risk and cost model types such as `RDProb`, `RDRisk`, and `RDProbHybrid`
-- `src/risk_computation.jl`: forward and inverse risk-cost computations and steering logic
-- `src/collision_checking.jl`: deterministic and probabilistic collision checks
-- `src/neighbor_finders.jl`: nearest-neighbor abstractions and implementations
-- `src/sampling_utils.jl`: `UniformSampler`, `FrontierSampler`, `MahalanobisFrontierSampler`, and related hooks
-- `src/scenarios.jl`: predefined and generated planning scenarios
-- `src/plotting.jl`: scenario and solution plotting helpers
-- `src/mujoco.jl`: utilities for MuJoCo experiment bundles
-- `scripts/`: benchmark, analysis, plotting, and reproduction scripts
-- `test/`: package tests included by `test/runtests.jl`
+- `src/RiskPlanning.jl` defines the package entry point and public exports.
+- `src/core/` contains geometry, dynamics, planning problems, trees, and solutions.
+- `src/risk/` contains risk objectives, edge costs, and entry-count models.
+- `src/planning/` contains collision checks, samplers, and spatial finders.
+- `src/planners/` contains RRT*, BIT*, AIT*, and the space-time planner.
+- `src/scenarios/` contains scenario specs, builders, generators, and paper examples.
+- `src/simulation/` contains Monte Carlo, dynamics, and MuJoCo utilities.
+- `src/analysis/` and `ext/` contain timing, reporting, and optional plotting.
+- `scripts/` contains benchmark, analysis, and reproduction commands.
+- `test/` contains package and extension tests.
 
 ## Main Concepts
 
@@ -103,7 +98,9 @@ The current test entrypoint is `test/runtests.jl`. It includes regression tests 
 - `AbstractSampler`: sampler interface used to swap exploration strategies without changing planner logic.
 - `RiskCosts`: cost models for risk-density planning under uncertainty.
 
-## Benchmarks And Analysis
+## Benchmarks and analysis
+
+Run the scripts from the repository root with `--project=.`. Benchmark entry points write results under `data/benchmarks/`. Analysis entry points consume those results and write figures under `plots/`.
 
 Benchmark scripts live under `scripts/benchmarks/`. Examples:
 
@@ -119,7 +116,20 @@ Analysis scripts live under `scripts/analysis_*.jl`. For example:
 julia --project=. scripts/analysis_b7_timing_breakdown.jl
 ```
 
-Most scripts call `@quickactivate "RiskPlanning"`, but running them from the repository root with `--project=.` is still recommended.
+Commands such as the timing benchmark and its analysis can also be included in a Julia session to call their functions with explicit settings. Inclusion defines functions without running the default benchmark or rendering figures.
+
+For a small headless planning demo, run `julia --project=. scripts/test.jl`. Add `--instrument` for the timing breakdown. Use `make_buffered_kdtree_finder` as the third argument to `plan!` to try the append-only buffered KD-tree. Its `rebuild_batch` keyword sets the maximum number of pending insertions.
+
+The project uses the local RegionTrees copy in `dev/RegionTrees`. To try packed
+cells in the Julia REPL, add `using RegionTrees: PackedCell` and pass this finder
+as the third argument to `plan!`:
+
+```julia
+packed_ntree(states, workspace) = make_ntree_finder(states, workspace, PackedCell)
+```
+
+The bucketed finder accepts the same third argument. A fresh Julia session picks up the
+local copy if RegionTrees was already loaded before the dependency change.
 
 ## License
 

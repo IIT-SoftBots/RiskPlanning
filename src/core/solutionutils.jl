@@ -274,6 +274,6 @@ function evaluate_path_cost(path::AbstractVector{SVector{N,T}}, cost_func::CostF
     return total_cost
 end
 
-include("analysis/timing.jl")
+include("../analysis/timing.jl")
 
 end

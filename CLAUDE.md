@@ -81,3 +81,9 @@ Test the optional plotting and reporting extensions in a fresh Julia process:
 ```bash
 julia --project=. test/analysis_extensions.jl
 ```
+
+## Source layout
+
+Core types, risk models, and planner components live in `src/core/`,
+`src/risk/`, and `src/planning/`. Scenario setup, simulation, and reporting
+live in `src/scenarios/`, `src/simulation/`, and `src/analysis/`.

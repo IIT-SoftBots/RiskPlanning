@@ -2,6 +2,7 @@ using Random
 using StaticArrays
 using RiskPlanning
 using RiskPlanning.NeighborFinders
+using RegionTrees: Cell, PackedCell
 
 function brute_range(points, active, query, radius)
 	r_sq = radius^2
@@ -29,10 +30,10 @@ allocated_insert!(finder, point, idx, points) = @allocated update_finder!(finder
 allocated_delete!(finder, point, idx, points) = @allocated delete_from_finder!(finder, point, idx, points)
 
 @testset "BucketNTreeFinder" begin
-	@testset "empty, duplicates, and deletion" begin
+	@testset "empty, duplicates, and deletion ($cell_type)" for cell_type in (Cell, PackedCell)
 		workspace = AxisAlignedBox(SVector(0.0, 0.0), SVector(1.0, 1.0))
 		points = SVector{2,Float64}[]
-		finder = make_bucket_ntree_finder(points, workspace; bucket_capacity=2)
+		finder = make_bucket_ntree_finder(points, workspace, cell_type; bucket_capacity=2)
 		results = Int[]
 
 		idx, dist = find_nearest_neighbor(finder, SVector(0.5, 0.5), points)
@@ -76,12 +77,12 @@ allocated_delete!(finder, point, idx, points) = @allocated delete_from_finder!(f
 		@test isempty(results)
 	end
 
-	@testset "randomized differential checks" begin
+	@testset "randomized differential checks ($cell_type)" for cell_type in (Cell, PackedCell)
 		rng = MersenneTwister(42)
 		workspace = AxisAlignedBox(SVector(-1.0, -1.0, -1.0), SVector(1.0, 1.0, 1.0))
 		points = SVector{3,Float64}[]
 		active = Bool[]
-		finder = make_bucket_ntree_finder(points, workspace; bucket_capacity=4, max_depth=32)
+		finder = make_bucket_ntree_finder(points, workspace, cell_type; bucket_capacity=4, max_depth=32)
 		results = Int[]
 
 		for step in 1:80
@@ -122,14 +123,14 @@ allocated_delete!(finder, point, idx, points) = @allocated delete_from_finder!(f
 		@test_throws ArgumentError update_finder!(finder, SVector(1.1, 0.5), 4, out_points)
 	end
 
-	@testset "warmed allocations" begin
+	@testset "warmed allocations ($cell_type)" for cell_type in (Cell, PackedCell)
 		workspace = AxisAlignedBox(SVector(0.0, 0.0), SVector(1.0, 1.0))
 		points = [SVector((i - 0.5) / 6, (j - 0.5) / 6) for i in 1:6 for j in 1:6]
 		query = SVector(0.47, 0.52)
 		radius = 0.35
 
-		ntree = make_ntree_finder(points, workspace)
-		bucket = make_bucket_ntree_finder(points, workspace; bucket_capacity=8)
+		ntree = make_ntree_finder(points, workspace, cell_type)
+		bucket = make_bucket_ntree_finder(points, workspace, cell_type; bucket_capacity=8)
 		ntree_results = Int[]
 		bucket_results = Int[]
 		sizehint!(ntree_results, length(points))
@@ -155,7 +156,7 @@ allocated_delete!(finder, point, idx, points) = @allocated delete_from_finder!(f
 		for point in (SVector(0.1, 0.1), SVector(0.2, 0.2), SVector(0.3, 0.3), SVector(0.4, 0.4), SVector(0.45, 0.45))
 			push!(dynamic_points, point)
 		end
-		dynamic = make_bucket_ntree_finder(view(dynamic_points, 1:4), workspace; bucket_capacity=8)
+		dynamic = make_bucket_ntree_finder(view(dynamic_points, 1:4), workspace, cell_type; bucket_capacity=8)
 
 		update_finder!(dynamic, dynamic_points[5], 5, dynamic_points)
 		delete_from_finder!(dynamic, dynamic_points[5], 5, dynamic_points)
@@ -167,11 +168,11 @@ allocated_delete!(finder, point, idx, points) = @allocated delete_from_finder!(f
 	end
 end
 
-@testset "NTreeFinder nearest with an initial distance bound" begin
+@testset "NTreeFinder nearest with an initial distance bound ($cell_type)" for cell_type in (Cell, PackedCell)
 	workspace = AxisAlignedBox(SVector(-1.0, -1.0), SVector(1.0, 1.0))
 	rng = MersenneTwister(44)
 	points = [SVector(2 * rand(rng) - 1, 2 * rand(rng) - 1) for _ in 1:64]
-	finder = make_ntree_finder(points, workspace)
+	finder = make_ntree_finder(points, workspace, cell_type)
 	active = trues(length(points))
 	queries = [SVector(3 * rand(rng) - 1.5, 3 * rand(rng) - 1.5) for _ in 1:24]
 	for query in queries
@@ -180,7 +181,7 @@ end
 
 	# Seeding with a point in the query's leaf must preserve the original tie order.
 	tied = [SVector(-0.25, 0.25), SVector(0.25, 0.25)]
-	tied_finder = make_ntree_finder(tied, workspace)
+	tied_finder = make_ntree_finder(tied, workspace, cell_type)
 	query = SVector(0.0, 0.25)
 	expected_idx, expected_sq = RiskPlanning.NeighborFinders._find_nearest_recursive(
 		tied_finder.tree, query, tied, -1, Inf,

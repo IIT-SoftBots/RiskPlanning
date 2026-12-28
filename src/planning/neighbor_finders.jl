@@ -9,6 +9,7 @@ using LinearAlgebra
 
 export NeighborFinder, KDTreeFinder, BruteTreeFinder, NTreeFinder, BucketNTreeFinder
 export update_finder!, delete_from_finder!, find_neighbors_in_range!, find_nearest_neighbor
+export BufferedKDTreeFinder, make_buffered_kdtree_finder
 export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder, make_bucket_ntree_finder
 export rand_dispersed_state
 export EdgeCostCache, reset!, hascost, cost, setcost!, ensure_capacity!
@@ -52,6 +53,8 @@ end
 BruteTreeFinder(states::AbstractVector{SVector{N,T}}) where {N,T} = BruteTreeFinder(BruteTree(states))
 
 
+const RegionCell{D,N,T,L} = Union{Cell{D,N,T,L},PackedCell{D,N,T,L}}
+
 """
     NTreeFinder(workspace)
 
@@ -59,10 +62,12 @@ A high-performance finder for 2D problems using a N-tree from `RegionTrees.jl`.
 It supports efficient incremental updates, making it suitable for planners that add
 nodes one by one without rebuilding the entire structure.
 """
-struct NTreeFinder{N,T,L} <: NeighborFinder{N,T}
-	tree::Cell{Int, N, T, L} # Stores the index of the state
+struct NTreeFinder{N,T,L,C<:RegionCell{Int,N,T,L}} <: NeighborFinder{N,T}
+	tree::C
 end
-NTreeFinder(tree::Cell{I,N,T,L}) where {I<:Integer,N,T,L} = NTreeFinder{N,T,L}(tree)
+
+NTreeFinder(tree::RegionCell{Int,N,T,L}) where {N,T,L} = NTreeFinder{N,T,L,typeof(tree)}(tree)
+NTreeFinder{N,T,L}(tree::RegionCell{Int,N,T,L}) where {N,T,L} = NTreeFinder(tree)
 
 """
     BucketNTreeFinder(workspace; bucket_capacity=16, max_depth=64)
@@ -70,22 +75,21 @@ NTreeFinder(tree::Cell{I,N,T,L}) where {I<:Integer,N,T,L} = NTreeFinder{N,T,L}(t
 A RegionTrees-backed N-tree whose leaves store buckets of stable integer ids.
 This avoids the one-point-per-leaf split policy of `NTreeFinder` and supports
 distinct ids at identical coordinates plus deletion for dynamic active sets.
-
-Allocation behavior:
-- Warmed nearest and radius queries are intended to be allocation-free when the
-  caller-provided result buffer has sufficient capacity.
-- Insertion into an existing leaf bucket is allocation-free while that bucket has
-  spare capacity.
-- Splitting a leaf still allocates because RegionTrees represents each child as
-  a mutable heap-allocated `Cell`, and this implementation also creates one
-  bucket vector per child. The purpose of bucketed leaves is therefore not to
-  eliminate RegionTrees split allocations, but to make splits much less frequent
-  than the original one-point-per-leaf `NTreeFinder` policy.
+Warm queries reuse their result buffer. Splitting creates child bucket vectors
+and allocates storage for the new cells.
 """
-struct BucketNTreeFinder{N,T,L} <: NeighborFinder{N,T}
-	tree::Cell{Vector{Int}, N, T, L}
+struct BucketNTreeFinder{N,T,L,C<:RegionCell{Vector{Int},N,T,L}} <: NeighborFinder{N,T}
+	tree::C
 	bucket_capacity::Int
 	max_depth::Int
+end
+
+function BucketNTreeFinder(tree::RegionCell{Vector{Int},N,T,L}, capacity::Int, depth::Int) where {N,T,L}
+	return BucketNTreeFinder{N,T,L,typeof(tree)}(tree, capacity, depth)
+end
+
+function BucketNTreeFinder{N,T,L}(tree::RegionCell{Vector{Int},N,T,L}, capacity::Int, depth::Int) where {N,T,L}
+	return BucketNTreeFinder(tree, capacity, depth)
 end
 
 # --- Finder Factory Functions ---
@@ -107,33 +111,34 @@ A factory function that creates a `BruteTreeFinder`.
 make_brute_tree_finder(states::AbstractVector{<:SVector}, workspace) = BruteTreeFinder(states)
 
 """
-    make_ntree_finder(states, workspace) -> NTreeFinder
+    make_ntree_finder(states, workspace, cell_type=Cell) -> NTreeFinder
 
-A factory function that creates and populates a `NTreeFinder` for 2D problems.
+Create and populate a single-point N-tree. Pass `RegionTrees.PackedCell` as the third argument
+to store cells in shared blocks and reduce allocation during tree growth.
 """
-function make_ntree_finder(states::AbstractVector{SVector{N,T}}, workspace::AxisAlignedBox{N,T}) where {N,T}
-    # The root cell covers the whole workspace. Data `0` means empty leaf.
-    root_cell = Cell(workspace.lo, workspace.hi .- workspace.lo, 0)
-    finder = NTreeFinder(root_cell)
-
-    # Insert each initial state into the tree.
-    for (i, state) in enumerate(states)
-        update_finder!(finder, state, i, states)
-    end
+function make_ntree_finder(
+	states::AbstractVector{SVector{N,T}},
+	workspace::AxisAlignedBox{N,T},
+	cell_type::Type{C}=Cell,
+) where {N,T,C}
+	# Data `0` means an empty leaf.
+	root_cell = cell_type(workspace.lo, workspace.hi - workspace.lo, 0)
+	finder = NTreeFinder(root_cell)
+	for (i, state) in enumerate(states)
+		update_finder!(finder, state, i, states)
+	end
 	return finder
 end
 
 """
-    make_bucket_ntree_finder(states, workspace; bucket_capacity=16, max_depth=64)
+    make_bucket_ntree_finder(states, workspace, cell_type=Cell; bucket_capacity=16, max_depth=64)
 
 Create a bucketed, deletion-capable N-tree finder. The returned finder uses
 the same planner-facing nearest/radius API as the other finders, while storing
 stable external ids in each leaf bucket.
 
-`bucket_capacity` controls the main allocation/performance tradeoff. Larger
-buckets reduce RegionTrees `split!` calls and therefore reduce child-`Cell`
-allocation, at the cost of scanning more ids inside each visited leaf. In low
-dimensions, small buckets such as 8 or 16 are usually a good starting point.
+Larger buckets split less often and scan more ids in each visited leaf.
+Pass `RegionTrees.PackedCell` as the third argument to store cells in shared blocks.
 
 `max_depth` prevents pathological subdivision for nearly identical points. If a
 leaf reaches this depth, further points remain in the bucket even when capacity
@@ -142,13 +147,14 @@ of spatial subdivision can separate them.
 """
 function make_bucket_ntree_finder(
 	states::AbstractVector{SVector{N,T}},
-	workspace::AxisAlignedBox{N,T};
+	workspace::AxisAlignedBox{N,T},
+	cell_type::Type{C}=Cell;
 	bucket_capacity::Int=16,
 	max_depth::Int=64,
-) where {N,T}
+) where {N,T,C}
 	bucket_capacity > 0 || throw(ArgumentError("bucket_capacity must be positive"))
 	max_depth >= 0 || throw(ArgumentError("max_depth must be non-negative"))
-	root_cell = Cell(workspace.lo, workspace.hi .- workspace.lo, Int[])
+	root_cell = cell_type(workspace.lo, workspace.hi - workspace.lo, Int[])
 	finder = BucketNTreeFinder(root_cell, bucket_capacity, max_depth)
 	for (i, state) in enumerate(states)
 		update_finder!(finder, state, i, states)
@@ -194,26 +200,27 @@ function update_finder!(finder::NTreeFinder{N,T,L},
                         new_idx::Int,
                         all_states::AbstractVector{SVector{N,T}}) where {N,T,L}
     leaf = findleaf(finder.tree, new_state)
-    while leaf.data != 0
-        old_idx = leaf.data
+    while cell_data(leaf) != 0
+        old_idx = cell_data(leaf)
         old_state = all_states[old_idx]
         new_state == old_state && return finder # Do nothing if point already exists
-        leaf.data = 0 # Mark this cell as an internal node
         split!(leaf, _zero_child_data) # Split, making all new children empty
-        findleaf(leaf, old_state).data = old_idx # Re-insert old point
+        set_cell_data!(leaf, 0) # Mark this cell as an internal node
+        set_cell_data!(findleaf(leaf, old_state), old_idx)
         leaf = findleaf(leaf, new_state) # Find new leaf for current point
     end
-    leaf.data = new_idx # Store the new point's index
+    set_cell_data!(leaf, new_idx) # Store the new point's index
 	return finder # Return the mutated finder
 end
 
 _empty_child_bucket_data(::Any, ::Any) = Int[]
 
-@inline function _cell_depth(cell::Cell)
+@inline function _cell_depth(cell::RegionCell)
 	depth = 0
-	while parent(cell) !== nothing
+	ancestor = parent(cell)
+	while ancestor !== nothing
 		depth += 1
-		cell = parent(cell)
+		ancestor = parent(ancestor)
 	end
 	return depth
 end
@@ -229,13 +236,13 @@ end
 
 @inline function _bucket_can_split(
 	finder::BucketNTreeFinder,
-	leaf::Cell{Vector{Int}},
+	leaf::RegionCell{Vector{Int}},
 	new_state::SVector,
 	all_states::AbstractVector,
 )
 	_cell_depth(leaf) < finder.max_depth || return false
 	# Exact duplicates cannot be separated by additional subdivision.
-	for idx in leaf.data
+	for idx in cell_data(leaf)
 		@inbounds all_states[idx] == new_state || return true
 	end
 	return false
@@ -247,27 +254,25 @@ function update_finder!(
 	new_idx::Int,
 	all_states::AbstractVector{SVector{N,T}},
 ) where {N,T,L}
-	_in_boundary(new_state, finder.tree.boundary) || throw(ArgumentError("state is outside finder workspace"))
+	_in_boundary(new_state, cell_boundary(finder.tree)) || throw(ArgumentError("state is outside finder workspace"))
 	leaf = findleaf(finder.tree, new_state)
 
-	# Splitting allocates RegionTrees child Cells plus child bucket vectors. Keep
-	# it rare by splitting only when a bucket is full and subdivision can actually
-	# separate at least one existing point from the new point.
-	while length(leaf.data) >= finder.bucket_capacity && _bucket_can_split(finder, leaf, new_state, all_states)
-		old_ids = leaf.data
-		leaf.data = Int[]
+	# Split only when subdivision can separate at least one existing point.
+	while length(cell_data(leaf)) >= finder.bucket_capacity && _bucket_can_split(finder, leaf, new_state, all_states)
+		old_ids = cell_data(leaf)
 		split!(leaf, _empty_child_bucket_data)
+		set_cell_data!(leaf, Int[])
 		for old_idx in old_ids
 			@inbounds old_state = all_states[old_idx]
-			push!(findleaf(leaf, old_state).data, old_idx)
+			push!(cell_data(findleaf(leaf, old_state)), old_idx)
 		end
 		leaf = findleaf(leaf, new_state)
 	end
 
-	for idx in leaf.data
+	for idx in cell_data(leaf)
 		idx == new_idx && return finder
 	end
-	push!(leaf.data, new_idx)
+	push!(cell_data(leaf), new_idx)
 	return finder
 end
 
@@ -277,11 +282,11 @@ function delete_from_finder!(
 	idx::Int,
 	all_states::AbstractVector{SVector{N,T}},
 ) where {N,T,L}
-	_in_boundary(state, finder.tree.boundary) || return false
+	_in_boundary(state, cell_boundary(finder.tree)) || return false
 	leaf = findleaf(finder.tree, state)
-	pos = findfirst(==(idx), leaf.data)
+	pos = findfirst(==(idx), cell_data(leaf))
 	pos === nothing && return false
-	deleteat!(leaf.data, pos)
+	deleteat!(cell_data(leaf), pos)
 	return true
 end
 
@@ -299,14 +304,14 @@ function find_nearest_neighbor(finder::Union{KDTreeFinder, BruteTreeFinder}, sta
 end
 
 function find_nearest_neighbor(finder::NTreeFinder{N,T}, state::SVector{N,T}, all_states::AbstractVector) where {N,T}
-    isleaf(finder.tree) && finder.tree.data == 0 && return -1, typemax(T)
+    isleaf(finder.tree) && cell_data(finder.tree) == 0 && return -1, typemax(T)
     # Start with a nearby upper bound so the search can prune from the root.
     # Keep the original traversal order to give equidistant neighbors the same tie-break.
     initial_bound = typemax(T)
-    if _in_boundary(state, finder.tree.boundary)
+    if _in_boundary(state, cell_boundary(finder.tree))
         leaf = findleaf(finder.tree, state)
-        if leaf.data != 0
-            @inbounds initial_bound = sum(abs2, all_states[leaf.data] - state)
+        if cell_data(leaf) != 0
+            @inbounds initial_bound = sum(abs2, all_states[cell_data(leaf)] - state)
         end
     end
     best_idx, min_dist_sq = _find_nearest_recursive(finder.tree, state, all_states, -1, initial_bound)
@@ -372,17 +377,17 @@ function find_neighbors_in_range!(results::Vector{Int}, finder::BucketNTreeFinde
 end
 
 function _query_bucket_recursive!(
-	cell::Cell{Vector{Int}, N, T, L},
+	cell::RegionCell{Vector{Int}, N, T, L},
 	state::SVector{N, T},
 	r_sq::T,
 	query_ball::Ball{N, T},
 	results::Vector{Int},
 	all_states::AbstractVector{SVector{N, T}},
 ) where {N, T, L}
-	intersects(query_ball, cell.boundary) || return
+	intersects(query_ball, cell_boundary(cell)) || return
 
 	if isleaf(cell)
-		for idx in cell.data
+		for idx in cell_data(cell)
 			@inbounds begin
 				v = all_states[idx] - state
 				dist_sq::T = sum(abs2, v)
@@ -397,42 +402,25 @@ function _query_bucket_recursive!(
 	return
 end
 
-function _query_recursive!(cell::Cell{Int, N, T, L},
+function _query_recursive!(cell::RegionCell{Int, N, T, L},
                            state::SVector{N, T},
                            r_sq::T,
                            query_ball::Ball{N, T},
                            results::Vector{Int},
                            all_states::AbstractVector{SVector{N, T}}) where {N, T, L}
 
-    # If the ball doesn't hit this cell, ignore it and all its children.
-    if !intersects(query_ball, cell.boundary)
-        return
-    end
-
-    if isleaf(cell)
-        # 2. Leaf Logic
-        if cell.data != 0
-            # Retrieve state (avoid bounds check with @inbounds)
-            @inbounds neighbor_state = all_states[cell.data]
-            
-            # Use Squared Distance to avoid sqrt()
-
-            @inbounds begin
-                v = all_states[cell.data] - state
-                dist_sq::T = sum(abs2, v)
-            end
-            
-            if dist_sq <= r_sq
-                push!(results, cell.data)
-            end
-        end
-    else
-        # RegionTrees.children(cell) returns a StaticArray or Tuple.
-        # Iterating over it is allocation-free.
-        for child in children(cell)
-            _query_recursive!(child, state, r_sq, query_ball, results, all_states)
-        end
-    end
+	intersects(query_ball, cell_boundary(cell)) || return
+	if isleaf(cell)
+		idx = cell_data(cell)
+		iszero(idx) && return
+		@inbounds dist_sq = sum(abs2, all_states[idx] - state)
+		dist_sq <= r_sq && push!(results, idx)
+	else
+		for child in children(cell)
+			_query_recursive!(child, state, r_sq, query_ball, results, all_states)
+		end
+	end
+	return
 end
 
 """
@@ -489,7 +477,7 @@ Returns a tuple to avoid heap-allocating Ref objects. The compiler keeps
 the returned tuple on the stack across recursive calls.
 """
 @inline function _find_nearest_recursive(
-    cell::Cell{Int,N,T,L},
+    cell::RegionCell{Int,N,T,L},
     query_point::SVector{N,T},
     all_states,
     best_idx::Int,
@@ -497,20 +485,16 @@ the returned tuple on the stack across recursive calls.
 ) where {N,T,L}
 
     if isleaf(cell)
-        if cell.data != 0
-            @inbounds begin
-                v = all_states[cell.data] - query_point
-                dist_sq = sum(abs2, v)
-            end
-            if dist_sq < min_dist_sq || (best_idx == -1 && dist_sq == min_dist_sq && isfinite(dist_sq))
-                min_dist_sq = dist_sq
-                best_idx = cell.data
-            end
+        idx = cell_data(cell)
+        iszero(idx) && return best_idx, min_dist_sq
+        @inbounds dist_sq = sum(abs2, all_states[idx] - query_point)
+        if dist_sq < min_dist_sq || (best_idx == -1 && dist_sq == min_dist_sq && isfinite(dist_sq))
+            return idx, dist_sq
         end
         return best_idx, min_dist_sq
     end
 
-    _dist_sq_to_box(query_point, cell.boundary) > min_dist_sq && return best_idx, min_dist_sq
+    _dist_sq_to_box(query_point, cell_boundary(cell)) > min_dist_sq && return best_idx, min_dist_sq
 
     for child in children(cell)
         best_idx, min_dist_sq = _find_nearest_recursive(child, query_point, all_states, best_idx, min_dist_sq)
@@ -519,14 +503,14 @@ the returned tuple on the stack across recursive calls.
 end
 
 @inline function _find_nearest_bucket_recursive(
-	cell::Cell{Vector{Int},N,T,L},
+	cell::RegionCell{Vector{Int},N,T,L},
 	query_point::SVector{N,T},
 	all_states,
 	best_idx::Int,
 	min_dist_sq::T,
 ) where {N,T,L}
 	if isleaf(cell)
-		for idx in cell.data
+		for idx in cell_data(cell)
 			@inbounds begin
 				v = all_states[idx] - query_point
 				dist_sq = sum(abs2, v)
@@ -539,7 +523,7 @@ end
 		return best_idx, min_dist_sq
 	end
 
-	_dist_sq_to_box(query_point, cell.boundary) > min_dist_sq && return best_idx, min_dist_sq
+	_dist_sq_to_box(query_point, cell_boundary(cell)) > min_dist_sq && return best_idx, min_dist_sq
 
 	for child in children(cell)
 		best_idx, min_dist_sq = _find_nearest_bucket_recursive(child, query_point, all_states, best_idx, min_dist_sq)
@@ -590,5 +574,7 @@ function ensure_capacity!(c::EdgeCostCache{T}, n::Int) where {T}
     end
     return nothing
 end
+
+include("neighbor_finders/buffered_kdtree.jl")
 
 end

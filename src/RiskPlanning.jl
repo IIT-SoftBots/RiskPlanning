@@ -6,24 +6,24 @@ using StaticArrays
 # Replaced with PlanningTree in PlanningCore — no longer needed at top level.
 using Infiltrator
 
-include("timingmacros.jl")
+include("analysis/timingmacros.jl")
 
 # --- 1. Core Modules: Foundational data structures and mathematics ---
-include("geometry.jl")
-include("dynamics.jl")
-include("risk_costs_definitions.jl")
-include("risk_computation.jl")
-include("entry_count.jl")
-include("pose_entry_count.jl")
-include("collision_checking.jl")
-include("planning_core.jl")
+include("core/geometry.jl")
+include("core/dynamics.jl")
+include("risk/risk_costs_definitions.jl")
+include("risk/risk_computation.jl")
+include("risk/entry_count.jl")
+include("risk/pose_entry_count.jl")
+include("planning/collision_checking.jl")
+include("core/planning_core.jl")
 
 
 
 # --- 2. Planner Dependencies: Modular components the planner will use ---
-include("neighbor_finders.jl")
-include("solutionutils.jl")
-include("sampling_utils.jl") # MUST be included before the planner
+include("planning/neighbor_finders.jl")
+include("core/solutionutils.jl")
+include("planning/sampling_utils.jl") # MUST be included before the planner
 
 
 # --- 3. Planner Implementations: The core search algorithm ---
@@ -34,12 +34,12 @@ include("planners/AIT.jl")
 include("planners/SpaceTime.jl")
 
 # --- 4. High-Level Utilities: Tools for running experiments and analyzing results ---
-include("scenarios.jl")
-include("mujoco.jl")
-include("simulationutils.jl")
-include("error_simulation.jl")
+include("scenarios/Scenarios.jl")
+include("simulation/mujoco.jl")
+include("simulation/simulationutils.jl")
+include("simulation/error_simulation.jl")
 include("analysis/plotting_api.jl")
-include("reporting_utils.jl")
+include("analysis/reporting_utils.jl")
 
 
 # --- Re-exports ---
@@ -100,7 +100,7 @@ using .SpaceTimePlanner
 export SpaceTimeGraph, refine_path
 using .NeighborFinders
 export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder, make_bucket_ntree_finder
-export BucketNTreeFinder, delete_from_finder!
+export BucketNTreeFinder, BufferedKDTreeFinder, make_buffered_kdtree_finder, delete_from_finder!
 using .SamplingUtils
 export UniformSampler, DispersedSampler, FrontierSampler, MahalanobisFrontierSampler
 export on_node_added!, on_planner_init!

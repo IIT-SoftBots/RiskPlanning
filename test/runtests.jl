@@ -11,6 +11,7 @@ ti = time()
 @testset "RiskPlanning tests" begin
 	@test 1 == 1
 	include("bucket_ntree_finder.jl")
+	include("buffered_kdtree_finder.jl")
 	include("informed_search_regressions.jl")
 	include("benchmark1_anytime_configuration.jl")
 	include("convergence_history.jl")

@@ -70,7 +70,8 @@ Lint/format:
 
 - `src/RiskPlanning.jl`: module entry; includes all submodules.
 - `src/planners/RRT.jl`: RRT* implementation and planner logic.
-- `src/*`: geometry, dynamics, risk cost computation, helpers.
+- `src/core/`, `src/risk/`, and `src/planning/`: core types, risk models, and planner components.
+- `src/scenarios/`, `src/simulation/`, and `src/analysis/`: scenario setup, simulation, and reporting.
 - `scripts/`: benchmarks, analyses, plotting, paper reproduction.
 - `test/runtests.jl`: package test entrypoint.
 

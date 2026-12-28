@@ -126,7 +126,7 @@ function rebuild_ait_vertex_queue!(vertex_queue, state, problem, reverse_state, 
 	return nothing
 end
 
-include("informed_search_utils/ait_reverse_search.jl")
+include("ait/reverse_search.jl")
 
 function PlanningCore.plan!(
 	planner::AITStar,

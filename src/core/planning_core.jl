@@ -17,6 +17,7 @@ export PlanningTree, tree_add_node!, tree_rewire!, tree_get_parent, tree_get_chi
 # A rooted tree where each node has exactly one parent (except the root)
 # and zero or more children. Stores parent and children indices in flat vectors,
 # avoiding the overhead of SimpleDiGraph's dual adjacency lists.
+# TODO maybe think if this is the best strategy long term
 
 """
 	PlanningTree
