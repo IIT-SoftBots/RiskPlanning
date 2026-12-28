@@ -7,13 +7,15 @@ module MonteCarlo
 using ..Geometry
 using ..Dynamics
 using ..ErrorModels
+using ..ErrorModels: LinearError, _initial_variances, drift_matrix
+using ..Geometry: edge, outer_normal
 using ..Scenes
 using LinearAlgebra
 using OhMyThreads
 using Random
 using StaticArrays
 
-export SimulationResult, simulate
+export SimulationResult, simulate, RareResult, simulate_rare
 
 """
 	SimulationResult
@@ -243,5 +245,7 @@ end
 	mid = (δ + δ1) / 2
 	return propagate(e.dynamics, x, SVector(speed + mid[1], steer + mid[2]), step.h), δ1
 end
+
+include("rare_contacts.jl")
 
 end # module MonteCarlo

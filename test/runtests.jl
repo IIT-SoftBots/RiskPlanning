@@ -26,6 +26,7 @@ ti = time()
 	include("entry_count.jl")
 	include("pose_entry_count.jl")
 	include("scene_simulation.jl")
+	include("rare_contacts.jl")
 end
 
 ti = time() - ti

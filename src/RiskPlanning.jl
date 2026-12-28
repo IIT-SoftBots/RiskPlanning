@@ -143,7 +143,7 @@ using .Mujoco
 export MujocoExperimentBundle, H3Realization, sample_h3_realizations, build_mujoco_experiment_bundle
 export mujoco_experiment_bundle_dict, write_mujoco_experiment_bundle
 using .MonteCarlo
-export simulate, SimulationResult
+export simulate, SimulationResult, simulate_rare, RareResult
 using .Simulation
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
 export mc_simulation_composite_h2, mc_simulation_composite_h3, run_composite_mc_validation
