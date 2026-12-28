@@ -2,7 +2,7 @@
 
 julia_version = "1.13.5"
 manifest_format = "2.1"
-project_hash = "22e9af6a088951cb88d80ede87ba8fc2bf8d8daa"
+project_hash = "e042230bba046f58a4a63d104de796ee7b29fcab"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "0a81a018463de6c3f4f2c9360121c562e5add9e4"
@@ -2002,8 +2002,7 @@ version = "1.2.2"
 
 [[deps.RegionTrees]]
 deps = ["LinearAlgebra", "StaticArrays"]
-git-tree-sha1 = "dc16a55411988d414054933b3fc02d60ec198e44"
-registries = "General"
+path = "dev/RegionTrees"
 uuid = "dee08c22-ab7f-5625-9660-a9af2021b33f"
 version = "0.3.4"
 
