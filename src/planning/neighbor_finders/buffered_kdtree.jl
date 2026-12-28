@@ -2,7 +2,10 @@
 	BufferedKDTreeFinder
 
 An append-only Euclidean index. A KD-tree covers a prefix of the points, and
-queries scan the remaining insertions directly until the next rebuild.
+queries scan the remaining insertions directly until the next rebuild. It comes
+after `rebuild_batch` insertions, or later in a large tree: a rebuild of n points
+costs about n log n and p waiting points cost p per query, which balances at p
+of the order of sqrt(n).
 Nearest-neighbor ties use the lowest point id. Radius queries return ids in
 ascending order.
 """
@@ -16,7 +19,8 @@ end
 """
 	make_buffered_kdtree_finder(states, workspace; rebuild_batch=256)
 
-Create a buffered KD-tree for finite floating-point coordinates. New points
+Create a buffered KD-tree for finite floating-point coordinates. `rebuild_batch` is
+the smallest number of insertions between two rebuilds. New points
 must be appended with consecutive ids. The workspace is unused.
 """
 function make_buffered_kdtree_finder(
@@ -35,7 +39,7 @@ function update_finder!(
 	new_idx == length(finder.points) + 1 || throw(ArgumentError("expected the next consecutive point id"))
 	all(isfinite, new_state) || throw(ArgumentError("points must be finite"))
 	push!(finder.points, new_state)
-	if new_idx - finder.indexed_count == finder.rebuild_batch
+	if new_idx - finder.indexed_count >= max(finder.rebuild_batch, 8isqrt(finder.indexed_count))
 		try
 			finder.tree = KDTree(finder.points; parallel=false)
 		catch

@@ -21,7 +21,7 @@ using StaticArrays
 		for (id, point) in enumerate(points)
 			@test update_finder!(finder, point, id, points) === finder
 			if id in (1, 6, 7, 8, 20, 64)
-				@test finder.indexed_count == id - rem(id, 7)
+				@test id - finder.indexed_count < max(7, 8isqrt(finder.indexed_count))
 				for _ in 1:3
 					q = SVector{dimension}(ntuple(_ -> 1.4rand(rng) - 0.2, dimension))
 					squared = [sum(abs2, p - q) for p in view(points, 1:id)]
