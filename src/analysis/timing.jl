@@ -7,10 +7,101 @@ using Printf
 export flatten_timer, analyze_timing_data
 export rollup_percent, kernel_percent, add_other_bucket!
 
+export SectionCost, section_cost, timing_breakdown, print_breakdown
 export collect_nodes, exclusive_map, kernel_rollup, rollup_level, print_rollup, print_top, print_kernel, rollup_level2_minus
 
 "Sections directly inside a timer or section, by name."
 _sections(timer) = timer.inner_timers
+
+"""
+	SectionCost(inside, outside)
+
+Time in ns that one timed section adds to a measurement: `inside` to the section itself, `outside` to the section around it.
+"""
+struct SectionCost
+	inside::Float64
+	outside::Float64
+end
+
+"""
+	section_cost(; n = 10_000, repeats = 5) -> SectionCost
+
+Measure the cost of a timed section with empty ones. It grows with the number of threads, because `@timeit` reads the
+allocation counters of all threads. Measure it in the session that ran the planner.
+"""
+function section_cost(; n::Int = 10_000, repeats::Int = 5)
+	_time_empty_sections(10)
+	return argmin(c -> c.inside + c.outside, [_time_empty_sections(n) for _ in 1:repeats])
+end
+
+function _time_empty_sections(n::Int)
+	timer = TimerOutput()
+	@timeit timer "outer" for _ in 1:n
+		# two labels, since TimerOutputs has a shortcut for a repeated one
+		@timeit timer "a" identity(nothing)
+		@timeit timer "b" identity(nothing)
+	end
+	outer = timer["outer"]
+	inside = TimerOutputs.time(outer["a"]) + TimerOutputs.time(outer["b"])
+	return SectionCost(inside / 2n, (TimerOutputs.time(outer) - inside) / 2n)
+end
+
+"Time in ns of a section without its children and without the cost of the timers."
+function _own_time(section, cost::SectionCost)
+	children = values(_sections(section))
+	own = TimerOutputs.time(section) - sum(TimerOutputs.time, children; init = 0)
+	timers = TimerOutputs.ncalls(section) * cost.inside + sum(TimerOutputs.ncalls, children; init = 0) * cost.outside
+	return max(own - timers, 0.0)
+end
+
+const TIMERS_ROW = "Timers (estimate)"
+
+"""
+	timing_breakdown(timer, total_seconds; cost = section_cost()) -> Vector{(; section, ncalls, time_ns)}
+
+Where the time of a run went, the largest part first. Every section has its own time, without the sections inside it. The
+last rows are the cost of the timers, which is an estimate, and the time outside all sections. The rows sum to
+`total_seconds`.
+"""
+function timing_breakdown(timer::TimerOutput, total_seconds::Real; cost::SectionCost = section_cost())
+	rows = @NamedTuple{section::String, ncalls::Int, time_ns::Float64}[]
+	function walk(parent, prefix)
+		for (name, section) in _sections(parent)
+			push!(rows, (; section = prefix * name, ncalls = TimerOutputs.ncalls(section), time_ns = _own_time(section, cost)))
+			walk(section, "$prefix$name/")
+		end
+	end
+	walk(timer, "")
+	sort!(rows; by = row -> row.time_ns, rev = true)
+	timed = sum(TimerOutputs.time, values(_sections(timer)); init = 0)
+	own = sum(row -> row.time_ns, rows; init = 0.0)
+	push!(rows, (; section = TIMERS_ROW, ncalls = sum(row -> row.ncalls, rows; init = 0), time_ns = timed - own))
+	push!(rows, (; section = "Outside the timers", ncalls = 1, time_ns = 1e9 * total_seconds - timed))
+	return rows
+end
+
+"""
+	print_breakdown(solution; cost = section_cost())
+
+Print the `timing_breakdown` of a solution from `plan!(...; instrument = true)` or `instrument = :kernels`. The shares leave
+out the cost of the timers. The estimate of that cost is a little low, so a run without timers is still faster than the rest.
+"""
+function print_breakdown(solution; cost::SectionCost = section_cost())
+	solution.time_sections === nothing && throw(ArgumentError("this run was not timed, call plan! with instrument = true"))
+	rows = timing_breakdown(solution.time_sections, solution.planning_time; cost)
+	total = 1e9 * solution.planning_time
+	planner = total - sum(row.time_ns for row in rows if row.section == TIMERS_ROW)
+	share(row) = row.section == TIMERS_ROW ? "" : @sprintf("%.1f%%", 100 * row.time_ns / planner)
+	line(name, calls, t, percent) = @printf("%-42s %10s %12s %7s\n", name, calls, fmt_time(round(Int, t)), percent)
+	@printf("%-42s %10s %12s %7s\n", "Section (own time)", "calls", "time", "share")
+	println("-"^74)
+	for row in rows
+		line(row.section, row.ncalls, row.time_ns, share(row))
+	end
+	println("-"^74)
+	line("Total", "", total, "")
+	return nothing
+end
 
 """
     flatten_timer(to::TimerOutput) -> Dict{String, Float64}
@@ -199,10 +290,10 @@ function collect_nodes(to::TimerOutput)
 end
 
 """
-Compute exclusive time/alloc for each node: exclusive = node - sum(children).
+Compute exclusive time/alloc for each node: exclusive = node - sum(children), without the `cost` of the timers.
 Returns Dict(path => (exclusive_ns, exclusive_alloc)).
 """
-function exclusive_map(to::TimerOutput)
+function exclusive_map(to::TimerOutput; cost::SectionCost=SectionCost(0, 0))
     root = TimerOutputs.todict(to)
     out = Dict{String, NTuple{4, Int}}()
 
@@ -214,12 +305,16 @@ function exclusive_map(to::TimerOutput)
 
         child_t = 0
         child_a = 0
+        child_calls = 0
         for child in values(inner)
             child_t += child["time_ns"]::Int
             child_a += child["allocated_bytes"]::Int
+            child_calls += child["n_calls"]::Int
         end
 
+        timers = node["n_calls"]::Int * cost.inside + child_calls * cost.outside
         t_excl = t_incl - child_t
+        cost == SectionCost(0, 0) || (t_excl = max(t_excl - round(Int, timers), 0))
         a_excl = a_incl - child_a
 
         # store for this node (skip empty root path if you prefer)
@@ -241,10 +336,10 @@ function exclusive_map(to::TimerOutput)
 end
 
 """
-Kernel-only rollup. `kernels` is a Set of timer names you consider "low level".
+Kernel-only rollup: the sections with no sections inside, without the `cost` of their timers.
 Returns Dict(kernel_name => total_ns) and Dict(high_level_name => total_kernel_ns_inside_it).
 """
-function kernel_rollup(to::TimerOutput; drop_tilde=true)
+function kernel_rollup(to::TimerOutput; drop_tilde=true, cost::SectionCost=SectionCost(0, 0))
     d = TimerOutputs.todict(to)
 
     per_kernel = Dict{String,Tuple{Int,Int}}() # leaf_name => (time_ex_ns, alloc_ex_bytes)
@@ -262,7 +357,7 @@ function kernel_rollup(to::TimerOutput; drop_tilde=true)
                 return
             end
 
-            t = node["time_ns"]::Int
+            t = max(node["time_ns"]::Int - round(Int, node["n_calls"]::Int * cost.inside), 0)
             a = node["allocated_bytes"]::Int
             per_kernel[leaf_name] = get(per_kernel, leaf_name, (0,0)) .+ (t,a)
 
@@ -296,14 +391,12 @@ end
 
 function rollup_level(excl::Dict{String,NTuple{4,Int}}, level::Int)
     # level=1 => "Main Loop"
-    # level=2 => "Main Loop/Rewire" etc.
+    # level=2 => "Main Loop/Rewire" etc., and "Main Loop" for its own time
     out = Dict{String,Tuple{Int,Int}}()
     for (path, (t_ex, a_ex, _, _)) in excl
         parts = split(path, "/")
-        if length(parts) >= level
-            key = join(parts[1:level], "/")
-            out[key] = get(out, key, (0,0)) .+ (t_ex, a_ex)
-        end
+        key = join(first(parts, level), "/")
+        out[key] = get(out, key, (0,0)) .+ (t_ex, a_ex)
     end
     out
 end

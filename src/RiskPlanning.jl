@@ -158,6 +158,7 @@ export AbstractDistributionContext, GaussianContext, CauchyContext
 using .TimingAnalysis
 export flatten_timer, analyze_timing_data
 
+export SectionCost, section_cost, timing_breakdown, print_breakdown
 export collect_nodes, exclusive_map, kernel_rollup, rollup_level, print_rollup, print_top, print_kernel, rollup_level2_minus
 
 using .EdgeCaches
