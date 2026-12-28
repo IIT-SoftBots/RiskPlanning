@@ -3,12 +3,47 @@ module Plotting
 using ..PlanningCore: PlanningProblem
 
 export plot_solution, plot_scenario!, calculate_figure_size
+export plot_plan, play_plan, record_plan
 
 "Plot a planning solution. Load a Makie backend to enable plotting."
 function plot_solution end
 
 "Draw a planning scenario on a Makie axis."
 function plot_scenario! end
+
+"""
+	plot_plan(scene, path[, start]; graph = nothing, walls = (), view = :plane, snapshots = 5, runs = 10_000) -> Figure
+	plot_plan(scene, solution; ...) -> Figure
+
+A plan among obstacles that move, in one picture. Colour is time: the path, the bodies and the bands of the moving obstacles
+have the same colour where they are at the same moment. A band or a halo is the body grown by two standard deviations of its
+position. `view = :spacetime` draws the time as a third axis.
+
+- `graph`: a `PlannerSolution`, whose tree is drawn with its cost to come, or pairs `(path, cost)` of candidates.
+- `walls`: balls and boxes of a collision checker, drawn in black like the obstacles without error.
+- `start`: for an `ArcPath`, the `PoseMoments` of the first error.
+- `runs`: the title says how many of so many simulated runs collide. `0` leaves the simulation out.
+"""
+function plot_plan end
+
+"""
+	play_plan(scene, path[, start]; graph = nothing, walls = (), seed = 1, speed = 1.0, dt = 0.02, ghosts = 40, runs = 10_000) -> Figure
+	play_plan(scene, solution; ...) -> Figure
+
+Window that plays one simulated run on top of the predictions. Solid bodies are where things really are in that run, dashed
+outlines are the plan, halos are the bodies grown by two standard deviations of their position. If the heading is
+uncertain, `ghosts` bodies drawn from the predicted law of the pose show it. Needs GLMakie; buttons play, draw another run,
+or look for the next run with a collision.
+Below, the expected entries of the whole plan stand next to the number of collisions in `runs` simulated runs.
+"""
+function play_plan end
+
+"""
+	record_plan(file, scene, path[, start]; framerate = 30, speed = 1.0, ...) -> file
+
+The same as `play_plan`, written to an `.mp4` or `.gif`. Works with every backend.
+"""
+function record_plan end
 
 """
     calculate_figure_size(problem; base_res=800, padding=(350, 250)) -> Tuple{Int, Int}

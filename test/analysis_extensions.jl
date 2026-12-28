@@ -1,5 +1,5 @@
 # Run separately in a fresh Julia process to check extension load order.
-using Test, Random
+using Test, Random, StaticArrays
 using RiskPlanning
 @testset "Planner startup and optional analysis" begin
 	@test !any(id -> id.name in ("Makie", "CairoMakie", "DataFrames", "DataFramesMeta"), keys(Base.loaded_modules))
@@ -31,6 +31,19 @@ using CairoMakie
 		file = joinpath(directory, "scenario.png")
 		save(file, fig)
 		@test filesize(file) > 0
+	end
+	walker = Obstacle(regular_polygon(Val(8), 0.25), LinearMotion(SVector(3.0, -2.0), SVector(0.0, 0.8)), ConstantVelocity(position_std = 0.1, noise = 0.08))
+	box = Obstacle(box_polygon(0.8, 0.8), SVector(2.0, 1.1), NoError())
+	bicycle = BicycleError(BicycleDynamics(0.7, 0.6); speed_std = 0.15, steer_std = 0.12, along = 0.8, lateral = 0.6, heading = 1.2)
+	mktempdir() do directory
+		for (error, plan) in ((TrackingLoop(Kp = 4.0, Kd = 4.0, position_std = 0.2), (TimedPath([0.0, 5.0], [SVector(0.0, 0.0), SVector(6.0, 0.0)]),)),
+			(bicycle, (ArcPath(SVector(0.0, 0.0, 0.0), 1.2, [ArcSegment(0.1, 6.0)]), initial_moments(bicycle; position_std = 0.05, heading_std = 0.03))))
+			scene = RiskPlanning.Scene(Robot(box_polygon(1.2, 0.5), error), (walker, box))
+			for view in (:plane, :spacetime)
+				@test plot_plan(scene, plan...; view) isa Figure
+			end
+			@test filesize(record_plan(joinpath(directory, "plan.mp4"), scene, plan...; framerate = 4, speed = 4)) > 0
+		end
 	end
 	benchmark = DataFrame(
 		Status = fill(:success, 4),

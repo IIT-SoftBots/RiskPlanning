@@ -7,6 +7,13 @@ using RiskPlanning.RiskCostsDefinitions: uncertain_obstacles
 using RiskPlanning.CollisionChecking
 using RiskPlanning.SolutionUtils
 using RiskPlanning.Dynamics
+using RiskPlanning.Geometry: rounded, support, reach
+using RiskPlanning.ErrorModels
+using RiskPlanning.Scenes: Scenes, Obstacle, nominal_position # Makie has a Scene too
+using RiskPlanning.MonteCarlo
+using RiskPlanning.SceneTimelines
+using Random: Xoshiro
+using Statistics: quantile
 using Makie
 using ColorSchemes
 using StaticArrays
@@ -15,7 +22,7 @@ using Colors
 using GeometryBasics
 using RiskPlanning.Geometry: dimension
 
-import RiskPlanning.Plotting: plot_solution, plot_scenario!, calculate_figure_size
+import RiskPlanning.Plotting: plot_solution, plot_scenario!, calculate_figure_size, plot_plan, play_plan, record_plan
 
 _get_colormap_for_cost(::CostFunctional) = :turbo
 _get_colormap_for_cost(::Union{RDProb,RDRisk,RDProbHybrid}) = :dense
@@ -355,5 +362,10 @@ function Makie.convert_arguments(P::Type{<:Makie.LineSegments}, b::AxisAlignedBo
     ]
     (edges,)
 end
+
+# --- Scenes with moving obstacles ---
+include("scene_views/drawing.jl")
+include("scene_views/plan_view.jl")
+include("scene_views/player.jl")
 
 end
