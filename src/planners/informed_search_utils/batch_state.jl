@@ -57,30 +57,6 @@ function add_batch_node!(state::BatchInformedSearchState, new_state, parent_idx:
 	return new_idx
 end
 
-function would_create_cycle(tree::PlanningTree, node_idx::Int, new_parent_idx::Int)
-	curr = new_parent_idx
-	while curr != 0
-		curr == node_idx && return true
-		curr = tree_get_parent(tree, curr)
-	end
-	return false
-end
-
-function propagate_cost_delta!(state::BatchInformedSearchState, start_idx::Int, cost_delta, qbuf::Vector{Int})
-	empty!(qbuf)
-	push!(qbuf, start_idx)
-	front = 1
-	while front <= length(qbuf)
-		curr = qbuf[front]
-		front += 1
-		@inbounds for child in tree_get_children(state.tree, curr)
-			state.costs[child] -= cost_delta
-			push!(qbuf, child)
-		end
-	end
-	return nothing
-end
-
 function rewire_batch_node!(
 	state::BatchInformedSearchState,
 	node_idx::Int,
@@ -89,10 +65,6 @@ function rewire_batch_node!(
 	propagate_cost::Bool,
 	qbuf::Vector{Int},
 )
-	cost_delta = state.costs[node_idx] - new_cost
-	tree_rewire!(state.tree, node_idx, new_parent_idx)
-	state.costs[node_idx] = new_cost
-	empty!(qbuf)
-	propagate_cost && propagate_cost_delta!(state, node_idx, cost_delta, qbuf)
+	rewire_with_costs!(state.tree, state.costs, node_idx, new_parent_idx, new_cost, propagate_cost, qbuf)
 	return nothing
 end

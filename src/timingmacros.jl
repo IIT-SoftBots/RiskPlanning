@@ -1,7 +1,10 @@
 module TimingMacros
-using TimerOutputs: @timeit
+using TimerOutputs: @timeit, TimerOutput
 
-export @maybe_timeit
+export @maybe_timeit, planner_timer
+
+planner_timer(enabled::Bool) = enabled ? TimerOutput() : nothing
+planner_timer(timer::TimerOutput) = timer
 
 """
     @maybe_timeit timer "Label" expression

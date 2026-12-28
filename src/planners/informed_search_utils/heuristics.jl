@@ -4,7 +4,11 @@
 
 uses_optimistic_edge_cache(cost) = false
 uses_optimistic_edge_cache(::RDProbHybrid) = true
-optimistic_edge_cost_is_exact(cost) = cost isa Union{EuclideanLength,RDProbHybrid}
+optimistic_edge_cost_is_exact(cost) = false
+optimistic_edge_cost_is_exact(::Union{EuclideanLength,RDProbHybrid}) = true
+
+within_edge_cost_budget(cost, edge_cost, budget) = edge_cost <= budget
+within_edge_cost_budget(::EuclideanLength, edge_cost, budget) = true
 
 @inline static_point_cost_lower_bound(cost, x_from::SVector{N,T}, x_to::SVector{N,T}) where {N,T} = zero(T)
 @inline static_point_cost_lower_bound(::EuclideanLength, x_from::SVector, x_to::SVector) = norm(x_to - x_from)
@@ -40,7 +44,9 @@ end
 end
 
 supports_informed_sampling(problem::PlanningProblem, requested::Bool) =
-	requested && problem.bvp.cost isa EuclideanLength
+	requested && supports_informed_sampling(problem.bvp.cost)
+supports_informed_sampling(cost) = false
+supports_informed_sampling(::EuclideanLength) = true
 
 @inline unit_ball_measure(dim::Int) = pi^(dim / 2) / gamma(dim / 2 + 1)
 @inline workspace_measure(workspace) = prod(workspace.hi - workspace.lo)

@@ -15,3 +15,21 @@ function record_first_solution!(
 	)
 	return true
 end
+
+function record_first_solution!(info, history, state, goal, goal_idx, samples, start_time, log_frequency)
+	info[] !== nothing && return nothing
+	state.states[goal_idx] in goal || return nothing
+	record_first_solution!(info, state, goal_idx, start_time)
+	if log_frequency > 0
+		fsi = info[]
+		push!(history, (samples, fsi.time_found, fsi.cost))
+	end
+	return nothing
+end
+
+function record_improvement!(history, log_frequency, samples, start_time, best_cost)
+	if log_frequency > 0 && isfinite(best_cost) && (isempty(history) || best_cost < history[end][3])
+		push!(history, (samples, time() - start_time, best_cost))
+	end
+	return nothing
+end

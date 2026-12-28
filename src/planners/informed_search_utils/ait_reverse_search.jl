@@ -545,7 +545,7 @@ function repair_reverse_search!(
 	expansions = 0
 	while !isempty(rs.queue)
 		max_expansions > 0 && expansions >= max_expansions && break
-		key = dequeue!(rs.queue)
+		key = popfirst!(rs.queue).first
 		vertex_active(state, key) || continue
 		expansions += 1
 

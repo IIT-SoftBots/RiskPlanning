@@ -8,6 +8,7 @@ using ..Dynamics
 using ..CollisionChecking
 using ..PlanningCore
 using ..RiskCostsDefinitions
+using ..RiskCostsDefinitions: uncertain_obstacles
 using ..NeighborFinders
 using ..Geometry
 using StaticArrays
@@ -18,7 +19,7 @@ using Distributions: MvNormal, pdf
 using DataStructures
 
 
-export AbstractSampler, UniformSampler, DispersedSampler, RiskPotentialSampler, FrontierSampler, MahalanobisFrontierSampler, HybridSampler
+export AbstractSampler, UniformSampler, DispersedSampler, RiskPotentialSampler, FrontierSampler, MahalanobisFrontierSampler
 export sample
 export on_node_added!, on_planner_init!
 
@@ -143,7 +144,7 @@ end
 RiskDispersedSampler(; k=3, goal_bias=0.05) = RiskDispersedSampler(k, goal_bias)
 
 # TODO if we keep this sampler unmodified and we implement cauchy then it is going to break
-function _min_mahalanobis_dist_sq(sample::SVector, obstacles::Vector{<:UncertainObstacle})
+function _min_mahalanobis_dist_sq(sample::SVector, obstacles::AbstractVector{<:UncertainObstacle})
     min_dist_sq = Inf
     for obs in obstacles
         d = sample - obs.mean
@@ -156,18 +157,18 @@ end
 
 function _sample_internal(s::RiskDispersedSampler, state, problem::PlanningProblem)
     # This sampler is only meaningful if there are uncertain obstacles
-    uncertain_obstacles = problem.bvp.cost isa RiskCosts ? problem.bvp.cost.obstacles : []
-    if isempty(uncertain_obstacles)
+    obstacles = uncertain_obstacles(problem.bvp.cost)
+    if isempty(obstacles)
         # Fallback to uniform sampling if no risk information is available
         return rand_free_state(problem.checker, problem.workspace)
     end
 
     best_sample = rand_free_state(problem.checker, problem.workspace)
-    max_min_dist_sq = _min_mahalanobis_dist_sq(best_sample, uncertain_obstacles)
+    max_min_dist_sq = _min_mahalanobis_dist_sq(best_sample, obstacles)
 
     for _ in 2:s.k
         candidate_sample = rand_free_state(problem.checker, problem.workspace)
-        dist_sq = _min_mahalanobis_dist_sq(candidate_sample, uncertain_obstacles)
+        dist_sq = _min_mahalanobis_dist_sq(candidate_sample, obstacles)
         if dist_sq > max_min_dist_sq
             max_min_dist_sq = dist_sq
             best_sample = candidate_sample
@@ -234,7 +235,7 @@ their internal data structures (e.g., a priority queue).
 function on_planner_init!(s::FrontierSampler, state, problem)
     empty!(s.pq)
     h_cost = s.heuristic(1, state, problem)
-    enqueue!(s.pq, 1 => h_cost)
+    push!(s.pq, 1 => h_cost)
 end
 
 """
@@ -245,7 +246,7 @@ Allows stateful samplers to update their internal state based on the tree's grow
 """
 function on_node_added!(s::FrontierSampler, new_idx, parent_idx, state, problem)
     h_cost = s.heuristic(new_idx, state, problem)
-    enqueue!(s.pq, new_idx => h_cost)
+    push!(s.pq, new_idx => h_cost)
     # The parent might be stale now, but we handle that lazily.
 end
 
@@ -264,13 +265,13 @@ function _sample_internal(s::FrontierSampler, state, problem::PlanningProblem)
     best_node_idx = -1
     # Lazy dequeue: find the best valid leaf in the PQ
     while !isempty(s.pq)
-        candidate_idx = peek(s.pq)[1] # Look at the best one
+        candidate_idx = first(s.pq).first # Look at the best one
         # If it's still a leaf, use it. Otherwise, discard from PQ.
         if tree_is_leaf(state.tree, candidate_idx)
             best_node_idx = candidate_idx
             break
         else
-            dequeue!(s.pq) # Remove stale entry
+            popfirst!(s.pq) # Remove stale entry
         end
     end
     best_node_idx == -1 && return rand_free_state(problem.checker, problem.workspace)
@@ -317,9 +318,9 @@ function MahalanobisFrontierSampler(; λ_dist=1.0, λ_risk=2.0, radius_factor=5.
         h_dist = norm(node_state - problem.goal.region.c)
 
         h_risk = 0.0
-        uncertain_obstacles = problem.bvp.cost isa RiskCosts ? problem.bvp.cost.obstacles : []
-        if !isempty(uncertain_obstacles)
-            min_dist_sq = minimum(obs -> obsquadratic(obs, node_state), uncertain_obstacles)
+        obstacles = uncertain_obstacles(problem.bvp.cost)
+        if !isempty(obstacles)
+            min_dist_sq = minimum(obs -> obsquadratic(obs, node_state), obstacles)
             h_risk = 1.0 / (sqrt(min_dist_sq) + 1e-6)
         end
         

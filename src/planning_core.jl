@@ -64,13 +64,13 @@ end
 	tree_rewire!(tree, node_idx, new_parent_idx)
 
 Change the parent of `node_idx` from its current parent to `new_parent_idx`.
-Uses swap-remove (O(1)) to delete from the old parent's children list, since
-child ordering is irrelevant in an RRT* tree.
+Searches the old parent's children list, then removes the child by swapping
+it with the last entry. Child order is unspecified.
 """
 function tree_rewire!(tree::PlanningTree, node_idx::Int, new_parent_idx::Int)
 	old_parent = tree.parents[node_idx]
 
-	# Remove node_idx from old parent's children list (swap-remove for O(1))
+	# Locate the child before removing it by swap.
 	ch = tree.children[old_parent]
 	i = findfirst(==(node_idx), ch)
 	if i !== nothing
@@ -82,6 +82,40 @@ function tree_rewire!(tree::PlanningTree, node_idx::Int, new_parent_idx::Int)
 	# Set new parent and add to new parent's children
 	tree.parents[node_idx] = new_parent_idx
 	push!(tree.children[new_parent_idx], node_idx)
+	return nothing
+end
+
+function would_create_cycle(tree::PlanningTree, node_idx::Int, new_parent_idx::Int)
+	curr = new_parent_idx
+	while curr != 0
+		curr == node_idx && return true
+		curr = tree_get_parent(tree, curr)
+	end
+	return false
+end
+
+function propagate_cost_delta!(tree::PlanningTree, costs::AbstractVector, start_idx::Int, cost_delta, qbuf::Vector{Int})
+	empty!(qbuf)
+	push!(qbuf, start_idx)
+	front = 1
+	while front <= length(qbuf)
+		curr = qbuf[front]
+		front += 1
+		@inbounds for child in tree_get_children(tree, curr)
+			costs[child] -= cost_delta
+			push!(qbuf, child)
+		end
+	end
+	return nothing
+end
+
+# Complete the update before returning so callers can stop safely between rewires.
+function rewire_with_costs!(tree, costs, node_idx, new_parent_idx, new_cost, propagate_cost, qbuf)
+	cost_delta = costs[node_idx] - new_cost
+	tree_rewire!(tree, node_idx, new_parent_idx)
+	costs[node_idx] = new_cost
+	empty!(qbuf)
+	propagate_cost && propagate_cost_delta!(tree, costs, node_idx, cost_delta, qbuf)
 	return nothing
 end
 

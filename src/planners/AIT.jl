@@ -7,7 +7,6 @@ using TimerOutputs: TimerOutput
 using ..CollisionChecking
 using ..PlanningCore
 using ..NeighborFinders
-using ..RiskCostsDefinitions: EuclideanLength
 using ..SamplingUtils
 using ..SolutionUtils
 using ..TimingMacros
@@ -105,20 +104,6 @@ end
 
 const AITVertexKey = Tuple{Bool,Int} # (is_tree_vertex, index)
 
-@inline function best_queue_priority(pq::PriorityQueue{K,T}) where {K,T}
-	isempty(pq) && return T(Inf)
-	return peek(pq)[2]
-end
-
-@inline function enqueue_best!(pq::PriorityQueue{K,T}, key::K, priority::T) where {K,T}
-	if haskey(pq, key)
-		priority < pq[key] && (pq[key] = priority)
-	else
-		enqueue!(pq, key => priority)
-	end
-	return nothing
-end
-
 @inline vertex_state(state, key::AITVertexKey) = key[1] ? state.states[key[2]] : state.samples[key[2]]
 
 @inline function vertex_active(state, key::AITVertexKey)
@@ -136,7 +121,7 @@ function rebuild_ait_vertex_queue!(vertex_queue, state, problem, reverse_state, 
 		static_priority < best_cost || continue
 		adaptive_priority = state.costs[node_idx] +
 			reverse_estimate(reverse_state, state, problem, (true, node_idx), use_h)
-		enqueue!(vertex_queue, node_idx => adaptive_priority)
+		push!(vertex_queue, node_idx => adaptive_priority)
 	end
 	return nothing
 end
@@ -149,13 +134,7 @@ function PlanningCore.plan!(
 	finder_factory = make_ntree_finder;
 	instrument::Union{Bool,TimerOutput} = false,
 ) where {N,T,GS,WS,CC,BVP}
-	to = if instrument isa TimerOutput
-		instrument
-	elseif instrument === true
-		TimerOutput()
-	else
-		nothing
-	end
+	to = planner_timer(instrument)
 
 	start_time = time()
 	max_nodes = planner.n_samples + 1
@@ -165,6 +144,7 @@ function PlanningCore.plan!(
 	first_solution_info_ref = Ref{Union{Nothing,FirstSolutionInfo{N,T,Vector{SVector{N,T}}}}}(nothing)
 	convergence_history = Tuple{Int,Float64,T}[]
 	qbuf = Int[]
+	goal_neighbor_buffer = Int[]
 	sample_neighbor_buffer = Int[]
 	tree_neighbor_buffer = Int[]
 	sizehint!(qbuf, 256)
@@ -188,7 +168,7 @@ function PlanningCore.plan!(
 		end
 
 		batch_count = min(planner.batch_size, planner.n_samples - samples_generated)
-		_, best_cost = find_best_goal_node_cost(state, problem.goal)
+		_, best_cost = find_best_goal_node_cost(state, problem.goal, goal_neighbor_buffer)
 		new_sample_indices = @maybe_timeit to "Sample Batch" sample_batch!(
 			state,
 			planner.sampler,
@@ -201,11 +181,10 @@ function PlanningCore.plan!(
 		samples_generated += batch_count
 		@maybe_timeit to "Index Sample Batch" index_sample_batch!(sample_finder, state, new_sample_indices)
 
-		_, best_cost = find_best_goal_node_cost(state, problem.goal)
 		if planner.use_graph_pruning
 			@maybe_timeit to "Graph Pruning" prune_informed_graph!(state, sample_finder, problem, T(best_cost), use_h)
 			@maybe_timeit to "Prune Edge Cache" prune_edge_cache!(edge_cache, state)
-			_, best_cost = find_best_goal_node_cost(state, problem.goal)
+			_, best_cost = find_best_goal_node_cost(state, problem.goal, goal_neighbor_buffer)
 		end
 
 		connection_radius = compute_radius(
@@ -242,7 +221,7 @@ function PlanningCore.plan!(
 			end
 
 			if isempty(edge_queue) || best_queue_priority(vertex_queue) <= best_queue_priority(edge_queue)
-				node_idx = dequeue!(vertex_queue)
+				node_idx = popfirst!(vertex_queue).first
 				@maybe_timeit to "Expand Vertex" expand_vertex!(
 					edge_queue,
 					state,
@@ -259,7 +238,7 @@ function PlanningCore.plan!(
 					tree_neighbor_buffer,
 				)
 			else
-				edge = dequeue!(edge_queue)
+				edge = popfirst!(edge_queue).first
 				accepted_idx = @maybe_timeit to "Process Edge" process_edge!(
 					state,
 					sample_finder,
@@ -281,7 +260,7 @@ function PlanningCore.plan!(
 				)
 
 				if accepted_idx != -1 && accepted_idx != -2
-					_, best_cost = find_best_goal_node_cost(state, problem.goal)
+					_, best_cost = find_best_goal_node_cost(state, problem.goal, goal_neighbor_buffer)
 					affected_nodes = isempty(qbuf) ? (accepted_idx:accepted_idx) : qbuf
 					for affected_idx in affected_nodes
 						state.node_active[affected_idx] || continue
@@ -293,10 +272,10 @@ function PlanningCore.plan!(
 							enqueue_best!(vertex_queue, affected_idx, adaptive_priority)
 						end
 					end
-					if planner.convergence_log_frequency > 0 && isfinite(best_cost) &&
-						(isempty(convergence_history) || best_cost < convergence_history[end][3])
-						push!(convergence_history, (samples_generated, time() - start_time, best_cost))
-					end
+					record_improvement!(
+						convergence_history, planner.convergence_log_frequency,
+						samples_generated, start_time, best_cost,
+					)
 				end
 			end
 		end
@@ -306,7 +285,7 @@ function PlanningCore.plan!(
 
 	planning_time = time() - start_time
 	if planner.convergence_log_frequency > 0
-		_, final_best_cost = find_best_goal_node_cost(state, problem.goal)
+		_, final_best_cost = find_best_goal_node_cost(state, problem.goal, goal_neighbor_buffer)
 		isfinite(final_best_cost) && push!(convergence_history, (samples_generated, planning_time, final_best_cost))
 	end
 
@@ -431,7 +410,7 @@ function process_edge!(
 		else
 			@maybe_timeit to "Steer: Cost Eval" problem.bvp(x_parent, x_target)
 		end
-		if !(problem.bvp.cost isa EuclideanLength || computed_cost <= planner.cost_steer_threshold)
+		if !within_edge_cost_budget(problem.bvp.cost, computed_cost, planner.cost_steer_threshold)
 			invalidate_reverse_edge!(
 				reverse_state,
 				state,
@@ -513,13 +492,10 @@ function process_edge!(
 		new_idx
 	end
 
-	if state.states[accepted_idx] in problem.goal
-		new_first = record_first_solution!(first_solution_info_ref, state, accepted_idx, start_time)
-		if new_first && planner.convergence_log_frequency > 0
-			fsi = first_solution_info_ref[]
-			push!(convergence_history, (samples_generated, fsi.time_found, fsi.cost))
-		end
-	end
+	record_first_solution!(
+		first_solution_info_ref, convergence_history, state, problem.goal, accepted_idx,
+		samples_generated, start_time, planner.convergence_log_frequency,
+	)
 
 	return accepted_idx
 end

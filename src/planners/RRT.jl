@@ -13,6 +13,7 @@ using ..Dynamics
 using ..CollisionChecking
 using ..RiskCostsDefinitions
 using ..PlanningCore
+using ..PlanningCore: would_create_cycle, rewire_with_costs!
 using ..NeighborFinders
 using ..RiskComputation
 using ..SamplingUtils
@@ -155,13 +156,7 @@ function PlanningCore.plan!(
 ) where {N,T,GS,WS,CC,BVP}
 
     # 1. Timer Setup Logic
-    to = if instrument isa TimerOutput
-        instrument
-    elseif instrument === true
-        TimerOutput()
-    else
-        nothing
-    end
+    to = planner_timer(instrument)
 
     start_time = time()
     first_solution_info_ref = Ref{Union{Nothing, FirstSolutionInfo{N,T,Vector{SVector{N,T}}}}}(nothing)
@@ -183,7 +178,7 @@ function PlanningCore.plan!(
     finder_name = string(nameof(typeof(initial_finder)))
 
     # --- Initialization ---
-    # PlanningTree replaces SimpleDiGraph: flat parent/children vectors with O(1) rewire.
+    # PlanningTree replaces SimpleDiGraph: flat parent/children vectors.
     tree = PlanningTree(max_nodes)
 
     state = RRTStarState(
@@ -211,6 +206,7 @@ function PlanningCore.plan!(
     sizehint!(candidate_indices_buffer, 100)
     edge_cost_cache = EdgeCostCache{T}(max_nodes)  # array-backed cache, no Dict
     qbuf = Int[]
+    goal_neighbor_buffer = Int[]
     sizehint!(qbuf, 256)   # guess; grows if needed
 
     # --- Main Loop ---
@@ -302,7 +298,7 @@ function PlanningCore.plan!(
         end
 
         if planner.convergence_log_frequency > 0 && i % planner.convergence_log_frequency == 0
-            _, current_best_cost = find_best_goal_node_cost(state, problem.goal)
+            _, current_best_cost = find_best_goal_node_cost(state, problem.goal, goal_neighbor_buffer)
 
             # Log only if a solution exists and it's better than the last logged cost
             if isfinite(current_best_cost) && (isempty(convergence_history) || current_best_cost < convergence_history[end][3])
@@ -316,7 +312,7 @@ function PlanningCore.plan!(
 
     # --- FINAL LOG: Ensure the final best cost is recorded ---
     if planner.convergence_log_frequency > 0
-        _, final_best_cost = find_best_goal_node_cost(state, problem.goal)
+        _, final_best_cost = find_best_goal_node_cost(state, problem.goal, goal_neighbor_buffer)
         if isfinite(final_best_cost)
             push!(convergence_history, (samples_generated, planning_time, final_best_cost))
         end
@@ -350,6 +346,12 @@ function add_node!(state::RRTStarState, new_state, parent_idx, cost_to_come)
     return new_idx
 end
 
+# A cached entry represents both the cost and a successful collision check.
+# Reversing it is valid for these straight-line objectives and geometric checks.
+const SymmetricStraightLineCost = Union{EuclideanLength,RDensity,RDProb,RDRisk,RDProbHybrid}
+can_reverse_cached_edge(bvp, checker) = false
+can_reverse_cached_edge(::SteeringBVP{<:SingleIntegratorDynamics,<:SymmetricStraightLineCost}, ::CollisionChecker) = true
+
 function choose_best_parent(state, x_new, nearest_idx, candidates, bvp, checker, edge_cost_cache::EdgeCostCache{T}, to::Union{Nothing,TimerOutput}) where {T}
     parent_idx = nearest_idx
 
@@ -358,12 +360,12 @@ function choose_best_parent(state, x_new, nearest_idx, candidates, bvp, checker,
 
     min_cost_to_new = state.costs[nearest_idx] + cost_nearest_edge
 
-    # Cache it (symmetry)
-    # TODO this is true only if we have an holonomic Dynamics
-    # But whatever this is ok in the paper
-    setcost!(edge_cost_cache, nearest_idx, cost_nearest_edge)
+    reuse_reverse = can_reverse_cached_edge(bvp, checker)
+    reuse_reverse && setcost!(edge_cost_cache, nearest_idx, cost_nearest_edge)
 
     for idx in candidates
+        # The nearest edge has already been checked and evaluated.
+        idx == nearest_idx && continue
         # If the neighbor's cost-to-come is already worse than the best total cost found so far,
         # even a zero-cost edge wouldn't make it the best parent. Skip the BVP.
         if state.costs[idx] >= min_cost_to_new
@@ -378,8 +380,7 @@ function choose_best_parent(state, x_new, nearest_idx, candidates, bvp, checker,
 
         @maybe_timeit to "Steer: Cost Eval" cost_from_neighbor = bvp(state.states[idx], x_new)
 
-        # STORE IN CACHE
-        setcost!(edge_cost_cache, idx, cost_from_neighbor)
+        reuse_reverse && setcost!(edge_cost_cache, idx, cost_from_neighbor)
 
         if (state.costs[idx] + cost_from_neighbor < min_cost_to_new)
             min_cost_to_new = state.costs[idx] + cost_from_neighbor
@@ -398,7 +399,11 @@ function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candi
         return :timed_out_graceful
     end
 
-    for idx in candidates
+    reuse_reverse = can_reverse_cached_edge(bvp, checker)
+    for (candidate_number, idx) in enumerate(candidates)
+        if (candidate_number & 63) == 0 && (time() - start_time) > max_time
+            return :timed_out_graceful
+        end
         if idx == parent_idx
             continue
         end
@@ -410,7 +415,7 @@ function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candi
         end
 
         # Check cache for pre-computed edge cost
-        if hascost(edge_cost_cache, idx)
+        if reuse_reverse && hascost(edge_cost_cache, idx)
             cost_through_new = cost(edge_cost_cache, idx)
         else
             @maybe_timeit to "Collision Check" free = is_free_motion(checker, x_new, state.states[idx])
@@ -418,36 +423,17 @@ function rewire_neighbors!(state::RRTStarState, planner::RRTStar, new_idx, candi
                 continue
             end
             @maybe_timeit to "Steer: Cost Eval" cost_through_new = bvp(x_new, state.states[idx])
-            setcost!(edge_cost_cache, idx, cost_through_new)
         end
 
-        @maybe_timeit to "Graph Update" if (state.costs[new_idx] + cost_through_new < state.costs[idx])
-            # Rewire: change idx's parent from old_parent to new_idx.
-            # tree_rewire! uses swap-remove (O(1)) on the old parent's children list.
-            tree_rewire!(state.tree, idx, new_idx)
-
-            # --- Start Cost Propagation from this rewired node ---
-            new_cost_for_idx = state.costs[new_idx] + cost_through_new
-            cost_difference = state.costs[idx] - new_cost_for_idx
-            state.costs[idx] = new_cost_for_idx
-
-            # BFS traversal to propagate cost reduction to all descendants
-            if planner.propagate_cost
-                empty!(qbuf)
-                push!(qbuf, idx)
-                front = 1
-                while front <= length(qbuf)
-                    if (time() - start_time) > max_time
-                        return :timed_out_corrupted
-                    end
-                    curr_node = qbuf[front]; front += 1
-
-                    # Direct access to children vector (no allocation, unlike outneighbors)
-                    @inbounds for child in tree_get_children(state.tree, curr_node)
-                        state.costs[child] -= cost_difference
-                        push!(qbuf, child)
-                    end
-                end
+        new_cost = state.costs[new_idx] + cost_through_new
+        if new_cost < state.costs[idx]
+            # With propagation disabled, stale descendant costs can hide an ancestor.
+            !planner.propagate_cost && would_create_cycle(state.tree, idx, new_idx) && continue
+            @maybe_timeit to "Graph Update" rewire_with_costs!(
+                state.tree, state.costs, idx, new_idx, new_cost, planner.propagate_cost, qbuf,
+            )
+            if (time() - start_time) > max_time
+                return :timed_out_graceful
             end
         end
     end

@@ -108,6 +108,9 @@ function PlanningCore.plan!(
 	return PlannerSolution(:success, path, kept_costs[k], len, tree, kept, indices, kept_costs, elapsed, nothing, "SpaceTimeGraph", nothing, history)
 end
 
+_path_time(t::Number) = t
+_path_time(state::SVector{3}) = state[3]
+
 """
 	refine_path(cost, path, vmax; edges = 20, iterations = 300) -> (path, value)
 
@@ -118,7 +121,7 @@ central differences of the edge costs; each cost depends on two points only, so 
 function refine_path(cost, path::AbstractVector{SVector{3, T}}, vmax; edges::Int = 20, iterations::Int = 300) where {T}
 	t0, t1 = path[1][3], path[end][3]
 	at(t) = begin
-		i = clamp(searchsortedlast(path, t; by = x -> x isa Number ? x : x[3]), 1, length(path) - 1)
+		i = clamp(searchsortedlast(path, t; by = _path_time), 1, length(path) - 1)
 		s = (t - path[i][3]) / (path[i + 1][3] - path[i][3])
 		path[i] + s * (path[i + 1] - path[i])
 	end
