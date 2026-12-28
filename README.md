@@ -79,12 +79,13 @@ The current test entrypoint is `test/runtests.jl`. It includes regression tests 
 ## Repository Layout
 
 - `src/RiskPlanning.jl` defines the package entry point and public exports.
-- `src/core/` contains geometry, dynamics, planning problems, trees, and solutions.
+- `src/core/` contains shapes, dynamics, paths, error models, scenes, planning problems, trees, and solutions.
+- `src/risk/heading/` contains one file per rule for robots with an uncertain heading.
 - `src/risk/` contains risk objectives, edge costs, and entry-count models.
 - `src/planning/` contains collision checks, samplers, and spatial finders.
 - `src/planners/` contains RRT*, BIT*, AIT*, and the space-time planner.
 - `src/scenarios/` contains scenario specs, builders, generators, and paper examples.
-- `src/simulation/` contains Monte Carlo, dynamics, and MuJoCo utilities.
+- `src/simulation/` contains the Monte Carlo of a scene, the H2/H3 validation built on it, and MuJoCo utilities.
 - `src/analysis/` and `ext/` contain timing, reporting, and optional plotting.
 - `scripts/` contains benchmark, analysis, and reproduction commands.
 - `test/` contains package and extension tests.
@@ -97,6 +98,10 @@ The current test entrypoint is `test/runtests.jl`. It includes regression tests 
 - `NeighborFinder`: spatial data structure abstraction used by planners for nearest and range queries.
 - `AbstractSampler`: sampler interface used to swap exploration strategies without changing planner logic.
 - `RiskCosts`: cost models for risk-density planning under uncertainty.
+- `Scene`: the simulated world, a `Robot` and `Obstacle`s. An obstacle has four independent parts: a shape, a nominal motion, an error model, and a severity. Costs approximate a scene (`EntryCountCost(scene)`), `simulate(scene, path)` runs it.
+- `AbstractErrorModel`: an error as a random process. The same object gives the moments for the entry counts and the steps of the Monte Carlo. `FrozenError` is hypothesis H3, `RedrawnError` is H2; `TrackingLoop`, `ConstantVelocity` and `BicycleError` move.
+- Shapes: `ConvexPolygon`, `RoundedPolygon` (disks, capsules, boxes with a margin) and `CompoundShape` (rigid unions).
+- Heading rules for `pose_entry_count`: `ContactLines()` for search, `HeadingBound()` for an upper bound, `HeadingGrid()` as reference.
 
 ## Benchmarks and analysis
 
