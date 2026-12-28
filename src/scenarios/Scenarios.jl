@@ -11,8 +11,6 @@ using ..Scenes
 using StaticArrays
 using Random
 using LinearAlgebra
-using Infiltrator
-using IterTools
 
 export get_paper_scenario, generate_random_scenario, generate_random_obstacles
 export generate_narrow_passage_scenario, generate_local_minimum_scenario

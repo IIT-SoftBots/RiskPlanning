@@ -2,7 +2,6 @@ module RiskPlanning
 
 using LinearAlgebra
 using StaticArrays
-using Infiltrator
 
 include("analysis/timingmacros.jl")
 
