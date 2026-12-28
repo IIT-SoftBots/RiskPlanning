@@ -5,6 +5,7 @@ using DrWatson
 @quickactivate "RiskPlanning"
 using LinearAlgebra, Printf, Random, RiskPlanning, StaticArrays, Statistics, Base.Threads
 const EC = RiskPlanning.EntryCount
+const GI = RiskPlanning.GaussianIntegrals
 const J2=SA[0. -1.;1. 0.]
 rot(t)=SA[cos(t) -sin(t);sin(t) cos(t)]
 Vm(t)=abs(t)<1e-6 ? SA[1. -t/2;t/2 1.] : SA[sin(t)/t -(1-cos(t))/t;(1-cos(t))/t sin(t)/t]
@@ -31,7 +32,7 @@ function F(c,S,t,th; ns=Val(4), banana=true, turn=true, sd=sides(nominal(c,t)[2]
 	ww=c.so^2+c.sov^2*t^2+c.qo^2*t^3/3; wv=c.sov^2*t+c.qo^2*t^2/2; vv=c.sov^2+c.qo^2*t
 	mz=c.o0+c.ov*t-rb+B*m; Cz=B*C*B'+ww*I; P=inv(Cz); CzT=B*C[:,SA[3,4]]                                   # cov(Z,(dv,dw))
 	Kn=CzT'*P; Cn=C[SA[3,4],SA[3,4]]-Kn*CzT; Ko=wv*P; Co=vv*SMatrix{2,2}(1.,0,0,1.)-wv*Ko; Cno=-Kn*(wv*SMatrix{2,2}(1.,0,0,1.))
-	hd=SA[cos(hb+th),sin(hb+th)]; pt=exp(-th^2/2vt)/sqrt(2pi*vt); dZ=1/(2pi*sqrt(det(Cz))); x,w=EC._nodes(ns); tot=0.
+	hd=SA[cos(hb+th),sin(hb+th)]; pt=exp(-th^2/2vt)/sqrt(2pi*vt); dZ=1/(2pi*sqrt(det(Cz))); x,w=GI._nodes(ns); tot=0.
 	for (x0,x1,a0,a1) in sd
 		e=x1-x0; l=norm(e); l<1e-9 && continue; ta=e/l; n=SA[ta[2],-ta[1]]; q=1/sqrt(dot(ta,P*ta)); s0=-q^2*dot(ta,P*(x0-mz)); lo=clamp(s0-6q,0,l); hi=clamp(s0+6q,0,l)
 		hi-lo<1e-12 && (lo=max(0.,min(l,s0)-4q/6); hi=min(l,max(0.,s0)+4q/6)); hi<=lo && continue
@@ -39,7 +40,7 @@ function F(c,S,t,th; ns=Val(4), banana=true, turn=true, sd=sides(nominal(c,t)[2]
 			s=lo+(hi-lo)*x[g]; X=x0+s*ta; d=X-mz; p=dZ*exp(-dot(d,P*d)/2); a=a0+(a1-a0)*(s/l)
 			mn=SA[m[3],m[4]]+Kn*d; mo=Ko*d; r=turn ? dot(J2*a,n) : 0.                                  # closing = -(dO - dR - w Ja).n
 			cv=SA[dot(hd,n),r]; mu=-dot(c.ov+mo,n)+(c.v+mn[1])*cv[1]+(c.w*(turn ? 1 : 0)+mn[2]*(turn ? 1 : 0))*r
-			va=dot(n,Co*n)+dot(cv,Cn*cv)-2dot(cv,Cno*n); sg=sqrt(max(va,1e-14)); tot+=w[g]*(hi-lo)*p*sg*EC._psi(mu/sg)
+			va=dot(n,Co*n)+dot(cv,Cn*cv)-2dot(cv,Cno*n); sg=sqrt(max(va,1e-14)); tot+=w[g]*(hi-lo)*p*sg*GI._psi(mu/sg)
 		end
 	end; tot*pt
 end
@@ -81,7 +82,7 @@ end
 
 const DT=length(ARGS)>2 ? parse(Float64,ARGS[3]) : .005
 function run(c,M)
-	x,w=EC.gauss_legendre(60); ts=x*c.T; Ss=covs(c,ts); int(f)=c.T*sum(w[i]*f(Ss[i],ts[i]) for i in eachindex(ts))
+	x,w=GI.gauss_legendre(60); ts=x*c.T; Ss=covs(c,ts); int(f)=c.T*sum(w[i]*f(Ss[i],ts[i]) for i in eachindex(ts))
 	ref=int((S,t)->reference(c,S,t)); N,C,P0=simulate(c,M;dt=DT); se=sqrt(N/M)
 	@printf("\n%s | heading sd at end %.0f deg | simulated entries %.5f +- %.5f, collisions %.5f, start %.1e\n",c.name,rad2deg(sqrt(Ss[end][3,3])),N,se,C,P0)
 	pr(n,v)=@printf("   %-52s %.5f  = %.3f x simulated entries\n",n,v,v/N)

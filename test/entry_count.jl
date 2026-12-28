@@ -13,10 +13,9 @@ end
 
 "Scene of the paper: a robot of 1.2 m x 0.5 m crosses the way of a pedestrian."
 function _pedestrian_scene()
-	robot = TrackingLoop(Kp = 4.0, Kd = 4.0, position_std = 0.2)
-	S = minkowski_difference(box_polygon(1.2, 0.5), regular_polygon(Val(8), 0.25))
+	robot = Robot(box_polygon(1.2, 0.5), TrackingLoop(Kp = 4.0, Kd = 4.0, position_std = 0.2))
 	prediction = ConstantVelocity(position_std = 0.05, velocity_std = 0.05, noise = 0.08)
-	return robot, MovingObstacle(SVector(5.5, -4.4), SVector(0.0, 1.0), S, PredictionError(robot, prediction))
+	return Scene(robot, (Obstacle(regular_polygon(Val(8), 0.25), LinearMotion(SVector(5.5, -4.4), SVector(0.0, 1.0)), prediction),))
 end
 
 @testset "Entry count" begin
@@ -42,26 +41,24 @@ end
 	@testset "small disk and frozen error give the old Risk Density" begin
 		Σ = SMatrix{2, 2}(0.25, 0.05, 0.05, 0.16)
 		r = 0.01
-		disk = regular_polygon(Val(64), r)
 		old = RDProb(SVector(UncertainObstacle(SVector(2.0, 0.4), Σ, r, 1.0)))
-		new = EntryCountCost([MovingObstacle(SVector(2.0, 0.4), SVector(0.0, 0.0), disk, FrozenError(Σ))]; nodes = Val(20))
+		new = EntryCountCost(Scene(old); nodes = Val(20), corner_sides = 8)
 		a, b = SVector(0.0, 0.0), SVector(4.0, 0.5)
 		@test new(SVector(a..., 0.0), SVector(b..., 3.0)) ≈ old(a, b) rtol = 5e-3
 	end
 
 	@testset "count against the simulated dynamics" begin
-		robot, pedestrian = _pedestrian_scene()
+		scene = _pedestrian_scene()
 		path = [SVector(10.0k / 20, 0.2sinpi(k / 20), 7.1k / 20) for k in 0:20]
-		N = entry_count(EntryCountCost([pedestrian]; rule = GaussPoints{6}()), path)
-		sim = simulate_dynamics(robot, (pedestrian,), path; runs = 60_000)
+		N = entry_count(EntryCountCost(scene; rule = GaussPoints{6}()), path)
+		sim = simulate(scene, space_time_path(path); runs = 60_000)
 		@test sim.start < 1e-3
 		@test abs(sim.entries - N) < 5 * sqrt(N / sim.runs) + 0.02N
 		@test sim.collision <= N + 4 * sqrt(N / sim.runs)
 	end
 
 	@testset "planning in space-time" begin
-		_, pedestrian = _pedestrian_scene()
-		cost = EntryCountCost([pedestrian], 0.01)
+		cost = EntryCountCost(_pedestrian_scene(), 0.01)
 		problem = PlanningProblem(
 			SVector(0.0, 0.0, 0.0), GoalState(SVector(10.0, 0.0, 0.0), 1e-9),
 			AxisAlignedBox(SVector(-0.5, -3.0, 0.0), SVector(10.5, 3.0, 12.0)),

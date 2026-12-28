@@ -5,22 +5,11 @@ using DrWatson
 @quickactivate "RiskPlanning"
 using JSON, LinearAlgebra, NearestNeighbors, Optim, Printf, Random, RiskPlanning, StaticArrays, Statistics
 
-const ROBOT = TrackingLoop(Kp = 4.0, Kd = 4.0, position_std = 0.2)
+include("paper_scenes.jl")
 const VMAX, LAMBDA = 1.5, 0.01
-const PEDESTRIAN = minkowski_difference(box_polygon(1.2, 0.5), regular_polygon(Val(8), 0.25))
-
-function read_obstacle(o)
-	p, v = SVector{2, Float64}(o["p0"]), SVector{2, Float64}(o["v"])
-	if o["half"] === nothing
-		return MovingObstacle(p, v, PEDESTRIAN, PredictionError(ROBOT, ConstantVelocity(position_std = o["s0"], velocity_std = 0.05, noise = 0.08)))
-	end
-	a, b = o["half"]
-	return MovingObstacle(p, v, box_polygon(1.2 + 2a, 0.5 + 2b), PredictionError(ROBOT, ConstantVelocity(position_std = o["s0"])))
-end
-read_path(r) = (n = length(r["Q"]) - 1; [SVector(Float64(q[1]), Float64(q[2]), r["T"] * (k - 1) / n) for (k, q) in enumerate(r["Q"])])
 
 "Best path for each way of passing the obstacles, on one random space-time graph (labels with crossing numbers)."
-function paths_by_side(cost, seed, n; reach = 2.0, keep = 6, horizon = 14.0)
+function paths_by_side(scene, cost, seed, n; reach = 2.0, keep = 6, horizon = 14.0)
 	rng = Xoshiro(seed)
 	start, goal = SVector(0.0, 0.0, 0.0), SVector(10.0, 0.0)
 	states = [start]
@@ -44,13 +33,13 @@ function paths_by_side(cost, seed, n; reach = 2.0, keep = 6, horizon = 14.0)
 	end
 	# crossing of the ray that leaves each obstacle downwards, in relative coordinates
 	function crossing(o, a, b)
-		p = SVector(a[1], a[2]) - o.position - o.velocity * a[3]
-		q = SVector(b[1], b[2]) - o.position - o.velocity * b[3]
+		p = SVector(a[1], a[2]) - nominal_position(o.motion, a[3])
+		q = SVector(b[1], b[2]) - nominal_position(o.motion, b[3])
 		(p[1] < 0) == (q[1] < 0) && return Int8(0)
 		y = p[2] - p[1] * (q[2] - p[2]) / (q[1] - p[1])
 		return y < 0 ? Int8(q[1] >= 0 ? 1 : -1) : Int8(0)
 	end
-	K = length(cost.obstacles)
+	K = length(scene.obstacles)
 	labels = [Tuple{Float64, NTuple{K, Int8}, Int, Int}[] for _ in states]
 	push!(labels[1], (0.0, ntuple(_ -> Int8(0), K), 0, 0))
 	t_sweep = @elapsed for j in 2:length(states)
@@ -58,7 +47,7 @@ function paths_by_side(cost, seed, n; reach = 2.0, keep = 6, horizon = 14.0)
 		for (i, c) in parents[j]
 			isempty(labels[i]) && continue
 			length(L) == keep && labels[i][1][1] + c >= L[end][1] && continue
-			s = map(o -> crossing(o, states[i], states[j]), cost.obstacles)
+			s = map(o -> crossing(o, states[i], states[j]), scene.obstacles)
 			for (m, (ci, si, _, _)) in enumerate(labels[i])
 				new = (ci + c, si .+ s, i, m)
 				k = findfirst(l -> l[2] == new[2], L)
@@ -96,12 +85,12 @@ function run_scenes(folder, output, shard, shards; runs = 100_000)
 		id % shards == shard && !isfile(joinpath(output, "$id.json")) || continue
 		started = time()
 		D = JSON.parsefile(joinpath(folder, "$id.json"))
-		obstacles = Tuple(read_obstacle.(sort(D["obs"]; by = o -> o["half"] === nothing)))
-		cost = EntryCountCost(obstacles, LAMBDA; rule = UpperBound())
+		scene = read_scene(D)
+		cost = EntryCountCost(scene, LAMBDA; rule = UpperBound())
 		row = Dict{String, Any}("scene" => id)
 		t_sim = @elapsed for k in ("rd", "mid", "count", "rd+", "mid+")
 			path = read_path(D[k])
-			sim = simulate_dynamics(ROBOT, obstacles, path; runs = runs, stop = true, seed = id)
+			sim = simulate(scene, space_time_path(path); runs = runs, stop = true, seed = id)
 			N = entry_count(cost, path)
 			abs(N - D[k]["count"]) < 0.02 * D[k]["count"] + 1e-6 || @warn "count differs from the Python value" id k N D[k]["count"]
 			row[k] = Dict("P" => sim.collision, "start" => sim.start, "N" => N, "J" => N + LAMBDA * path[end][3])
@@ -114,7 +103,7 @@ function run_scenes(folder, output, shard, shards; runs = 100_000)
 			tr = @elapsed J = is_successful(s) ? refine_path(cost, s.path, VMAX)[2] : Inf
 			row["graph$n"] = Dict("t" => t, "J" => s.cost / best, "tr" => tr, "Jr" => J / best)
 		end
-		t = @elapsed (paths, te, ts, ne) = paths_by_side(cost, id, 2000)
+		t = @elapsed (paths, te, ts, ne) = paths_by_side(scene, cost, id, 2000)
 		m = min(8, length(paths))
 		vals = fill(Inf, m)
 		tr = @elapsed Threads.@threads :dynamic for k in 1:m

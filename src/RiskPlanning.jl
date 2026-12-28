@@ -13,8 +13,11 @@ include("core/geometry.jl")
 include("core/dynamics.jl")
 include("risk/risk_costs_definitions.jl")
 include("risk/risk_computation.jl")
+include("core/error_models.jl")
+include("core/scenes.jl")
 include("risk/gaussian_integrals.jl")
 include("risk/entry_count.jl")
+include("risk/entry_count_cost.jl")
 include("risk/pose_entry_count.jl")
 include("planning/collision_checking.jl")
 include("core/planning_core.jl")
@@ -38,8 +41,8 @@ include("planners/SpaceTime.jl")
 # --- 4. High-Level Utilities: Tools for running experiments and analyzing results ---
 include("scenarios/Scenarios.jl")
 include("simulation/mujoco.jl")
+include("simulation/monte_carlo.jl")
 include("simulation/simulationutils.jl")
-include("simulation/error_simulation.jl")
 include("analysis/plotting_api.jl")
 include("analysis/reporting_utils.jl")
 
@@ -81,15 +84,22 @@ export RiskCosts, RDensity, RDProb, RDRisk, RDProbHybrid
 export RDSteering, RDProbSteering, RDRiskSteering, HybridSteering, CCProbSteering
 export is_probabilistically_feasible
 
-# Entry count: moving Gaussian errors and polygons
+# The simulated world: errors as processes, robots, obstacles
+using .ErrorModels
+export AbstractErrorModel, NoError, FrozenError, RedrawnError, SettledError, TrackingLoop, ConstantVelocity, error_moments
+export BicycleError, PoseMoments, initial_moments, propagate_moments
+using .Scenes
+export LinearMotion, Obstacle, Robot, Scene, nominal_position
+
+# Entry count: moving Gaussian errors and planar shapes
 using .EntryCount
-export AbstractErrorModel, FrozenError, SettledError, PredictionError, TrackingLoop, ConstantVelocity, joint_covariance
-export MovingObstacle, EntryCountCost, entry_rate, entry_count, SpaceTimeSteering
+export Boundary, entry_rate, joint_covariance
 export OnePoint, OnePointTilted, UpperBound, LowerBound, LogQuadratic, GaussPoints, FirstOrder
+using .EntryCountCosts
+export EntryCountCost, entry_count, SpaceTimeSteering
 
 # Entry count with an uncertain heading
 using .PoseEntryCount
-export BicycleError, PoseMoments, initial_moments, propagate_moments, PoseObstacle
 export HeadingGrid, PeakHeading, FlatFaces, FixedHeading, pose_entry_rate, pose_entry_count
 
 # Planners & Components
@@ -125,11 +135,11 @@ export decorate_borders
 using .Mujoco
 export MujocoExperimentBundle, H3Realization, sample_h3_realizations, build_mujoco_experiment_bundle
 export mujoco_experiment_bundle_dict, write_mujoco_experiment_bundle
+using .MonteCarlo
+export simulate, SimulationResult
 using .Simulation
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
 export mc_simulation_composite_h2, mc_simulation_composite_h3, run_composite_mc_validation
-using .ErrorSimulation
-export simulate_dynamics, simulate_bicycle, SimulationResult
 using .SolutionUtils
 export is_successful, get_path, get_path_indices, get_tree, get_states, get_costs_to_come, evaluate_path_cost
 export get_parent, get_children, get_edge_cost, get_cost_from_parent

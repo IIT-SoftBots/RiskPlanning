@@ -3,18 +3,19 @@
 using DrWatson
 @quickactivate "RiskPlanning"
 using LinearAlgebra, Printf, Random, RiskPlanning, StaticArrays, Statistics
-const E = RiskPlanning.EntryCount
+using RiskPlanning.EntryCount: JointCovariance
+using RiskPlanning.GaussianIntegrals: _log_psi
 # curvature of log psi is monotone?
-xs = -40:0.001:40; c = [E._log_psi(x)[3] for x in xs]
+xs = -40:0.001:40; c = [_log_psi(x)[3] for x in xs]
 println("curvature of -log psi: range ", extrema(c), "  largest increase ", maximum(diff(c)))
 rules = ("one point" => OnePoint(), "one point sinh" => OnePointTilted(), "upper" => UpperBound(), "lower" => LowerBound(), "log-quadratic" => LogQuadratic(), "3 Gauss" => GaussPoints{3}(), "6 Gauss" => GaussPoints{6}())
 function sample(rng, stretch, size)
 	Q = qr(randn(rng, 4, 4)).Q * Matrix(I, 4, 4); D = Diagonal(exp.(log(stretch) .* rand(rng, 4)))
 	S = SMatrix{4,4}(Q * D * Q'); ww = S[SVector(1,2),SVector(1,2)]; vw = S[SVector(3,4),SVector(1,2)]; vv = S[SVector(3,4),SVector(3,4)]
-	J = E.JointCovariance(SMatrix{2,2}((ww+ww')/2), SMatrix{2,2}(vw), SMatrix{2,2}((vv+vv')/2)); sd = sqrt(maximum(eigvals(Symmetric(Matrix(ww)))))
+	J = JointCovariance(SMatrix{2,2}((ww+ww')/2), SMatrix{2,2}(vw), SMatrix{2,2}((vv+vv')/2)); sd = sqrt(maximum(eigvals(Symmetric(Matrix(ww)))))
 	th = 2π*rand(rng); r = (1.5 + 3.5rand(rng)); u = SVector(cos(th), sin(th)); g = r * u * sqrt(1/dot(u, J.ww_inv*u))
 	S = box_polygon(size*sd*(.2+rand(rng)), size*sd*(.2+rand(rng)), 2π*rand(rng))
-	return J, S, g, randn(rng, SVector{2}) * 1.5 * sqrt(tr(vv)/2)
+	return J, Boundary(S), g, randn(rng, SVector{2}) * 1.5 * sqrt(tr(vv)/2)
 end
 for (st, sz) in ((3., 1.), (30., 1.), (1000., 1.), (1000., 4.), (30., .3))
 	rng = Xoshiro(1); R = [Float64[] for _ in rules]
