@@ -24,6 +24,7 @@ include("core/planning_core.jl")
 include("planning/neighbor_finders.jl")
 include("core/solutionutils.jl")
 include("planning/sampling_utils.jl") # MUST be included before the planner
+include("planning/path_refinement.jl")
 
 
 # --- 3. Planner Implementations: The core search algorithm ---
@@ -97,7 +98,9 @@ export BITStar, bit_constant_radius_fn, bit_rgg_radius_fn
 using .AITPlanner
 export AITStar, ait_constant_radius_fn, ait_rgg_radius_fn
 using .SpaceTimePlanner
-export SpaceTimeGraph, refine_path
+export SpaceTimeGraph
+using .PathRefinement
+export refine_path
 using .NeighborFinders
 export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder, make_bucket_ntree_finder
 export BucketNTreeFinder, BufferedKDTreeFinder, make_buffered_kdtree_finder, delete_from_finder!
