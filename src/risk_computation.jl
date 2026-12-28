@@ -33,6 +33,9 @@ end
 
 (::EuclideanLength)(x0::S, xf::S) where {S <: AbstractVector{<:Number}} = norm(x0 - xf)
 
+"Length of the shortest path that the bicycle can drive between two poses."
+(bvp::SteeringBVP{<:BicycleDynamics, EuclideanLength})(x0::SVector{3, T}, xf::SVector{3, T}) where {T} = path_length(steer(bvp.dynamics, x0, xf))
+
 """
     fast_erf(x)
 
@@ -476,6 +479,12 @@ function steer_towards(bvp::SteeringBVP{<:Any, <:EuclideanLength}, x0::S, xf::S,
     x_new = dist > max_dist ? x0 + (xf - x0) * (max_dist / dist) : xf
     cost = bvp.cost(x0, x_new)
     return x_new, cost
+end
+
+# A bicycle follows its shortest path towards `xf` for at most `max_dist`.
+function steer_towards(bvp::SteeringBVP{<:BicycleDynamics, <:EuclideanLength}, x0::SVector{3, T}, xf::SVector{3, T}, max_dist::T, ::T, to::Union{TimerOutput, Nothing}=nothing) where {T}
+	path = truncate_path(steer(bvp.dynamics, x0, xf), max_dist)
+	return end_pose(x0, path), path_length(path)
 end
 
 function steer_towards(bvp::SteeringBVP{D, C, SC}, x0::S, xf::S, max_dist::T, cost_bound::T, to::Union{TimerOutput, Nothing}=nothing) where {D, C<:RiskCosts, SC, T, S<:AbstractVector{T}}

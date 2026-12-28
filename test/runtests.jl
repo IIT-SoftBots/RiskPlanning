@@ -17,6 +17,7 @@ ti = time()
 	include("scenario_specs.jl")
 	include("mujoco_bundle.jl")
 	include("entry_count.jl")
+	include("pose_entry_count.jl")
 end
 
 ti = time() - ti

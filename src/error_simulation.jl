@@ -5,13 +5,15 @@ This replaces the H2 and H3 trials of `Simulation`, which draw obstacle position
 module ErrorSimulation
 
 using ..Geometry
+using ..Dynamics
 using ..EntryCount
+using ..PoseEntryCount
 using LinearAlgebra
 using OhMyThreads
 using Random
 using StaticArrays
 
-export SimulationResult, simulate_dynamics
+export SimulationResult, simulate_dynamics, simulate_bicycle
 
 """
 	SimulationResult
@@ -117,6 +119,111 @@ function _run(rng, robot, obstacles, steps, radii, Fr, Lr, nominal, t0, h, stop)
 		was = now
 		r = Fr * r + Lr * _noise(rng)
 		w = map((z, s) -> s[1] * z + s[2] * _noise(rng), w, steps)
+	end
+	return SVector(entries + started > 0 ? 1 : 0, entries, started)
+end
+
+# --- Bicycle ---
+
+_normals(S::ConvexPolygon{M}) where {M} = SVector{M}(ntuple(M) do i
+	e = S.vertices[mod1(i + 1, M)] - S.vertices[i]
+	SVector(e[2], -e[1]) / norm(e)
+end)
+@inline function _reach(S::ConvexPolygon, n)
+	h = -Inf
+	for v in S.vertices
+		h = max(h, v[1] * n[1] + v[2] * n[2])
+	end
+	return h
+end
+"Do the robot, turned by `θ`, and the obstacle overlap when the obstacle is at `z` from the robot? (separating axes)"
+@inline function _overlap(robot, shape, nr, no, z, θ)
+	s, c = sincos(θ)
+	for n in nr
+		m = SVector(c * n[1] - s * n[2], s * n[1] + c * n[2])
+		dot(z, m) > _reach(robot, n) + _reach(shape, -m) && return false
+	end
+	for m in no
+		n = SVector(-c * m[1] - s * m[2], s * m[1] - c * m[2])
+		-dot(z, m) > _reach(robot, n) + _reach(shape, m) && return false
+	end
+	return true
+end
+
+"""
+	simulate_bicycle(error, robot, obstacles, start, speed, path; position_std, heading_std, runs = 100_000, dt = 0.005, seed = 1)
+
+Simulate a bicycle that follows a path of `ArcSegment`s, with the full nonlinear equations: delayed and disturbed speed
+and steering, feedback on the true pose error, and a body that turns. `robot` is drawn around the rear axle.
+"""
+function simulate_bicycle(error::BicycleError, robot, obstacles::Tuple, start::SVector{3}, speed, path; position_std, heading_std, runs::Int = 100_000, dt = 0.005, seed::Int = 1)
+	n = ceil(Int, path_length(path) / speed / dt)
+	h = path_length(path) / speed / n
+	nominal = Vector{Tuple{SVector{3, Float64}, Float64}}(undef, n + 1)
+	pose, j, used = start, 1, 0.0
+	for i in 0:n
+		s = i * h * speed - used
+		while j < length(path) && s > path[j].length
+			pose = propagate(pose, path[j])
+			used += path[j].length
+			s = i * h * speed - used
+			j += 1
+		end
+		nominal[i + 1] = (propagate(pose, path[j], s), steer_angle(error.dynamics, path[j].curvature))
+	end
+	nr, no = _normals(robot), map(o -> _normals(o.shape), obstacles)
+	reach = map(o -> maximum(norm, robot.vertices) + maximum(norm, o.shape.vertices), obstacles)
+	chunk = max(1, runs ÷ 64)
+	chunks = cld(runs, chunk)
+	counts = tmapreduce(.+, 1:chunks) do k
+		rng = Xoshiro(hash((seed, k)))
+		c = SVector(0, 0, 0)
+		for _ in 1:chunk
+			c += _run_bicycle(rng, error, robot, obstacles, nr, no, reach, nominal, speed, h, position_std, heading_std)
+		end
+		c
+	end
+	m = chunk * chunks
+	return SimulationResult(counts[1] / m, counts[2] / m, counts[3] / m, m)
+end
+
+function _run_bicycle(rng, e, robot, obstacles, nr, no, reach, nominal, speed, h, position_std, heading_std)
+	x = pose_compose(nominal[1][1], SVector(position_std * randn(rng), position_std * randn(rng), heading_std * randn(rng)))
+	δv, δφ = e.speed_std * randn(rng), e.steer_std * randn(rng)
+	w = map(o -> _draw(rng, o.error.position, o.error.velocity), obstacles)
+	was = map(_ -> false, obstacles)
+	decay = exp(-h / e.memory)
+	kick = sqrt(1 - decay^2)
+	entries, started = 0, 0
+	for i in eachindex(nominal)
+		t = (i - 1) * h
+		at = x
+		now = map(obstacles, w, no, reach) do o, z, m, r
+			d = o.position + o.velocity * t + SVector(z[1, 1], z[1, 2]) - SVector(at[1], at[2])
+			dot(d, d) <= r^2 && _overlap(robot, o.shape, nr, m, d, at[3])
+		end
+		if i == 1
+			started = any(now) ? 1 : 0
+		else
+			entries += sum(map((a, b) -> a && !b, now, was))
+		end
+		was = now
+		i == length(nominal) && break
+		φ̄ = nominal[i][2]
+		# feedback on the pose in the middle of the step, so that the simulation adds no delay of its own
+		x̄ = pose_compose(nominal[i][1], pose_difference(nominal[i][1], nominal[i + 1][1]) / 2)
+		y = propagate(e.dynamics, x, SVector(speed + δv, φ̄ + δφ), h / 2)
+		p = rotation(x̄[3])' * SVector(y[1] - x̄[1], y[2] - x̄[2])
+		goal_v, goal_φ = -e.along * p[1], -e.lateral * p[2] - e.heading * (y[3] - x̄[3])
+		δv1 = goal_v + decay * (δv - goal_v) + e.speed_std * kick * randn(rng)
+		δφ1 = goal_φ + decay * (δφ - goal_φ) + e.steer_std * kick * randn(rng)
+		x = propagate(e.dynamics, x, SVector(speed + (δv + δv1) / 2, φ̄ + (δφ + δφ1) / 2), h)
+		δv, δφ = δv1, δφ1
+		w = map(obstacles, w) do o, z
+			a = sqrt(o.error.noise * h)
+			v = SVector(z[2, 1] + a * randn(rng), z[2, 2] + a * randn(rng))
+			SMatrix{2, 2}(z[1, 1] + h * (z[2, 1] + v[1]) / 2, v[1], z[1, 2] + h * (z[2, 2] + v[2]) / 2, v[2])
+		end
 	end
 	return SVector(entries + started > 0 ? 1 : 0, entries, started)
 end

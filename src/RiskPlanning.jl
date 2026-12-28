@@ -14,6 +14,7 @@ include("dynamics.jl")
 include("risk_costs_definitions.jl")
 include("risk_computation.jl")
 include("entry_count.jl")
+include("pose_entry_count.jl")
 include("collision_checking.jl")
 include("planning_core.jl")
 
@@ -61,6 +62,8 @@ using .Geometry
 export AxisAlignedBox, Ball, SetComplement
 using .Dynamics
 export SteeringBVP, BoundedControlNorm, SingleIntegratorDynamics, CostFunctional
+export BicycleDynamics, ArcSegment, steer, end_pose, path_length, truncate_path, path_curvature, steer_angle, min_turning_radius
+export pose_compose, pose_difference, twist_translation, rotation, propagate
 using .CollisionChecking
 export CollisionChecker, GoalState, ChanceConstraintChecker, AbstractCollisionChecker
 export is_free_state, is_free_motion, rand_free_state
@@ -77,10 +80,15 @@ export is_probabilistically_feasible
 
 # Entry count: moving Gaussian errors and polygons
 using .EntryCount
-export ConvexPolygon, box_polygon, regular_polygon, minkowski_difference
+export ConvexPolygon, box_polygon, regular_polygon, minkowski_difference, translate
 export AbstractErrorModel, FrozenError, SettledError, PredictionError, TrackingLoop, ConstantVelocity, joint_covariance
 export MovingObstacle, EntryCountCost, entry_rate, entry_count, SpaceTimeSteering, BoundedSpeed
 export OnePoint, OnePointTilted, UpperBound, LowerBound, LogQuadratic, GaussPoints, FirstOrder
+
+# Entry count with an uncertain heading
+using .PoseEntryCount
+export BicycleError, PoseMoments, initial_moments, propagate_moments, PoseObstacle
+export HeadingGrid, PeakHeading, FlatFaces, FixedHeading, pose_entry_rate, pose_entry_count
 
 # Planners & Components
 using .RRTPlanner
@@ -117,7 +125,7 @@ using .Simulation
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
 export mc_simulation_composite_h2, mc_simulation_composite_h3, run_composite_mc_validation
 using .ErrorSimulation
-export simulate_dynamics, SimulationResult
+export simulate_dynamics, simulate_bicycle, SimulationResult
 using .SolutionUtils
 export is_successful, get_path, get_path_indices, get_tree, get_states, get_costs_to_come, evaluate_path_cost
 export get_parent, get_children, get_edge_cost, get_cost_from_parent

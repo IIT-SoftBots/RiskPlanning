@@ -14,7 +14,7 @@ using LinearAlgebra
 using SpecialFunctions
 using StaticArrays
 
-export ConvexPolygon, box_polygon, regular_polygon, minkowski_difference
+export ConvexPolygon, box_polygon, regular_polygon, minkowski_difference, translate
 export AbstractErrorModel, FrozenError, SettledError, PredictionError, TrackingLoop, ConstantVelocity, position_variance, velocity_variance, JointCovariance, joint_covariance
 export MovingObstacle, collision_mass
 export AbstractSideRule, OnePoint, OnePointTilted, UpperBound, LowerBound, LogQuadratic, GaussPoints
@@ -43,6 +43,9 @@ end
 "Regular polygon with `M` vertices on a circle of radius `r`, one side facing the x axis."
 regular_polygon(::Val{M}, r::T) where {M, T} =
 	ConvexPolygon(SVector{M}(ntuple(i -> r * SVector(cospi((2i - 1) / M), sinpi((2i - 1) / M)), M)))
+
+"Polygon moved by `v`, for instance to draw a car around its rear axle."
+translate(S::ConvexPolygon, v) = ConvexPolygon(map(x -> x + v, S.vertices))
 
 _cross(a, b) = a[1] * b[2] - a[2] * b[1]
 
@@ -305,10 +308,16 @@ end
 	x, w = gauss_legendre(N)
 	return :($(SVector{N}(x)), $(SVector{N}(w)))
 end
+"""
+Part of `[u0, u1]` that carries the mass of a unit Gaussian centred at `c`. If the centre lies outside, the density falls
+quickly from the nearest end, and the window is short. Few points get a narrow window, many points a wide one.
+"""
+@inline function _window(u0, u1, c, ::Val{N}) where {N}
+	r = sqrt((clamp(c, u0, u1) - c)^2 + min(3 + (N - 2) / 2, 9.0)^2)
+	return max(u0, c - r), min(u1, c + r)
+end
 function _side_integral(::GaussPoints{N}, a, b, u0, u1) where {N}
-	# the integrand is negligible 9 standard deviations away from the point of the side closest to the tilted mean
-	c = clamp(b * _log_psi(a + b * clamp(zero(a), u0, u1))[2], u0, u1)
-	l, r = max(u0, c - 9), min(u1, c + 9)
+	l, r = _window(u0, u1, b * _log_psi(a + b * clamp(zero(a), u0, u1))[2], Val(N))
 	x, w = _nodes(Val(N))
 	return (r - l) * sum(ntuple(i -> w[i] * _phi(l + (r - l) * x[i]) * _psi(a + b * (l + (r - l) * x[i])), Val(N)))
 end
