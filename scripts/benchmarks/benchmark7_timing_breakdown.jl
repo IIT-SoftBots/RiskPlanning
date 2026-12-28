@@ -9,6 +9,15 @@ using OhMyThreads: tmap
 using TimerOutputs
 using StaticArrays
 
+"Compile every configuration in each timing mode, so that compilation is not measured."
+function run_warmup(configs)
+	for config in configs, instrument in (false, true, :kernels)
+		planner = RRTStar(n_samples=200, cost_steer_threshold=config.steer_threshold, sampler=config.sampler_factory())
+		plan!(planner, config.builder(), make_ntree_finder; instrument)
+	end
+	return nothing
+end
+
 """
     run_timing_breakdown_benchmark(; ...)
 
@@ -20,15 +29,20 @@ Focused mini benchmark for timing breakdowns. Runs exactly 10 configurations:
 - 1x Complex 3D default
 - 1x Paper 3D default
 
-Times are normalized to percentages of mean planning time and merged across
-runs using TimerOutputs.merge!.
+Every run is done three times with the same seed: without timers for the planning
+time, with the phases timed, and with the kernels timed. Timed sections are merged
+across runs using TimerOutputs.merge!, freed from the measured cost of the timers,
+and given as percentages of the planning time without timers. `instrument_runs`
+limits the number of runs that are timed.
+
+`max_tasks` runs at once slow each other down, so keep it at 1 for published times.
 """
 function run_timing_breakdown_benchmark(;
 	# --- Experiment configuration ---
 	n_runs::Int = 100,
 	n_samples::Int = 10000,
 	search_radius_factor::Float64 = 0.3,
-	max_tasks::Int = 10,
+	max_tasks::Int = 1,
 	run_batch_size::Int = max_tasks,
 	instrument_runs::Int = n_runs,
 
@@ -142,6 +156,8 @@ function run_timing_breakdown_benchmark(;
 	length(configs) == 8 || error("Mini benchmark must contain exactly 8 configurations")
 
 	results_rows = NamedTuple[]
+	timer_cost = section_cost()
+	run_warmup(configs)
 
 	for (config_idx, config) in enumerate(configs)
 		@info "Timing benchmark mini b7: $(config.scenario_name) | $(config.planner_variant) | dist=$(config.dist_type) | sampler=$(config.sampler_name) | n_samples=$n_samples | r=$search_radius_factor | steer=$(config.steer_threshold)"
@@ -149,8 +165,9 @@ function run_timing_breakdown_benchmark(;
 		instrument_limit = min(instrument_runs, n_runs)
 		success_count = 0
 		total_planning_time = 0.0
-		has_timer = false
-		merged = TimerOutput()
+		timed_planning_time = 0.0 # of the runs that are also instrumented
+		phases = TimerOutput()
+		kernels = TimerOutput()
 
 		for batch_start in 1:run_batch_size:n_runs
 			batch_end = min(batch_start + run_batch_size - 1, n_runs)
@@ -166,21 +183,24 @@ function run_timing_breakdown_benchmark(;
 					cost_steer_threshold=config.steer_threshold,
 					sampler=sampler
 				)
+				run_seeded(instrument) = (Random.seed!(run_id); plan!(planner, problem, make_ntree_finder; instrument))
+				sol = run_seeded(false)
 				do_instrument = run_id <= instrument_limit
-				sol = plan!(planner, problem, make_ntree_finder; instrument=do_instrument)
 				return (
 					success=is_successful(sol),
 					planning_time=sol.planning_time,
-					timer=sol.time_sections
+					phases=do_instrument ? run_seeded(true).time_sections : nothing,
+					kernels=do_instrument ? run_seeded(:kernels).time_sections : nothing
 				)
 			end
 
 			for m in run_metrics
 				success_count += m.success ? 1 : 0
 				total_planning_time += m.planning_time
-				m.timer === nothing && continue
-				merge!(merged, m.timer)
-				has_timer = true
+				m.phases === nothing && continue
+				timed_planning_time += m.planning_time
+				merge!(phases, m.phases)
+				merge!(kernels, m.kernels)
 			end
 
 			run_metrics = nothing
@@ -189,14 +209,13 @@ function run_timing_breakdown_benchmark(;
 
 		mean_planning_time = total_planning_time / n_runs
 		total_planning_time <= 0 && (@warn "Non-positive planning time for $(config.scenario_name)"; continue)
-		!has_timer && (@warn "No timers recorded for $(config.scenario_name)"; continue)
+		timed_planning_time <= 0 && (@warn "No timers recorded for $(config.scenario_name)"; continue)
 
-		excl = exclusive_map(merged)
-		high_rollup = rollup_level(excl, 2)
-		high_entries = rollup_percent(high_rollup, total_planning_time)
+		high_rollup = rollup_level(exclusive_map(phases; cost=timer_cost), 2)
+		high_entries = rollup_percent(high_rollup, timed_planning_time)
 
-		per_kernel, _ = kernel_rollup(merged)
-		low_entries = kernel_percent(per_kernel, total_planning_time)
+		per_kernel, _ = kernel_rollup(kernels; cost=timer_cost)
+		low_entries = kernel_percent(per_kernel, timed_planning_time)
 
 		config_id = savename(
 			Dict(

@@ -59,7 +59,8 @@ function prep_bar_data(sub::DataFrame)
 	return labels_main, values_main
 end
 
-format_high_label(label::String) = replace(label, "Main Loop/" => "")
+# The time of the main loop itself is what its phases leave over.
+format_high_label(label::String) = label == "Main Loop" ? "Other Steps" : replace(label, "Main Loop/" => "")
 format_high_label(label) = string(label)
 
 function apply_scenario_display_names!(df::DataFrame)
