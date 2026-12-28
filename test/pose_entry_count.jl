@@ -19,6 +19,17 @@ using Statistics
 		@test all(path_length(steer(bike, a, b)) >= hypot(b[1] - a[1], b[2] - a[2]) - 1e-9 for (a, b) in pairs)
 		@test all(abs(s.curvature) <= 1 / min_turning_radius(bike) + 1e-12 for (a, b) in pairs for s in steer(bike, a, b))
 		@test maximum(norm(pose_compose(a, pose_difference(a, b))[SVector(1, 2)] - b[SVector(1, 2)]) for (a, b) in pairs) < 1e-9
+		@test isempty(steer(bike, start, start))
+		straight = steer(bike, start, SVector(2.0, 0.0, 0.0))
+		@test straight == [ArcSegment(0.0, 2.0)]
+
+		# A turn in place must be expressed as a forward path of three arcs.
+		origin = SVector(0.0f0, 0.0f0, 0.0f0)
+		target = SVector(0.0f0, 0.0f0, Float32(π))
+		turn = steer(BicycleDynamics(0.7f0, 0.6f0), origin, target)
+		@test turn isa Vector{ArcSegment{Float32}}
+		@test length(turn) == 3
+		@test norm(pose_difference(target, end_pose(origin, turn))) < 1e-5
 		# the exact motion solves the differential equation
 		u, h = SVector(1.3, 0.4), 1e-6
 		x = SVector(0.2, -0.1, 0.7)
