@@ -18,7 +18,7 @@ using ..GaussianIntegrals: _phi, _psi, _log_psi, _mass, _exp_mass, _truncated_me
 using LinearAlgebra
 using StaticArrays
 
-export AbstractHeadingRule, HeadingGrid, PeakHeading, FlatFaces, FixedHeading
+export AbstractHeadingRule, HeadingGrid, PeakHeading, FlatFaces, FixedHeading, ContactLines
 export pose_entry_rate, pose_entry_count
 
 const J2 = SMatrix{2, 2, Float64, 4}(0, 1, -1, 0)
@@ -31,6 +31,7 @@ include("heading/encounter.jl")
 include("heading/one_heading.jl")
 include("heading/heading_grid.jl")
 include("heading/flat_faces.jl")
+include("heading/contact_lines.jl")
 include("heading/count.jl")
 
 end # module PoseEntryCount

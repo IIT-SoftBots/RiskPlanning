@@ -46,19 +46,21 @@ using Statistics
 		calm = BicycleError(bike; speed_std = 0.1, steer_std = 1e-5)
 		near = still(SVector(4.3, 0.8))
 		exact = count(FixedHeading(), calm, 1e-5, near)
-		@test all(isapprox(count(r, calm, 1e-5, near), exact; rtol = 0.01) for r in (HeadingGrid(41), PeakHeading{1}(), PeakHeading{3}(), FlatFaces()))
+		@test all(isapprox(count(r, calm, 1e-5, near), exact; rtol = 0.01) for r in (HeadingGrid(41), PeakHeading{1}(), PeakHeading{3}(), FlatFaces(), ContactLines{5}()))
 	end
 
 	full = count(HeadingGrid(81), error, 0.03)
 	@testset "rules against the full integral" begin
 		@test count(HeadingGrid(81; side = UpperBound()), error, 0.03) >= full
 		@test all(isapprox(count(r, error, 0.03), full; rtol = 0.1) for r in (PeakHeading{1}(), PeakHeading{3}(), FlatFaces()))
+		@test count(ContactLines{5}(), error, 0.03) ≈ full rtol = 0.01
 	end
 
 	@testset "a round obstacle" begin
 		round, corners = still(SVector(4.3, 1.2); shape = disk(0.25)), still(SVector(4.3, 1.2); shape = outer_polygon(disk(0.25); corner_sides = 6))
+		@test count(ContactLines{5}(), error, 0.03, round) ≈ count(HeadingGrid(81), error, 0.03, corners) rtol = 0.015
 		@test count(HeadingGrid(81), error, 0.03, round) ≈ count(HeadingGrid(81), error, 0.03, corners) rtol = 0.02
-		@test count(HeadingGrid(81), error, 0.03, round) > full # the octagon lies inside the disk
+		@test count(ContactLines{5}(), error, 0.03, round) > full # the octagon lies inside the disk
 	end
 
 	@testset "against the simulated bicycle" begin
