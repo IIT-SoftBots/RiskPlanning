@@ -1,3 +1,6 @@
+"Breakdown of the timers that a planner fills."
+module TimingAnalysis
+
 using TimerOutputs
 using AbstractTrees
 using Printf
@@ -384,3 +387,5 @@ function rollup_level2_minus(ex::Dict{String,<:NTuple{4,Int64}};
     end
     return out
 end
+
+end # module TimingAnalysis

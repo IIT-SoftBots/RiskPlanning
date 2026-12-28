@@ -1,18 +1,17 @@
 module NeighborFinders
 
 using ..Geometry
-using ..CollisionChecking
+import ..Geometry: intersects
 using StaticArrays
 using NearestNeighbors
 using RegionTrees
+using RegionTrees: HyperRectangle
 using LinearAlgebra
 
 export NeighborFinder, KDTreeFinder, BruteTreeFinder, NTreeFinder, BucketNTreeFinder
 export update_finder!, delete_from_finder!, find_neighbors_in_range!, find_nearest_neighbor
 export BufferedKDTreeFinder, make_buffered_kdtree_finder
 export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder, make_bucket_ntree_finder
-export rand_dispersed_state
-export EdgeCostCache, reset!, hascost, cost, setcost!, ensure_capacity!
 
 
 # --- Neighbor Finding Abstraction ---
@@ -418,28 +417,6 @@ function _query_recursive!(cell::RegionCell{Int, N, T, L},
 	return
 end
 
-"""
-    rand_dispersed_state(checker, workspace, finder, k, all_states)
-
-Generates `k` collision-free samples and returns the one that is farthest
-from any existing node in the tree, promoting exploration. If k=1, this is
-equivalent to standard uniform sampling.
-"""
-function rand_dispersed_state(cc::CollisionChecker, ss::AxisAlignedBox, finder::NeighborFinder, k::Int, all_states::AbstractVector)
-    k == 1 && return rand_free_state(cc, ss) # Optimization for uniform case
-    best_sample = rand_free_state(cc, ss)
-    _, max_dist = find_nearest_neighbor(finder, best_sample, all_states)
-    for _ in 2:k
-        candidate_sample = rand_free_state(cc, ss)
-        _, dist = find_nearest_neighbor(finder, candidate_sample, all_states)
-        if dist > max_dist
-            max_dist = dist
-            best_sample = candidate_sample
-        end
-    end
-    return best_sample
-end
-
 @inline function child_key_sq(child, qp::SVector)
     ctr = SVector(RegionTrees.center(child.boundary))  # make sure this is non-alloc
     return sum(abs2, qp - ctr)
@@ -526,48 +503,26 @@ end
 	return best_idx, min_dist_sq
 end
 
-# Dense (array-backed) cache for edge costs keyed by node index (Int)
-mutable struct EdgeCostCache{T}
-    vals::Vector{T}         # cached values
-    stamp::Vector{UInt32}   # stamp per index
-    epoch::UInt32           # current epoch
-end
+# --- Ball against a cell of the tree ---
 
-function EdgeCostCache{T}(n::Int) where {T}
-    EdgeCostCache{T}(fill(zero(T), n), fill(UInt32(0), n), UInt32(1))
-end
+"""
+    intersects(ball::Ball, rect::HyperRectangle) -> Bool
 
-@inline function reset!(c::EdgeCostCache)
-    c.epoch += UInt32(1)
-    if c.epoch == UInt32(0)           # overflow safety: very rare
-        fill!(c.stamp, UInt32(0))
-        c.epoch = UInt32(1)
+Checks if a sphere and a `HyperRectangle` (from `RegionTrees.jl`) overlap.
+Inlined to avoid constructing an intermediate `AxisAlignedBox` on every call,
+since this is invoked thousands of times during recursive N-tree queries.
+"""
+function intersects(ball::Ball{N,T}, rect::HyperRectangle{N,T}) where {N,T}
+    # Compute squared distance from ball center to nearest point in the rect,
+    # using the HyperRectangle's {origin, widths} representation directly.
+    dist_squared = zero(T)
+    @inbounds for i in 1:N
+        lo_i = rect.origin[i]
+        hi_i = lo_i + rect.widths[i]
+        box_coord = max(lo_i, min(ball.c[i], hi_i))
+        dist_squared += (ball.c[i] - box_coord)^2
     end
-    return nothing
-end
-
-@inline hascost(c::EdgeCostCache, i::Int) = (@inbounds c.stamp[i] == c.epoch)
-
-@inline cost(c::EdgeCostCache{T}, i::Int) where {T} = (@inbounds c.vals[i])
-
-@inline function setcost!(c::EdgeCostCache{T}, i::Int, v::T) where {T}
-    @inbounds begin
-        c.vals[i]  = v
-        c.stamp[i] = c.epoch
-    end
-    return nothing
-end
-
-# Grow if needed (when node_count increases)
-function ensure_capacity!(c::EdgeCostCache{T}, n::Int) where {T}
-    if length(c.vals) < n
-        old = length(c.vals)
-        resize!(c.vals, n)
-        resize!(c.stamp, n)
-        fill!(view(c.vals, old+1:n), zero(T))
-        fill!(view(c.stamp, old+1:n), UInt32(0))
-    end
-    return nothing
+    return dist_squared <= ball.r^2
 end
 
 include("neighbor_finders/buffered_kdtree.jl")

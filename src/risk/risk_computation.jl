@@ -9,7 +9,7 @@ using SLEEFPirates
 using SpecialFunctions
 using StaticArrays
 
-export cost_rate
+export cost_rate, halfspace_bound
 
 """
     fast_erf(x)
@@ -281,6 +281,24 @@ function (cost::CCProb{N_OBS, N, T, C})(x0::S, xf::S) where {N_OBS, N, T, S <: A
     return mapreduce(+, zip(cost.obstacles, cost.polytopes)) do (obs, poly)
         _obstacle_collision_prob(xf, obs, poly)
     end
+end
+
+"""
+    halfspace_bound(obstacles, x)
+
+Bound on the probability that a point at `x` lies in any of the uncertain balls. Each ball is replaced by the half-space
+that touches it at the point closest to `x`, and the probabilities of the half-spaces add up (Boole).
+"""
+function halfspace_bound(obstacles, x::SVector)
+	total = 0.0
+	for obs in obstacles
+		gap = obs.mean - x
+		distance = norm(gap)
+		n = gap / distance
+		variance = dot(n, get_shape_matrix(obs) * n) # of the distance to the plane
+		total += 0.5 * (1.0 - erf((distance - obs.radius) / (sqrt(2 * variance) + 1e-9)))
+	end
+	return total
 end
 
 end # module RiskComputation

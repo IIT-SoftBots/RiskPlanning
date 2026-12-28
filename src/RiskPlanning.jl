@@ -2,8 +2,6 @@ module RiskPlanning
 
 using LinearAlgebra
 using StaticArrays
-# NOTE: Previously used Graphs.jl (SimpleDiGraph) for the search tree.
-# Replaced with PlanningTree in PlanningCore — no longer needed at top level.
 using Infiltrator
 
 include("analysis/timingmacros.jl")
@@ -33,6 +31,7 @@ include("planning/path_refinement.jl")
 
 
 # --- 3. Planner Implementations: The core search algorithm ---
+include("planners/edge_cost_cache.jl")
 include("planners/informed_search_utils.jl")
 include("planners/RRT.jl")
 include("planners/BIT.jl")
@@ -44,6 +43,7 @@ include("scenarios/Scenarios.jl")
 include("simulation/mujoco.jl")
 include("simulation/monte_carlo.jl")
 include("simulation/simulationutils.jl")
+include("analysis/timing.jl")
 include("analysis/plotting_api.jl")
 include("analysis/reporting_utils.jl")
 
@@ -72,10 +72,10 @@ export BicycleDynamics, ArcSegment, steer, end_pose, path_length, truncate_path,
 export pose_compose, pose_difference, twist_translation, rotation, propagate
 export ArcPath, TimedPath, space_time_path, unit_speed_path, duration, BoundedSpeed
 using .CollisionChecking
-export CollisionChecker, GoalState, ChanceConstraintChecker, AbstractCollisionChecker
+export CollisionChecker, ChanceConstraintChecker, AbstractCollisionChecker
 export is_free_state, is_free_motion, rand_free_state
 using .PlanningCore
-export PlanningProblem, PlannerSolution, AbstractPlanner, plan!
+export GoalState, PlanningProblem, PlannerSolution, AbstractPlanner, plan!
 export PlanningTree, tree_add_node!, tree_rewire!, tree_get_parent, tree_get_children, tree_is_leaf, tree_edges
 
 # Risk & Cost Definitions
@@ -150,10 +150,12 @@ export extract_solution, backtrack_path, find_best_goal_node_cost, recalculate_a
 export dimension
 export get_inv_shape_matrix, get_shape_matrix
 export AbstractDistributionContext, GaussianContext, CauchyContext
+using .TimingAnalysis
 export flatten_timer, analyze_timing_data
 
 export collect_nodes, exclusive_map, kernel_rollup, rollup_level, print_rollup, print_top, print_kernel, rollup_level2_minus
 
+using .EdgeCaches
 export EdgeCostCache, reset!, hascost, cost, setcost!, ensure_capacity!
 
 export rollup_percent, kernel_percent, add_other_bucket!

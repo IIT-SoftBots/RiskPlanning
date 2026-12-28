@@ -29,6 +29,7 @@ export build_lshape_boxes, get_lshape_decomposition_scenario
 export decorate_borders
 
 include("specifications.jl")
+include("planning_modes.jl")
 include("construction.jl")
 include("seeded_generation.jl")
 include("obstacle_transforms.jl")

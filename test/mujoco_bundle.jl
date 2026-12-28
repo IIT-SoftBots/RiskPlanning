@@ -1,3 +1,8 @@
+using LinearAlgebra
+using Random
+using RiskPlanning
+using StaticArrays
+
 @testset "MuJoCo experiment bundles" begin
 	spec_path = joinpath(@__DIR__, "..", "data", "mujoco", "scenarios", "paper_default.toml")
 	spec = load_scenario_spec(spec_path)

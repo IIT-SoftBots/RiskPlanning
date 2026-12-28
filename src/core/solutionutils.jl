@@ -2,10 +2,7 @@ module SolutionUtils
 
 using ..PlanningCore
 using ..Dynamics
-using ..CollisionChecking
 using ..NeighborFinders
-# NOTE: Previously used Graphs.jl for graph queries (inneighbors, outneighbors, has_edge, edges).
-# Now uses PlanningTree helpers from PlanningCore.
 using LinearAlgebra
 using StaticArrays
 
@@ -273,7 +270,5 @@ function evaluate_path_cost(path::AbstractVector{SVector{N,T}}, cost_func::CostF
     end
     return total_cost
 end
-
-include("../analysis/timing.jl")
 
 end
