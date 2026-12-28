@@ -69,7 +69,7 @@ Lint/format:
 ## Repository Layout (high level)
 
 - `src/RiskPlanning.jl`: module entry; includes all submodules.
-- `src/planners/RRT.jl`: RRT* implementation and planner logic.
+- `src/planners/`: planners; `search_run.jl` and `informed_search_utils/batch_search.jl` hold what they share.
 - `src/core/`, `src/risk/`, and `src/planning/`: core types, risk models, and planner components.
 - `src/scenarios/`, `src/simulation/`, and `src/analysis/`: scenario setup, simulation, and reporting.
 - `scripts/`: benchmarks, analyses, plotting, paper reproduction.

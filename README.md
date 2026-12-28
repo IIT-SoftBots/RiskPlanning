@@ -82,10 +82,10 @@ The current test entrypoint is `test/runtests.jl`. It includes regression tests 
 - `src/core/` contains shapes, dynamics, paths, error models, scenes, planning problems, trees, and solutions.
 - `src/risk/heading/` contains one file per rule for robots with an uncertain heading.
 - `src/risk/` contains risk objectives, edge costs, and entry-count models.
-- `src/planning/` contains collision checks, samplers, and spatial finders.
-- `src/planners/` contains RRT*, BIT*, AIT*, and the space-time planner.
+- `src/planning/` contains collision checks, steering, samplers, radius schedules, and spatial finders.
+- `src/planners/` contains RRT*, BIT*, AIT*, and the space-time planner. `search_run.jl` holds what every run needs (time budget, solution records); BIT* and AIT* share the loop in `informed_search_utils/batch_search.jl` and differ in their `SearchGuide`.
 - `src/scenarios/` contains scenario specs, builders, generators, and paper examples.
-- `src/simulation/` contains the Monte Carlo of a scene, the H2/H3 validation built on it, and MuJoCo utilities.
+- `src/simulation/` contains the Monte Carlo of a scene, the H2/H3 validation built on it, and the MuJoCo export.
 - `src/analysis/` and `ext/` contain timing, reporting, and optional plotting.
 - `scripts/` contains benchmark, analysis, and reproduction commands.
 - `test/` contains package and extension tests.
