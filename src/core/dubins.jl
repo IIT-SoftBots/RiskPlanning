@@ -56,7 +56,8 @@ end
 	steer(dynamics::BicycleDynamics, x0, xf) -> Vector{ArcSegment}
 
 Shortest forward path between two poses with bounded curvature (Dubins): at most three pieces, each a straight line or
-an arc of minimal radius. The steering angle jumps between pieces.
+an arc of minimal radius. The steering angle jumps between pieces. For a cost that depends on the risk use `biarc`: chains
+of Dubins paths overestimate the risk of a gentle turn, however dense the poses are.
 """
 function steer(d::BicycleDynamics{T}, x0::SVector{3,T}, xf::SVector{3,T}) where {T}
 	radius = min_turning_radius(d)

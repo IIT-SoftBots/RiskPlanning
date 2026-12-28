@@ -6,7 +6,7 @@ using LinearAlgebra
 export DifferentialDynamics, CostFunctional
 export SingleIntegratorDynamics, propagate
 export SteeringBVP, SteeringConstraints, BoundedControlNorm
-export BicycleDynamics, ArcSegment, steer, end_pose, path_length, truncate_path, path_curvature, steer_angle, min_turning_radius
+export BicycleDynamics, ArcSegment, steer, biarc, end_pose, path_length, truncate_path, path_curvature, steer_angle, min_turning_radius
 export pose_compose, pose_difference, twist_translation, rotation
 export ArcPath, TimedPath, space_time_path, unit_speed_path, duration, BoundedSpeed
 
@@ -93,5 +93,6 @@ end
 include("poses.jl")
 include("paths.jl")
 include("dubins.jl")
+include("biarcs.jl")
 
 end

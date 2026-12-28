@@ -35,6 +35,44 @@ using Statistics
 		@test (propagate(bike, x, u, h) - x) / h ≈ SVector(1.3cos(0.7), 1.3sin(0.7), 1.3tan(0.4) / 0.7) atol = 1e-5
 	end
 
+	@testset "biarcs" begin
+		rng = Xoshiro(2)
+		pose() = SVector(4rand(rng), 4rand(rng), 2π * rand(rng))
+		pairs = [(pose(), pose()) for _ in 1:5000]
+		paths = [(a, b, biarc(bike, a, b)) for (a, b) in pairs]
+		found = filter(p -> p[3] !== nothing, paths)
+		@test length(found) > 300
+		@test maximum(norm(pose_difference(b, end_pose(a, path))) for (a, b, path) in found) < 1e-9
+		@test all(abs(s.curvature) <= 1 / min_turning_radius(bike) + 1e-9 for (_, _, path) in found for s in path)
+		@test all(path_length(path) >= path_length(steer(bike, a, b)) - 1e-9 for (a, b, path) in found) # Dubins is the shortest
+		# one arc or one line is found again, also turned around the plane
+		for κ in (-0.9, -0.3, 1e-7, 0.0, 0.4), l in (1e-3, 0.5, 2.5), heading in (0.0, 2.0, -3.0)
+			a = SVector(0.3, -0.2, heading)
+			path = biarc(bike, a, end_pose(a, [ArcSegment(κ, l)]))
+			@test path_length(path) ≈ l rtol = 1e-8
+			@test all(s -> isapprox(s.curvature, κ; atol = 1e-6), path)
+		end
+		u_turn = biarc(bike, start, SVector(0.0, 3.0, Float64(π)))
+		@test path_length(u_turn) ≈ 1.5π
+		@test isempty(biarc(bike, start, start))
+		@test biarc(bike, start, SVector(-2.0, 0.0, 0.0)) === nothing # behind
+		@test biarc(bike, start, SVector(0.0, 0.0, 1.0)) === nothing # turning in place
+		@test biarc(bike, start, SVector(0.5, 0.5, 0.0)) === nothing # too tight
+		@test biarc(BicycleDynamics(0.7f0, 0.6f0), SVector(0.0f0, 0.0f0, 0.0f0), SVector(3.0f0, 1.0f0, 0.2f0)) isa Vector{ArcSegment{Float32}}
+	end
+
+	@testset "the risk of a gentle turn: chains of biarcs find it, chains of Dubins paths do not" begin
+		κmax = 1 / min_turning_radius(bike)
+		noisy = BicycleError(bike; speed_std = 0.1, steer_std = 0.06)
+		turn = [ArcSegment(κmax / 2, 4.0)]
+		poses = [end_pose(start, truncate_path(turn, 4.0k / 16)) for k in 0:16]
+		chain(connect) = reduce(vcat, [connect(bike, poses[k], poses[k + 1]) for k in 1:16])
+		scene = Scene(Robot(body, noisy), (Obstacle(person, SVector(0.2, 3.4), ConstantVelocity(position_std = 0.1)),))
+		count(arcs) = pose_entry_count(ContactLines(), scene, ArcPath(start, 1.0, arcs), initial_moments(noisy; position_std = 0.05, heading_std = 0.03))[1]
+		@test count(chain(biarc)) ≈ count(turn) rtol = 0.01
+		@test count(chain(steer)) > 1.2count(turn)
+	end
+
 	error = BicycleError(bike; speed_std = 0.1, steer_std = 0.06)
 	still(p; shape = person) = Obstacle(shape, p, ConstantVelocity(position_std = 0.1))
 	obstacle = still(SVector(4.3, 1.2))
