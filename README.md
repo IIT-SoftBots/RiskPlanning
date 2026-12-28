@@ -123,7 +123,9 @@ julia --project=. scripts/analysis_b7_timing_breakdown.jl
 
 Commands such as the timing benchmark and its analysis can also be included in a Julia session to call their functions with explicit settings. Inclusion defines functions without running the default benchmark or rendering figures.
 
-For a small headless planning demo, run `julia --project=. scripts/test.jl`. Add `--instrument` for the timing breakdown. Use `make_buffered_kdtree_finder` as the third argument to `plan!` to try the append-only buffered KD-tree. Its `rebuild_batch` keyword sets the maximum number of pending insertions.
+For a small headless planning demo, run `julia --project=. scripts/test.jl`. Use `make_buffered_kdtree_finder` as the third argument to `plan!` to try the append-only buffered KD-tree. Its `rebuild_batch` keyword sets the maximum number of pending insertions.
+
+To see where the time of a run goes, call `plan!(planner, problem; instrument = true)` and `print_breakdown(solution)`. This times the phases and costs little. `instrument = :kernels` also times every edge cost and collision check. That slows the run down, more so with many Julia threads, so the breakdown estimates the cost of the timers and shows it on its own line. Leave `instrument` out when the planning time itself is measured.
 
 The project uses the local RegionTrees copy in `dev/RegionTrees`. To try packed
 cells in the Julia REPL, add `using RegionTrees: PackedCell` and pass this finder

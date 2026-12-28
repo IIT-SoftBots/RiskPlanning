@@ -4,7 +4,6 @@ module RRTPlanner
 using LinearAlgebra
 using StaticArrays
 using TimerOutputs
-using TimerOutputs: TimerOutput
 using ..CollisionChecking
 using ..Dynamics
 using ..EdgeCaches
@@ -112,16 +111,17 @@ end
     plan!(planner::RRTStar, problem, finder_factory = make_ntree_finder; instrument = false)
 
 Run RRT*. `finder_factory` creates the spatial data structure, for instance `make_kdtree_finder`. `instrument` is `true`
-or a `TimerOutput` to time the phases.
+or a `TimerOutput` to time the phases, and `:kernels` to time the edge costs and collision checks too, which is slow.
 """
-function PlanningCore.plan!(planner::RRTStar, problem::PlanningProblem{N, T}, finder_factory = make_ntree_finder; instrument::Union{Bool, TimerOutput} = false) where {N, T}
-	timer = planner_timer(instrument)
+function PlanningCore.plan!(planner::RRTStar, problem::PlanningProblem{N, T}, finder_factory = make_ntree_finder; instrument::Instrument = false) where {N, T}
+	timers = planner_timers(instrument)
+	timer = timers.phases
 	budget = SearchBudget(planner.max_time)
 	max_nodes = planner.n_samples + 1
 	state = RRTStarState(problem, max_nodes, finder_factory)
 	finder_name = string(nameof(typeof(state.finder)))
 	recorder = SolutionRecorder(problem, budget, planner.convergence_log_frequency)
-	edges = EdgeEvaluator(problem.bvp, problem.checker, EdgeCostCache{T}(max_nodes), timer)
+	edges = EdgeEvaluator(problem.bvp, problem.checker, EdgeCostCache{T}(max_nodes), timers.kernels)
 	on_planner_init!(planner.sampler, state, problem)
 	search = RRTStarSearch(planner, problem, state, edges, budget, recorder, Int[], Int[], timer)
 	status, samples = @maybe_timeit timer "Main Loop" grow_tree!(search)
@@ -153,9 +153,9 @@ function extend_tree!(search::RRTStarSearch, radius, samples::Int)
 	nearest_idx == -1 && return :skipped
 	x_nearest = state.states[nearest_idx]
 
-	@maybe_timeit timer "Steer" x_new, _ = steer_towards(problem.bvp, x_nearest, x_rand, problem.bvp.constraints.b, planner.steer_threshold, timer)
+	@maybe_timeit timer "Steer" x_new, _ = steer_towards(problem.bvp, x_nearest, x_rand, problem.bvp.constraints.b, planner.steer_threshold, edges.timer)
 	sum(abs2, x_new - x_nearest) < 1.0e-12 && return :skipped
-	is_free(edges, x_nearest, x_new) || return :ok
+	(@maybe_timeit timer "Collision Check" is_free_motion(edges.checker, x_nearest, x_new)) || return :ok
 
 	find_candidates!(search, x_new, radius)
 	reset!(edges.cache)

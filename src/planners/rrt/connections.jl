@@ -12,7 +12,7 @@ struct EdgeEvaluator{B, C, T, TO}
 	checker::C
 	cache::EdgeCostCache{T}
 	reversible::Bool # may an edge be reused in the other direction?
-	timer::TO
+	timer::TO # of the kernels
 end
 EdgeEvaluator(bvp, checker, cache, timer = nothing) = EdgeEvaluator(bvp, checker, cache, can_reverse_cached_edge(bvp, checker), timer)
 

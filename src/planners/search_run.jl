@@ -63,7 +63,7 @@ function conclude(state, problem::PlanningProblem, r::SolutionRecorder, status::
 		_, best_cost = find_best_goal_node_cost(state, problem.goal)
 		isfinite(best_cost) && push!(r.history, (samples, planning_time, best_cost))
 	end
-	instrument === true && disable_timer!(timer)
+	timer === nothing || instrument isa TimerOutput || disable_timer!(timer)
 	return extract_solution(state, problem, planning_time, timer, r.first_solution, finder_name, status, r.history)
 end
 

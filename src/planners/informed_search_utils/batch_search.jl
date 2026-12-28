@@ -40,7 +40,7 @@ mutable struct BatchSearch{T, P <: AbstractPlanner, PR <: PlanningProblem, S <: 
 	const changed::Vector{Int} # nodes whose cost the last rewiring changed
 	const budget::SearchBudget
 	const recorder::R
-	const timer::TO
+	const timers::TO
 	best_cost::T
 	radius::T
 	samples::Int
@@ -57,7 +57,8 @@ end
 
 "Run a batch search with the guide of the planner."
 function run_batch_search(planner, problem::PlanningProblem{N, T}, guide::SearchGuide, finder_factory, instrument) where {N, T}
-	timer = planner_timer(instrument)
+	timers = planner_timers(instrument)
+	timer = timers.phases
 	budget = SearchBudget(planner.max_time)
 	recorder = SolutionRecorder(problem, budget, planner.convergence_log_frequency)
 	state, finder_name = make_batch_state(problem, planner.n_samples + 1, finder_factory)
@@ -65,7 +66,7 @@ function run_batch_search(planner, problem::PlanningProblem{N, T}, guide::Search
 	search = BatchSearch(
 		planner, problem, state, make_sample_finder(state, problem.workspace), guide,
 		Dict{BatchEdge, CachedEdge{T}}(), PriorityQueue{Int, T}(), PriorityQueue{BatchEdge, T}(),
-		Int[], Int[], Int[], Int[], budget, recorder, timer, T(Inf), zero(T), 0,
+		Int[], Int[], Int[], Int[], budget, recorder, timers, T(Inf), zero(T), 0,
 	)
 	status = @maybe_timeit timer "Main Loop" search_batches!(search)
 	return conclude(state, problem, recorder, status, search.samples; timer, instrument, finder_name)
@@ -85,7 +86,8 @@ end
 
 "Sample a batch, prune what cannot improve the best solution, and set the connection radius."
 function add_batch!(search::BatchSearch{T}) where {T}
-	(; planner, problem, state, sample_finder, timer) = search
+	(; planner, problem, state, sample_finder) = search
+	timer = search.timers.phases
 	use_h = planner.use_heuristic
 	n = min(planner.batch_size, planner.n_samples - search.samples)
 	update_best_cost!(search)
@@ -136,7 +138,8 @@ end
 
 "Expand vertices and try edges, the most promising first. Returns `false` when the time is over."
 function search_batch!(search::BatchSearch)
-	(; vertex_queue, edge_queue, timer) = search
+	(; vertex_queue, edge_queue) = search
+	timer = search.timers.phases
 	iteration = 0
 	while !isempty(vertex_queue) || !isempty(edge_queue)
 		iteration += 1
@@ -221,7 +224,7 @@ function process_edge!(search::BatchSearch{T}, edge::BatchEdge) where {T}
 	end
 	helps(edge_cost) || return 0
 	if known_cost === nothing
-		if !(@maybe_timeit search.timer "Collision Check" is_free_motion(problem.checker, x_from, x_to))
+		if !(@maybe_timeit search.timers.kernels "Collision Check" is_free_motion(problem.checker, x_from, x_to))
 			reject_edge!(search.guide, search, edge, EDGE_COLLISION_INVALID)
 			return 0
 		end
@@ -244,7 +247,7 @@ end
 "Cost of an edge, which the estimate already is for some objectives."
 function exact_edge_cost(search::BatchSearch, x_from, x_to, estimate)
 	search.planner.use_heuristic && optimistic_edge_cost_is_exact(search.problem.bvp.cost) && return estimate
-	return @maybe_timeit search.timer "Steer: Cost Eval" search.problem.bvp(x_from, x_to)
+	return @maybe_timeit search.timers.kernels "Steer: Cost Eval" search.problem.bvp(x_from, x_to)
 end
 
 "Rewire the target node, or turn the target sample into a node. Returns the index of the node."

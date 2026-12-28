@@ -3,7 +3,6 @@ module AITPlanner
 
 using DataStructures: PriorityQueue
 using TimerOutputs
-using TimerOutputs: TimerOutput
 using ..InformedSearchUtils
 using ..InformedSearchUtils: InformedSearchUtils as Batch
 using ..NeighborFinders
@@ -93,7 +92,7 @@ end
 include("ait/reverse_state.jl")
 include("ait/reverse_search.jl")
 
-PlanningCore.plan!(planner::AITStar, problem::PlanningProblem{N, T}, finder_factory = make_ntree_finder; instrument::Union{Bool, TimerOutput} = false) where {N, T} =
+PlanningCore.plan!(planner::AITStar, problem::PlanningProblem{N, T}, finder_factory = make_ntree_finder; instrument::Instrument = false) where {N, T} =
 	run_batch_search(planner, problem, ReverseGuide(AITReverseState(T, planner.n_samples + 1), AITReverseBuffers(), Ref(0)), finder_factory, instrument)
 
 "Cost to the goal from a reverse search on the same graph, repaired whenever an edge is rejected."
@@ -109,7 +108,7 @@ reverse_graph(guide::ReverseGuide, search) = ReverseGraph(
 )
 
 function Batch.prepare!(guide::ReverseGuide, search)
-	@maybe_timeit search.timer "Reverse Search" refresh_reverse_search!(guide.reverse, reverse_graph(guide, search))
+	@maybe_timeit search.timers.phases "Reverse Search" refresh_reverse_search!(guide.reverse, reverse_graph(guide, search))
 	return nothing
 end
 Batch.estimate_edge(::ReverseGuide, search, edge, x_from, x_to) = edge_cost_lower_bound(search.problem, x_from, x_to, search.planner.use_heuristic)

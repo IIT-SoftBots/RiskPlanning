@@ -1,13 +1,13 @@
 "BIT*: a batch search ordered by static lower bounds."
 module BITPlanner
 
-using TimerOutputs: TimerOutput
 using ..InformedSearchUtils
 using ..InformedSearchUtils: InformedSearchUtils as Batch
 using ..NeighborFinders
 using ..PlanningCore
 using ..RadiusSchedules
 using ..SamplingUtils
+using ..TimingMacros
 
 export BITStar
 
@@ -74,7 +74,7 @@ function BITStar(;
 	)
 end
 
-PlanningCore.plan!(planner::BITStar, problem::PlanningProblem{N, T}, finder_factory = make_ntree_finder; instrument::Union{Bool, TimerOutput} = false) where {N, T} =
+PlanningCore.plan!(planner::BITStar, problem::PlanningProblem{N, T}, finder_factory = make_ntree_finder; instrument::Instrument = false) where {N, T} =
 	run_batch_search(planner, problem, StaticGuide{T}(), finder_factory, instrument)
 
 "Lower bounds that do not change during the search. If the neighbours are limited, the nearest ones are taken."

@@ -22,7 +22,7 @@ using Random
 const N_SAMPLES = 5000
 const SEED = 42
 
-function run_planner(; instrument::Bool, seed::Int=SEED)
+function run_planner(; instrument::Union{Bool, Symbol}, seed::Int=SEED)
 	Random.seed!(seed)
 	problem = get_paper_scenario(mode=HybridMode(0.3, 1e-8))
 	planner = RRTStar(
@@ -43,13 +43,13 @@ println("="^80)
 
 # Warm up both paths (JIT compilation)
 println("\nWarming up (JIT)...")
-_ = run_planner(instrument=true, seed=1)
+_ = run_planner(instrument=:kernels, seed=1)
 _ = run_planner(instrument=false, seed=1)
 GC.gc()
 
-println("\nRunning instrumented (instrument=true)...")
+println("\nRunning instrumented (instrument=:kernels)...")
 GC.gc()
-alloc_instrumented = @allocated sol_instr = run_planner(instrument=true)
+alloc_instrumented = @allocated sol_instr = run_planner(instrument=:kernels)
 time_instr = sol_instr.planning_time
 
 println("Running non-instrumented (instrument=false)...")
