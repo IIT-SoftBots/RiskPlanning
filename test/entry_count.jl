@@ -27,18 +27,16 @@ end
 	end
 
 	@testset "bounds hold for random inertial laws" begin
+		# one test per rule: the list holds the laws that break it, so a failure prints them
 		rng = Xoshiro(3)
-		for _ in 1:2000
-			J = _random_law(rng)
-			S = box_polygon(0.2 + rand(rng), 0.2 + rand(rng), 2π * rand(rng))
-			g, dg = 3 * randn(rng, SVector{2}), 1.5 * randn(rng, SVector{2})
-			exact = entry_rate(GaussPoints{40}(), J, S, g, dg)
-			exact > 1e-40 || continue
-			@test entry_rate(UpperBound(), J, S, g, dg) >= exact * (1 - 1e-8)
-			@test entry_rate(LowerBound(), J, S, g, dg) <= exact * (1 + 1e-8)
-			@test entry_rate(OnePointTilted(), J, S, g, dg) >= exact * (1 - 1e-8)
-			@test entry_rate(LogQuadratic(), J, S, g, dg) ≈ exact rtol = 0.1
-		end
+		laws = [(_random_law(rng), box_polygon(0.2 + rand(rng), 0.2 + rand(rng), 2π * rand(rng)), 3 * randn(rng, SVector{2}), 1.5 * randn(rng, SVector{2})) for _ in 1:2000]
+		filter!(l -> entry_rate(GaussPoints{40}(), l...) > 1e-40, laws)
+		@test length(laws) > 1900
+		broken(rule, holds) = filter(l -> !holds(entry_rate(rule, l...), entry_rate(GaussPoints{40}(), l...)), laws)
+		@test isempty(broken(UpperBound(), (x, exact) -> x >= exact * (1 - 1e-8)))
+		@test isempty(broken(OnePointTilted(), (x, exact) -> x >= exact * (1 - 1e-8)))
+		@test isempty(broken(LowerBound(), (x, exact) -> x <= exact * (1 + 1e-8)))
+		@test isempty(broken(LogQuadratic(), (x, exact) -> isapprox(x, exact; rtol = 0.1)))
 	end
 
 	@testset "small disk and frozen error give the old Risk Density" begin
