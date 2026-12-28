@@ -8,6 +8,7 @@ using ..Geometry
 using ..Dynamics
 using ..CollisionChecking
 using ..PlanningCore
+using ..RadiusSchedules
 using ..SolutionUtils: backtrack_path
 using LinearAlgebra
 using NearestNeighbors
@@ -18,22 +19,27 @@ using StaticArrays
 export SpaceTimeGraph
 
 """
-	SpaceTimeGraph(; n_samples = 3000, goal_fraction = 0.02, seed = nothing)
+	SpaceTimeGraph(; n_samples = 3000, goal_fraction = 0.02, seed = nothing, reach_schedule = constant_radius_fn)
 
 Planner for a cost that depends on the time of travel. Samples `n_samples` states `(x, y, t)` in the workspace, a
 fraction of them at the centre of the goal, and connects two states if the second can be reached from the first within
-the speed limit and the reach of `BoundedSpeed`. Vertices of the same time slab are processed in parallel.
+the speed limit and the reach of `BoundedSpeed`. With `reach_schedule = OptimalRadius()` the reach shrinks with
+`n_samples`, and the plans still converge to the best one.
 """
-Base.@kwdef struct SpaceTimeGraph <: AbstractPlanner
+Base.@kwdef struct SpaceTimeGraph{F <: Function} <: AbstractPlanner
 	n_samples::Int = 3000
 	goal_fraction::Float64 = 0.02
 	seed::Union{Nothing, Int} = nothing
+	reach_schedule::F = constant_radius_fn
 end
 
 function PlanningCore.plan!(planner::SpaceTimeGraph, problem::PlanningProblem{3, T}, finder_factory = nothing) where {T}
 	start_time = time()
 	states = _sample_states(planner, problem)
-	costs, best = _sweep(_incoming_edges(states, problem))
+	limits = problem.bvp.constraints
+	n = planner.n_samples
+	reach = planner.reach_schedule(limits.reach, n, n, 3) # space and time are sampled
+	costs, best = _sweep(_incoming_edges(states, problem, limits.vmax, reach))
 	tree, kept, kept_costs = _reached_tree(states, costs, best)
 	return _solution(planner, problem, tree, kept, kept_costs, time() - start_time)
 end
@@ -53,20 +59,18 @@ function _sample_states(planner::SpaceTimeGraph, problem::PlanningProblem{3, T})
 	return states
 end
 
-"For each state the edges `(parent, cost)` that lead to it within the speed limit. States are processed in parallel."
-function _incoming_edges(states::Vector{SVector{3, T}}, problem) where {T}
-	limits = problem.bvp.constraints
-	# possible parents lie in a cone of height `reach` behind a state: search the ball around it, in units of time
-	scale = SVector(1 / limits.vmax, 1 / limits.vmax, one(T))
+"For each state the edges `(parent, cost)` that lead to it within the speed limit and the reach. States are processed in parallel."
+function _incoming_edges(states::Vector{SVector{3, T}}, problem, vmax, back) where {T}
+	# possible parents lie in a cone of height `back` behind a state: search the ball around it, in units of time
+	scale = SVector(1 / vmax, 1 / vmax, one(T))
 	index = KDTree([x .* scale for x in states])
 	return tmap(eachindex(states)) do j
 		x = states[j]
-		back = limits.reach
 		c = (x - SVector(zero(T), zero(T), back / 2)) .* scale
 		out = Tuple{Int, T}[]
 		for i in inrange(index, c, back * sqrt(T(5)) / 2)
 			d = x - states[i]
-			0 < d[3] <= back && d[1]^2 + d[2]^2 <= (limits.vmax * d[3])^2 || continue
+			0 < d[3] <= back && d[1]^2 + d[2]^2 <= (vmax * d[3])^2 || continue
 			is_free_motion(problem.checker, states[i], x) || continue
 			push!(out, (i, problem.bvp.cost(states[i], x)))
 		end
