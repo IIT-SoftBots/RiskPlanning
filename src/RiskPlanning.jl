@@ -28,9 +28,11 @@ include("planning/neighbor_finders.jl")
 include("core/solutionutils.jl")
 include("planning/sampling_utils.jl") # MUST be included before the planner
 include("planning/path_refinement.jl")
+include("planning/radius_schedules.jl")
 
 
 # --- 3. Planner Implementations: The core search algorithm ---
+include("planners/search_run.jl")
 include("planners/edge_cost_cache.jl")
 include("planners/informed_search_utils.jl")
 include("planners/RRT.jl")
@@ -105,11 +107,14 @@ export HeadingGrid, PeakHeading, FlatFaces, FixedHeading, ContactLines, HeadingB
 
 # Planners & Components
 using .RRTPlanner
-export RRTStar, constant_radius_fn, shrinking_radius_fn, linear_decay_fn, exponential_decay_fn
+export RRTStar
 using .BITPlanner
-export BITStar, bit_constant_radius_fn, bit_rgg_radius_fn
+export BITStar
 using .AITPlanner
-export AITStar, ait_constant_radius_fn, ait_rgg_radius_fn
+export AITStar
+using .RadiusSchedules
+export constant_radius_fn, shrinking_radius_fn, linear_decay_fn, exponential_decay_fn
+export bit_constant_radius_fn, bit_rgg_radius_fn, ait_constant_radius_fn, ait_rgg_radius_fn
 using .SpaceTimePlanner
 export SpaceTimeGraph
 using .PathRefinement

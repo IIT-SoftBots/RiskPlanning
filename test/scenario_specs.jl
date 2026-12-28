@@ -3,9 +3,6 @@ using Random
 using RiskPlanning
 using StaticArrays
 
-using LinearAlgebra
-using Random
-
 @testset "TOML scenario specifications" begin
 	spec_path = joinpath(@__DIR__, "..", "data", "mujoco", "scenarios", "paper_default.toml")
 	spec = load_scenario_spec(spec_path)

@@ -12,31 +12,10 @@ using ..SamplingUtils
 using ..SolutionUtils
 using ..TimingMacros
 using ..InformedSearchUtils
+using ..RadiusSchedules
+using ..SearchRuns
 
-export BITStar, bit_constant_radius_fn, bit_rgg_radius_fn
-
-bit_constant_radius_fn(gamma, n_total, n_current, dim) = gamma
-bit_rgg_radius_fn = bit_ait_rgg_radius_fn
-
-# BIG TODO: OMPL-style BIT*/AIT* tuning points intentionally left out of this
-# vanilla implementation:
-# Paper reference: https://arxiv.org/abs/1405.5848
-# OMPL reference: https://ompl.kavrakilab.org/classompl_1_1geometric_1_1BITstar.html
-# - Add true k-nearest BIT* mode. OMPL defaults to k-nearest; this code still
-#   uses the existing radius-disc connection model.
-# - Add sample recycling/drop policies beyond conservative graph pruning.
-# - Add just-in-time sampling, where a batch is declared but samples are only
-#   materialized when a vertex expansion asks for nearby samples.
-# - Add graph pruning thresholds, dropping/recycling unconnected samples on prune,
-#   and pruned-measure updates for radius constants under Euclidean path length.
-# - Expand the directed edge cache into a full OMPL-style whitelist/blacklist with
-#   stricter queue-order invalidation rules.
-# - Replace the conservative spherical-goal PHS with OMPL's union of PHSs over
-#   sampled concrete goal states when we need closer OMPL parity.
-# - Add objective-specific informed samplers and admissible heuristics for RD/risk
-#   objectives; keep zero bounds until those are mathematically valid.
-# - AIT* still needs reverse LPA*-style search, adaptive cost-to-go values,
-#   reverse-branch invalidation after collision failures, and bidirectional queues.
+export BITStar
 
 """
 	BITStar <: AbstractPlanner
@@ -113,13 +92,12 @@ function PlanningCore.plan!(
 ) where {N,T,GS,WS,CC,BVP}
 	to = planner_timer(instrument)
 
-	start_time = time()
+	budget = SearchBudget(planner.max_time)
+	recorder = SolutionRecorder(problem, budget, planner.convergence_log_frequency)
 	max_nodes = planner.n_samples + 1
 	state, finder_name = make_batch_state(problem, max_nodes, finder_factory)
 	on_planner_init!(planner.sampler, state, problem)
 
-	first_solution_info_ref = Ref{Union{Nothing,FirstSolutionInfo{N,T,Vector{SVector{N,T}}}}}(nothing)
-	convergence_history = Tuple{Int,Float64,T}[]
 	qbuf = Int[]
 	goal_neighbor_buffer = Int[]
 	sizehint!(qbuf, 256)
@@ -140,7 +118,7 @@ function PlanningCore.plan!(
 	edge_queue = PriorityQueue{BatchEdge,T}()
 
 	@maybe_timeit to "Main Loop" while samples_generated < planner.n_samples
-		if (time() - start_time) > planner.max_time
+		if exhausted(budget)
 			final_status = :timed_out_graceful
 			break
 		end
@@ -192,7 +170,7 @@ function PlanningCore.plan!(
 		iteration_counter = 0
 		while !isempty(vertex_queue) || !isempty(edge_queue)
 			iteration_counter += 1
-			if (iteration_counter & 63) == 0 && (time() - start_time) > planner.max_time
+			if (iteration_counter & 63) == 0 && exhausted(budget)
 				final_status = :timed_out_graceful
 				break
 			end
@@ -226,9 +204,7 @@ function PlanningCore.plan!(
 					edge,
 					problem,
 					best_cost,
-					first_solution_info_ref,
-					convergence_history,
-					start_time,
+					recorder,
 					samples_generated,
 					qbuf,
 					to,
@@ -244,10 +220,7 @@ function PlanningCore.plan!(
 							cost_to_go_lower_bound(problem, state.states[affected_idx], use_h)
 						node_priority < best_cost && enqueue_best!(vertex_queue, affected_idx, node_priority)
 					end
-					record_improvement!(
-						convergence_history, planner.convergence_log_frequency,
-						samples_generated, start_time, best_cost,
-					)
+					record_improvement!(recorder, samples_generated, best_cost)
 				end
 			end
 		end
@@ -255,26 +228,7 @@ function PlanningCore.plan!(
 		final_status != :failed && break
 	end
 
-	planning_time = time() - start_time
-	if planner.convergence_log_frequency > 0
-		_, final_best_cost = find_best_goal_node_cost(state, problem.goal, goal_neighbor_buffer)
-		isfinite(final_best_cost) && push!(convergence_history, (samples_generated, planning_time, final_best_cost))
-	end
-
-	if instrument === true
-		disable_timer!(to)
-	end
-
-	return extract_solution(
-		state,
-		problem,
-		planning_time,
-		to,
-		first_solution_info_ref[],
-		finder_name,
-		final_status,
-		convergence_history,
-	)
+	return conclude(state, problem, recorder, final_status, samples_generated; timer = to, instrument, finder_name)
 end
 
 function expand_vertex!(
@@ -373,9 +327,7 @@ function process_edge!(
 	edge::BatchEdge,
 	problem,
 	best_cost::T,
-	first_solution_info_ref,
-	convergence_history,
-	start_time,
+	recorder::SolutionRecorder,
 	samples_generated::Int,
 	qbuf::Vector{Int},
 	to::Union{Nothing,TimerOutput},
@@ -445,10 +397,7 @@ function process_edge!(
 		new_idx
 	end
 
-	record_first_solution!(
-		first_solution_info_ref, convergence_history, state, problem.goal, accepted_idx,
-		samples_generated, start_time, planner.convergence_log_frequency,
-	)
+	record_first!(recorder, state, problem.goal, accepted_idx, samples_generated)
 
 	return accepted_idx
 end

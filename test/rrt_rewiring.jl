@@ -26,13 +26,13 @@ RiskPlanning.CollisionChecking.is_free_motion(::ForwardOnlyChecker, from, to) = 
 	qbuf = Int[]
 	edge_cost(from, to) = to == states[4] ? 20.0 : 2.0
 
-	@test rewire!(state, planner, new_idx, [2], 1, edge_cost, ForwardOnlyChecker(),
-		time(), 30.0, cache, qbuf, nothing) == :ok
+	edges(checker) = RiskPlanning.RRTPlanner.EdgeEvaluator(edge_cost, checker, cache)
+	budget = RiskPlanning.SearchRuns.SearchBudget(30.0)
+	@test rewire!(state, planner, new_idx, [2], 1, edges(ForwardOnlyChecker()), budget, qbuf) == :ok
 	@test tree_get_parent(tree, 2) == 1
 
 	checker = CollisionChecker(Ball{2,Float64}[])
-	@test rewire!(state, planner, new_idx, [4, 3], 1, edge_cost, checker,
-		time(), 30.0, cache, qbuf, nothing) == :ok
+	@test rewire!(state, planner, new_idx, [4, 3], 1, edges(checker), budget, qbuf) == :ok
 	@test tree_get_parent(tree, 4) == 1
 	@test tree_get_parent(tree, 3) == new_idx
 	@test state.costs[[3, 6]] == [3.0, 6.0]
