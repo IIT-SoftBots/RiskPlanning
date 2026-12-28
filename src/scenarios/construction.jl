@@ -197,6 +197,22 @@ function build_planning_problem(spec::ScenarioSpec{N,T}, mode::PlanningMode = RD
 end
 
 """
+	Scene(spec::ScenarioSpec; error = FrozenError)
+
+The uncertain obstacles of a scenario with their true shapes, for simulation and for entry counts. A Risk Density cost
+sees the circumscribed disk of a box instead. `error` is `FrozenError` (H3) or `RedrawnError` (H2).
+"""
+function Scenes.Scene(spec::ScenarioSpec{N,T}; error = FrozenError) where {N,T}
+	law(covariance) = spec.dist_type == :gaussian ? GaussianContext(covariance) : CauchyContext(covariance)
+	obstacles = map(Tuple(spec.uncertain_obstacles)) do o
+		Obstacle(_centered_shape(o), o.mean, error(law(o.covariance)); severity = o.severity)
+	end
+	return Scene(Robot(Ball(spec.robot_center_offset, spec.robot_radius)), obstacles)
+end
+_centered_shape(o::UncertainDiskSpec) = Ball(zero(o.mean), o.radius)
+_centered_shape(o::UncertainBoxSpec) = AxisAlignedBox(-o.size / 2, o.size / 2)
+
+"""
     make_cc_problem(problem::PlanningProblem, safety_threshold::Float64) -> PlanningProblem
 
 Transforms a risk-aware planning problem (e.g., set up with `RDProb`) into a

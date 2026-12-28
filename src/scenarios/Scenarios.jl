@@ -6,6 +6,8 @@ using ..Dynamics
 using ..RiskCostsDefinitions
 using ..RiskCostsDefinitions: uncertain_obstacles
 using ..PlanningCore
+using ..ErrorModels: FrozenError
+using ..Scenes
 using StaticArrays
 using Random
 using LinearAlgebra
