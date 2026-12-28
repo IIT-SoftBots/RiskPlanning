@@ -62,6 +62,6 @@ end
 "Expected entries along a path of states `(x, y, t)`, without the time term."
 entry_count(cost::EntryCountCost, path) = sum(cost(path[i], path[i + 1]) - cost.λ * (path[i + 1][3] - path[i][3]) for i in 1:(length(path) - 1))
 
-SpaceTimeSteering(cost::EntryCountCost, vmax, reach) = SteeringBVP(SingleIntegratorDynamics{2}(), cost, BoundedSpeed(vmax, reach))
+SpaceTimeSteering(cost::CostFunctional, vmax, reach) = SteeringBVP(SingleIntegratorDynamics{2}(), cost, BoundedSpeed(vmax, reach))
 
 end # module EntryCountCosts

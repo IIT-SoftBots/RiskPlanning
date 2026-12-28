@@ -1,82 +1,125 @@
 "Local improvement of a path that a planner has found."
 module PathRefinement
 
+using ..Geometry
 using ..PathObjectives
-using ..PathObjectives: slopes
+using ..PathObjectives: slopes, refinement_scale
+using ForwardDiff
+using LBFGSB: lbfgsb
 using LinearAlgebra
-using Optim
 using StaticArrays
 
 export refine_path
 
-_path_time(t::Number) = t
-_path_time(state::SVector{3}) = state[3]
-
 """
-	refine_path(cost, path, vmax; objective = EdgeCosts(), edges = 20, iterations = 300) -> (path, value)
+	refine_path(cost, path, vmax; objective = EdgeCosts(), workspace = nothing, horizon = Inf, edges = 20,
+		iterations = 1000, memory = 80) -> (path, value)
 
 Improve a path of states `(x, y, t)`: a polyline with `edges` pieces of equal duration, whose interior points and
-arrival time are optimised together with L-BFGS. The speed limit is a penalty. Gradients are
-central differences of the edge costs; each cost depends on two points only, so the whole path is never recomputed.
-With `objective = SoftRiskLimit(...)` the path is improved for that objective, and `value` is its value.
+arrival time are optimised together with L-BFGS-B. The points stay in the box `workspace` and the arrival before `horizon`:
+both are bounds of the variables, so they hold exactly. The speed limit joins two points and is a penalty.
+
+Each cost depends on two points and the duration only, so its exact gradient by forward differentiation costs about two
+evaluations and the whole path is never recomputed. With `objective = SoftRiskLimit(...)` the path is improved for that
+objective, and `value` is its value.
 """
-function refine_path(cost, path::AbstractVector{SVector{3, T}}, vmax; objective::AbstractPathObjective = EdgeCosts(), edges::Int = 20, iterations::Int = 300) where {T}
-	t0, t1 = path[1][3], path[end][3]
-	at(t) = begin
-		i = clamp(searchsortedlast(path, t; by = _path_time), 1, length(path) - 1)
-		s = (t - path[i][3]) / (path[i + 1][3] - path[i][3])
-		path[i] + s * (path[i + 1] - path[i])
-	end
-	pts = [at(t0 + (t1 - t0) * k / edges) for k in 0:edges]
-	a, b = pts[1], pts[end]
-	z0 = vcat((SVector(p[1], p[2]) for p in pts[2:(end - 1)])..., t1 - t0)
-	point(z, k) = k == 0 ? SVector(a[1], a[2]) : k == edges ? SVector(b[1], b[2]) : SVector(z[2k - 1], z[2k])
-	edge_cost(p, q, D, k) = (dt = D / edges; cost(SVector(p[1], p[2], t0 + k * dt), SVector(q[1], q[2], t0 + (k + 1) * dt)))
-	too_fast(p, q, D) = 5 * max(norm(q - p) / (D / edges) - vmax, 0)^2
-	accumulated(z) = sum(edge_cost(point(z, k), point(z, k + 1), z[end], k) for k in 0:(edges - 1))
-	smooth(p, q, r, D) = 2e-5 * sum(abs2, p - 2q + r) / (D / edges)^4
-	total(z) = path_value(objective, accumulated(z), z[end]) + sum(too_fast(point(z, k), point(z, k + 1), z[end]) for k in 0:(edges - 1)) +
-		sum(smooth(point(z, k - 1), point(z, k), point(z, k + 1), z[end]) for k in 1:(edges - 1))
-	ε = 1e-6
+function refine_path(cost, path::AbstractVector{SVector{3, Float64}}, vmax; objective::AbstractPathObjective = EdgeCosts(),
+	workspace::Union{Nothing, AxisAlignedBox{2}} = nothing, horizon = Inf, edges::Int = 20, iterations::Int = 1000, memory::Int = 80)
+	points = _evenly_spaced(path, edges)
+	chain = Chain(cost, points[1], points[end], Float64(vmax), edges)
+	duration = path[end][3] - path[1][3]
+	z0 = vcat((SVector(p[1], p[2]) for p in points[2:(end - 1)])..., duration)
+	lower, upper = _bounds(workspace, edges, duration, horizon - path[1][3])
+	scale = refinement_scale(objective)
+	value(z) = scale * path_value(objective, _accumulated(chain, z), z[end]) + _too_fast(chain, z) + _roughness(chain, z)
 	function gradient!(G, z)
-		D = z[end]
-		fill!(G, 0)
 		# the objective acts on the gradient like a price of the edge costs at this path
-		price, G[end] = slopes(objective, () -> accumulated(z), D)
-		piece(p, q, D, k) = price * edge_cost(p, q, D, k) + too_fast(p, q, D)
-		e = (SVector(ε, 0.0), SVector(0.0, ε))
-		for k in 0:(edges - 1)
-			p, q = point(z, k), point(z, k + 1)
-			for i in 1:2
-				k > 0 && (G[2k - 2 + i] += (piece(p + e[i], q, D, k) - piece(p - e[i], q, D, k)) / 2ε)
-				k + 1 < edges && (G[2k + i] += (piece(p, q + e[i], D, k) - piece(p, q - e[i], D, k)) / 2ε)
-			end
-			G[end] += (piece(p, q, D + ε, k) - piece(p, q, D - ε, k)) / 2ε
-		end
-		for k in 1:(edges - 1)
-			p, q, r = point(z, k - 1), point(z, k), point(z, k + 1)
-			g = 4e-5 * (p - 2q + r) / (D / edges)^4
-			for i in 1:2
-				k > 1 && (G[2k - 4 + i] += g[i])
-				G[2k - 2 + i] -= 2g[i]
-				k + 1 < edges && (G[2k + i] += g[i])
-			end
-			G[end] -= 4 * smooth(p, q, r, D) / D
-		end
-		return G
+		price, per_second = scale .* slopes(objective, () -> _accumulated(chain, z), z[end])
+		return _add_roughness_gradient!(_edge_gradients!(G, chain, z, price, per_second), chain, z)
 	end
-	lower = [fill(-Inf, 2edges - 2); 0.3 * (t1 - t0)]
-	upper = [fill(Inf, 2edges - 2); 3.0 * (t1 - t0)]
-	z = _bounded_lbfgs(total, gradient!, z0, lower, upper, iterations)
-	D = z[end]
-	refined = [SVector(point(z, k)[1], point(z, k)[2], t0 + D * k / edges) for k in 0:edges]
-	return refined, path_value(objective, sum(cost(refined[k], refined[k + 1]) for k in 1:edges), D)
+	_, z = lbfgsb(value, gradient!, clamp.(z0, lower, upper); lb = lower, ub = upper, m = memory, factr = 10.0, pgtol = 1e-8,
+		iprint = -1, maxfun = 2iterations, maxiter = iterations)
+	refined = [SVector(_point(chain, z, k)..., chain.start[3] + z[end] * k / edges) for k in 0:edges]
+	return refined, path_value(objective, _accumulated(chain, z), z[end])
 end
 
-function _bounded_lbfgs(f, g!, z0, lower, upper, iterations)
-	# the arrival time stays far from its bounds in practice, so a guard in the objective is enough
-	h(z) = lower[end] < z[end] < upper[end] ? f(z) : Inf
-	return Optim.minimizer(optimize(h, g!, z0, LBFGS(), Optim.Options(; iterations)))
+"States at equal steps in time along a path."
+function _evenly_spaced(path, edges)
+	t0, t1 = path[1][3], path[end][3]
+	return map(0:edges) do k
+		t = t0 + (t1 - t0) * k / edges
+		i = clamp(searchsortedlast(path, t; by = _time), 1, length(path) - 1)
+		path[i] + (t - path[i][3]) / (path[i + 1][3] - path[i][3]) * (path[i + 1] - path[i])
+	end
+end
+_time(t::Number) = t
+_time(state::SVector{3}) = state[3]
+
+"Bounds of the variables: the box for each point, and the duration within a factor of the first one and before the horizon."
+function _bounds(workspace, edges, duration, longest)
+	longest > 0 || throw(ArgumentError("the horizon is before the start of the path"))
+	lo, hi = workspace === nothing ? (SVector(-Inf, -Inf), SVector(Inf, Inf)) : (workspace.lo, workspace.hi)
+	latest = min(3duration, longest)
+	return [repeat(collect(Float64, lo), edges - 1); min(0.3duration, latest)], [repeat(collect(Float64, hi), edges - 1); latest]
+end
+
+# --- The path as a chain of edges ---
+
+"""
+A polyline between two fixed states. Its variables are `z = (x₁, y₁, x₂, y₂, ..., duration)`: the interior points, and the
+time for all `edges` together.
+"""
+struct Chain{C}
+	cost::C
+	start::SVector{3, Float64}
+	goal::SVector{3, Float64}
+	vmax::Float64
+	edges::Int
+end
+_point(c::Chain, z, k) = k == 0 ? c.start[SVector(1, 2)] : k == c.edges ? c.goal[SVector(1, 2)] : SVector(z[2k - 1], z[2k])
+
+"What edge `k` depends on: its two end points and the duration of the path."
+_edge_variables(c::Chain, z, k) = vcat(_point(c, z, k), _point(c, z, k + 1), SVector(z[end]))
+"Where these are among the variables of the chain; `0` for a fixed point."
+_edge_places(c::Chain, k) = (_place(c, k)..., _place(c, k + 1)..., 2c.edges - 1)
+_place(c::Chain, k) = 0 < k < c.edges ? (2k - 1, 2k) : (0, 0)
+
+function _edge_cost(c::Chain, k, v)
+	dt = v[5] / c.edges
+	return c.cost(SVector(v[1], v[2], c.start[3] + k * dt), SVector(v[3], v[4], c.start[3] + (k + 1) * dt))
+end
+function _edge_too_fast(c::Chain, v)
+	squared = ((v[3] - v[1])^2 + (v[4] - v[2])^2) * (c.edges / v[5])^2
+	return squared > c.vmax^2 ? 5 * (sqrt(squared) - c.vmax)^2 : zero(squared)
+end
+_accumulated(c::Chain, z) = sum(_edge_cost(c, k, _edge_variables(c, z, k)) for k in 0:(c.edges - 1))
+_too_fast(c::Chain, z) = sum(_edge_too_fast(c, _edge_variables(c, z, k)) for k in 0:(c.edges - 1))
+
+"Gradient of `price * (edge costs) + per_second * duration + (speed penalty)`."
+function _edge_gradients!(G, c::Chain, z, price, per_second)
+	fill!(G, 0)
+	G[end] = per_second
+	for k in 0:(c.edges - 1)
+		slope = ForwardDiff.gradient(v -> price * _edge_cost(c, k, v) + _edge_too_fast(c, v), _edge_variables(c, z, k))
+		for (i, place) in enumerate(_edge_places(c, k))
+			place > 0 && (G[place] += slope[i])
+		end
+	end
+	return G
+end
+
+"Small price on the accelerations, which settles where the points lie if nothing else does."
+_roughness(c::Chain, z) = 2e-5 * sum(sum(abs2, _bend(c, z, k)) for k in 1:(c.edges - 1)) / (z[end] / c.edges)^4
+_bend(c::Chain, z, k) = _point(c, z, k - 1) - 2 * _point(c, z, k) + _point(c, z, k + 1)
+function _add_roughness_gradient!(G, c::Chain, z)
+	for k in 1:(c.edges - 1)
+		slope = 4e-5 * _bend(c, z, k) / (z[end] / c.edges)^4
+		for (point, weight) in ((k - 1, 1), (k, -2), (k + 1, 1)), (i, place) in enumerate(_place(c, point))
+			place > 0 && (G[place] += weight * slope[i])
+		end
+	end
+	G[end] -= 4 * _roughness(c, z) / z[end]
+	return G
 end
 
 end # module PathRefinement

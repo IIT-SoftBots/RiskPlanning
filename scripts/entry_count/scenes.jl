@@ -11,7 +11,7 @@ include("scene_planning.jl")
 "Plans of all methods for one scene. The names are the rows of the table in the note."
 function plans(scene, seed)
 	costs = search_costs(scene)
-	refined(cost, path) = refine_path(cost, path, VMAX)[1]
+	refined(cost, path) = refined_path(cost, path)[1]
 	rd, mid, count = (refined(c, best_path(c, seed, 3000)) for c in (costs.rd, costs.mid, costs.count))
 	classes = paths_by_side(scene, costs.count, seed, 2000)
 	ways, winner = refine_classes(costs.count, classes)
@@ -87,7 +87,7 @@ function time_all(file)
 		costs = search_costs(scene)
 		for name in (:rd, :mid, :count)
 			path = timed(() -> best_path(costs[name], k, 3000), "graph 3000, $name")
-			timed(() -> refine_path(costs[name], path, VMAX), "refine, $name")
+			timed(() -> refined_path(costs[name], path), "refine, $name")
 		end
 		classes = timed(() -> paths_by_side(scene, costs.count, k, 2000), "graph 2000 with ways")
 		timed(() -> refine_classes(costs.count, classes), "refine 8 ways")

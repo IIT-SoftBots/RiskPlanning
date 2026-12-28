@@ -35,6 +35,7 @@ ti = time()
 		include("rare_contacts.jl")
 		include("scene_timeline.jl")
 		include("soft_risk_limit.jl")
+		include("scene_problem.jl")
 	end
 end
 

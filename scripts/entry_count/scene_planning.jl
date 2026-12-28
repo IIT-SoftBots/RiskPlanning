@@ -5,6 +5,9 @@ using RiskPlanning.Geometry: edge, outer_normal
 include("random_scenes.jl")
 
 const VMAX, λ, REACH, HORIZON = 1.5, 0.01, 2.0, 14.0
+const REGION = AxisAlignedBox(SVector(-0.5, -4.5), SVector(10.5, 4.5)) # of the reference point of the robot
+"Refinement within the region and the horizon of the graphs."
+refined_path(cost, path) = refine_path(cost, path, VMAX; workspace = REGION, horizon = HORIZON)
 
 """
 A cost plus a penalty while the nominal bodies overlap. Risk Density and one point per side need it: next to an obstacle
@@ -35,7 +38,7 @@ search_costs(scene) = (
 	count = EntryCountCost(scene, λ; rule = UpperBound()), # exact here, because the covariances are isotropic
 )
 
-planning_problem(cost; vmax = VMAX, reach = REACH, horizon = HORIZON) = PlanningProblem(SVector(0.0, 0.0, 0.0), GoalState(SVector(GOAL..., 0.0), 1e-9), AxisAlignedBox(SVector(-0.5, -4.5, 0.0), SVector(10.5, 4.5, horizon)),
+planning_problem(cost; vmax = VMAX, reach = REACH, horizon = HORIZON) = PlanningProblem(SVector(0.0, 0.0, 0.0), GoalState(SVector(GOAL..., 0.0), 1e-9), AxisAlignedBox(SVector(REGION.lo..., 0.0), SVector(REGION.hi..., horizon)),
 	CollisionChecker(AxisAlignedBox{3, Float64}[]), SteeringBVP(SingleIntegratorDynamics{2}(), cost, BoundedSpeed(vmax, reach)))
 "Best path on one random graph."
 best_path(cost, seed, n) = plan!(SpaceTimeGraph(n_samples = n, seed = seed, goal_fraction = 0.03), planning_problem(cost)).path
@@ -126,7 +129,7 @@ function refine_classes(cost, classes; most = 8)
 	m = min(most, length(classes))
 	plans = Vector{Any}(undef, m)
 	Threads.@threads :dynamic for k in 1:m
-		plans[k] = refine_path(cost, classes[k][2], VMAX)
+		plans[k] = refined_path(cost, classes[k][2])
 	end
 	winner = argmin([p[2] for p in plans])
 	return plans[winner][1], winner

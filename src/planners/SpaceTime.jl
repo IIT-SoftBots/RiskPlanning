@@ -11,7 +11,10 @@ using ..PlanningCore
 using ..RadiusSchedules
 using ..PathObjectives
 using ..EntryCountCosts: EntryCountCost
-using ..SolutionUtils: backtrack_path
+using ..PathRefinement
+using ..SceneProblems
+using ..SceneProblems: search_problem, sliding_region, solved, failed
+using ..SolutionUtils: backtrack_path, is_successful
 using LinearAlgebra
 using NearestNeighbors
 using OhMyThreads
@@ -21,41 +24,72 @@ using StaticArrays
 export SpaceTimeGraph
 
 """
-	SpaceTimeGraph(; n_samples = 3000, goal_fraction = 0.02, seed = nothing, reach_schedule = constant_radius_fn, objective = EdgeCosts())
+	SpaceTimeGraph(; n_samples = 3000, reach = nothing, reach_schedule = constant_radius_fn, goal_fraction = 0.02, seed = nothing)
 
 Planner for a cost that depends on the time of travel. Samples `n_samples` states `(x, y, t)` in the workspace, a
 fraction of them at the centre of the goal, and connects two states if the second can be reached from the first within
-the speed limit and the reach of `BoundedSpeed`. With `reach_schedule = OptimalRadius()` the reach shrinks with
-`n_samples`, and the plans still converge to the best one.
-
-`objective = SoftRiskLimit(0.01)` plans with a soft limit on the risk of the whole path. One sweep is enough for it and the
-result is still the best path in the graph: all paths to a state arrive at the same time, so the one with the least risk is
-the best of them for every objective that grows with the risk. Only the choice among the arrivals at the goal changes. The
-`cost` of the solution is then the value of the objective, and `costs_to_come` are expected entries.
+the speed limit and within `reach` seconds, the search radius (by default that of the problem). With
+`reach_schedule = OptimalRadius()` it shrinks with `n_samples`, and the plans still converge to the best one. Every state
+needs some ten possible parents (`expected_parents`); with too few the plans zigzag.
 """
-Base.@kwdef struct SpaceTimeGraph{F <: Function, O <: AbstractPathObjective} <: AbstractPlanner
+Base.@kwdef struct SpaceTimeGraph{F <: Function} <: AbstractPlanner
 	n_samples::Int = 3000
+	reach::Union{Nothing, Float64} = nothing
+	reach_schedule::F = constant_radius_fn
 	goal_fraction::Float64 = 0.02
 	seed::Union{Nothing, Int} = nothing
-	reach_schedule::F = constant_radius_fn
-	objective::O = EdgeCosts()
 end
 
-function PlanningCore.plan!(planner::SpaceTimeGraph, problem::PlanningProblem{3, T}, finder_factory = nothing) where {T}
-	_check_cost(planner.objective, problem.bvp.cost)
+"""
+	plan!(planner::SpaceTimeGraph, problem::PlanningProblem; objective = EdgeCosts()) -> PlannerSolution
+
+With `objective = SoftRiskLimit(...)` or `WeightedTime(...)` the edges cost their expected entries alone. One sweep is
+enough and gives the best path in the graph: all paths to a state arrive at the same time, so the one with the least risk is
+the best of them for every objective that does not fall with the risk. Only the choice among the arrivals at the goal
+changes. The `cost` of the solution is then the value of the objective, and `costs_to_come` are expected entries.
+"""
+function PlanningCore.plan!(planner::SpaceTimeGraph, problem::PlanningProblem{3, T}, finder_factory = nothing; objective::AbstractPathObjective = EdgeCosts()) where {T}
+	_check_cost(objective, problem.bvp.cost)
 	start_time = time()
 	states = _sample_states(planner, problem)
-	limits = problem.bvp.constraints
-	n = planner.n_samples
-	reach = planner.reach_schedule(limits.reach, n, n, 3) # space and time are sampled
-	costs, best = _sweep(_incoming_edges(states, problem, limits.vmax, reach))
+	costs, best = _sweep(_incoming_edges(states, problem, problem.bvp.constraints.vmax, _reach(planner, problem)))
 	tree, kept, kept_costs = _reached_tree(states, costs, best)
-	return _solution(planner, problem, tree, kept, kept_costs, time() - start_time)
+	return _solution(planner, problem, objective, tree, kept, kept_costs, time() - start_time)
+end
+
+"""
+	plan!(planner::SpaceTimeGraph, problem::SceneProblem; refine = true) -> SceneSolution
+
+Search the graph for the objective of the problem and improve the path with L-BFGS unless `refine = false`.
+"""
+function PlanningCore.plan!(planner::SpaceTimeGraph, problem::SceneProblem; refine::Bool = true)
+	search = search_problem(problem, something(planner.reach, 2.0))
+	parents = expected_parents(planner, search)
+	parents < 10 && @warn "Each state has only about $(round(parents; digits = 1)) possible parents, so the plan will zigzag. Use a larger reach or more samples."
+	graph = plan!(planner, search; problem.objective)
+	is_successful(graph) || return failed(graph, graph.planning_time)
+	states, refinement_time = graph.path, 0.0
+	if refine
+		refinement_time = @elapsed states, _ = refine_path(EntryCountCost(problem.scene), graph.path, problem.vmax; problem.objective,
+			workspace = sliding_region(problem), problem.horizon)
+	end
+	return solved(problem, space_time_path(states), graph, graph.planning_time, refinement_time)
+end
+
+function _reach(planner::SpaceTimeGraph, problem::PlanningProblem{3})
+	n = planner.n_samples
+	return planner.reach_schedule(something(planner.reach, problem.bvp.constraints.reach), n, n, 3) # space and time are sampled
+end
+"Number of samples in the cone of states from which one can be reached: volume of the cone times density of the samples."
+function expected_parents(planner::SpaceTimeGraph, problem::PlanningProblem{3})
+	h = _reach(planner, problem)
+	cone = π * (problem.bvp.constraints.vmax * h)^2 * h / 3
+	return planner.n_samples * cone / prod(problem.workspace.hi - problem.workspace.lo)
 end
 
 _check_cost(objective, cost) = nothing
-_check_cost(::SoftRiskLimit, cost::EntryCountCost) =
-	iszero(cost.λ) || throw(ArgumentError("SoftRiskLimit has its own time_weight: use EntryCountCost(scene) without λ"))
+_check_cost(::Union{SoftRiskLimit, WeightedTime}, cost::EntryCountCost) =
+	iszero(cost.λ) || throw(ArgumentError("this objective counts the time itself: use EntryCountCost(scene) without λ"))
 
 "The start and random states in free space, in order of time. A fraction of them lies at the goal position."
 function _sample_states(planner::SpaceTimeGraph, problem::PlanningProblem{3, T}) where {T}
@@ -119,14 +153,14 @@ function _reached_tree(states, costs::Vector{T}, best) where {T}
 end
 
 "Best path of the tree to the goal position, at any time."
-function _solution(planner::SpaceTimeGraph, problem::PlanningProblem{3, T}, tree, states, costs, elapsed) where {T}
+function _solution(planner::SpaceTimeGraph, problem::PlanningProblem{3, T}, objective, tree, states, costs, elapsed) where {T}
 	goal = problem.goal.region
 	at_goal = [k for k in eachindex(states) if hypot(states[k][1] - goal.c[1], states[k][2] - goal.c[2]) <= goal.r]
 	history = Tuple{Int, T, T}[]
 	if isempty(at_goal)
 		return PlannerSolution(:failed, SVector{3, T}[], T(Inf), T(Inf), tree, states, Int[], costs, elapsed, nothing, "SpaceTimeGraph", nothing, history)
 	end
-	value(k) = path_value(planner.objective, costs[k], states[k][3] - problem.start[3])
+	value(k) = path_value(objective, costs[k], states[k][3] - problem.start[3])
 	k = argmin(value, at_goal)
 	path, indices = backtrack_path(tree, states, k)
 	len = sum(hypot(b[1] - a[1], b[2] - a[2]) for (a, b) in zip(path, path[2:end]))
