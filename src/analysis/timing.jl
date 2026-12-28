@@ -2,13 +2,15 @@
 module TimingAnalysis
 
 using TimerOutputs
-using AbstractTrees
 using Printf
 
 export flatten_timer, analyze_timing_data
 export rollup_percent, kernel_percent, add_other_bucket!
 
 export collect_nodes, exclusive_map, kernel_rollup, rollup_level, print_rollup, print_top, print_kernel, rollup_level2_minus
+
+"Sections directly inside a timer or section, by name."
+_sections(timer) = timer.inner_timers
 
 """
     flatten_timer(to::TimerOutput) -> Dict{String, Float64}
@@ -27,7 +29,7 @@ function flatten_timer(to::TimerOutput)
     # Recursive helper to walk the tree
     function _traverse(section, prefix)
         # Iterate over (key=Name, value=TimerSection)
-        for (name, child) in TimerOutputs.children(section)
+        for (name, child) in _sections(section)
             # TimerOutputs stores time in nanoseconds
             t_sec = TimerOutputs.time(child) / 1e9
 
@@ -57,12 +59,12 @@ function analyze_timing_data(to::TimerOutput)
     main_loop_section = nothing
 
     # Try finding "Main Loop" at root or one level deep
-    if haskey(TimerOutputs.children(to), "Main Loop")
-        main_loop_section = TimerOutputs.children(to)["Main Loop"]
+    if haskey(_sections(to), "Main Loop")
+        main_loop_section = _sections(to)["Main Loop"]
     else
-        for child in values(TimerOutputs.children(to))
-            if haskey(TimerOutputs.children(child), "Main Loop")
-                main_loop_section = TimerOutputs.children(child)["Main Loop"]
+        for child in values(_sections(to))
+            if haskey(_sections(child), "Main Loop")
+                main_loop_section = _sections(child)["Main Loop"]
                 break
             end
         end
@@ -85,7 +87,7 @@ function analyze_timing_data(to::TimerOutput)
 
     # 3. Recursive helper to find low level kernels anywhere in the subtree
     function _aggregate_low_level!(parent_section)
-        for (name, child) in TimerOutputs.children(parent_section)
+        for (name, child) in _sections(parent_section)
             # If this child IS a low level kernel, accumulate stats
             if name in low_level_keys
                 curr = get(low_level_accum, name, (0, 0))
@@ -98,7 +100,7 @@ function analyze_timing_data(to::TimerOutput)
 
     # 4. Process Main Loop Children
     # We iterate the direct children of Main Loop to find High Level steps
-    for (name, section) in TimerOutputs.children(main_loop_section)
+    for (name, section) in _sections(main_loop_section)
 
         # A. High Level Stats
         if name in high_level_keys
@@ -182,7 +184,7 @@ function collect_nodes(to::TimerOutput)
     out = Vector{NamedTuple{(:path,:name,:ncalls,:time_ns,:alloc),Tuple{String,String,Int,Int64,Int64}}}()
 
     function walk(section, prefix::String)
-        for (name, child) in AbstractTrees.children(section)
+        for (name, child) in _sections(section)
             path = isempty(prefix) ? name : string(prefix, "/", name)
             push!(out, (path=path, name=name,
                         ncalls=TimerOutputs.ncalls(child),
