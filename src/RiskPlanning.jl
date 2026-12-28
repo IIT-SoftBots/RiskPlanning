@@ -26,6 +26,7 @@ include("core/planning_core.jl")
 include("planning/neighbor_finders.jl")
 include("core/solutionutils.jl")
 include("planning/sampling_utils.jl") # MUST be included before the planner
+include("planning/path_objectives.jl")
 include("planning/path_refinement.jl")
 include("planning/radius_schedules.jl")
 
@@ -119,6 +120,8 @@ export OptimalRadius, NearOptimalRadius
 export bit_constant_radius_fn, bit_rgg_radius_fn, ait_constant_radius_fn, ait_rgg_radius_fn
 using .SpaceTimePlanner
 export SpaceTimeGraph
+using .PathObjectives
+export EdgeCosts, SoftRiskLimit, path_value
 using .PathRefinement
 export refine_path
 using .NeighborFinders
