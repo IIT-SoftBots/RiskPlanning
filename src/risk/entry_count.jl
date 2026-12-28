@@ -10,8 +10,8 @@ using ..Geometry
 using ..Dynamics
 using ..RiskCostsDefinitions
 using ..RiskComputation
+using ..GaussianIntegrals: SQRT2, _phi, _Phi, _psi, _log_psi, _mass, _exp_mass, _truncated_mean, _nodes, gauss_legendre
 using LinearAlgebra
-using SpecialFunctions
 using StaticArrays
 
 export AbstractErrorModel, FrozenError, SettledError, PredictionError, TrackingLoop, ConstantVelocity, position_variance, velocity_variance, JointCovariance, joint_covariance
@@ -118,158 +118,7 @@ MovingObstacle(p, v, S, e) = MovingObstacle(p, v, S, e, one(eltype(p)))
 
 # --- Flux through one side ---
 
-const SQRT2 = sqrt(2.0)
-const INV_SQRT2PI = 1 / sqrt(2π)
-_phi(x) = INV_SQRT2PI * exp(-x^2 / 2)
-_Phi(x) = erfc(-x / SQRT2) / 2
-"Gaussian mass of `[a, b]`, accurate in both tails."
-_mass(a, b) = a > 0 ? (erfc(a / SQRT2) - erfc(b / SQRT2)) / 2 : (erfc(-b / SQRT2) - erfc(-a / SQRT2)) / 2
-
-"`exp(c)` times the Gaussian mass of `[a, b]`, without overflow far in the tails."
-function _exp_mass(c, a, b)
-	a > 0 || b < 0 || return exp(c) * _mass(a, b)
-	l, h = a > 0 ? (a, b) : (-b, -a)
-	return exp(c - l^2 / 2) * (erfcx(l / SQRT2) - exp((l - h) * (l + h) / 2) * erfcx(h / SQRT2)) / 2
-end
-
-"Mean positive part `E(x + Z)⁺` of a unit Gaussian, without cancellation for negative `x`."
-_psi(x) = x > -5 ? x * _Phi(x) + _phi(x) : _phi(x) * _psi_tail(-x)
-# φ(x)[1 - |x| m(|x|)] with the Mills ratio m
-_psi_tail(y) = 1 - y * sqrt(π / 2) * erfcx(y / SQRT2)
-
-"Slope and minus the curvature of `log ψ` at `x`, and `ψ(x)`. The curvature lies in (0, 1) and decreases with `x`."
-function _log_psi(x)
-	if x > -5
-		p, P = _phi(x), _Phi(x)
-		ψ = x * P + p
-		h = P / ψ
-		return ψ, h, h^2 - p / ψ
-	end
-	mills = sqrt(π / 2) * erfcx(-x / SQRT2)
-	r = 1 + x * mills
-	h = mills / r
-	return _phi(x) * r, h, h^2 - 1 / r
-end
-
-"Rules that integrate density times mean closing speed along one side of the collision set."
-abstract type AbstractSideRule end
-"Midpoint of the side."
-struct OnePoint <: AbstractSideRule end
-"Midpoint times `sinh(k)/k`, `k` the slope of the log flux density times half the side. Upper bound."
-struct OnePointTilted <: AbstractSideRule end
-"Exact Gaussian density, tangent of `log ψ` with the smallest curvature on the side. Upper bound."
-struct UpperBound <: AbstractSideRule end
-"Same with the largest curvature on the side. Lower bound."
-struct LowerBound <: AbstractSideRule end
-"Same with the curvature at the point of contact. Not a bound, closest to the exact value."
-struct LogQuadratic <: AbstractSideRule end
-"`n` Gauss-Legendre points on the part of the side that carries mass."
-struct GaussPoints{N} <: AbstractSideRule end
-"Density at the centre of the collision set: Risk Density."
-struct FirstOrder <: AbstractSideRule end
-
-"""
-	_side_parameters(cov, g, dg, x0, x1) -> (A, σ, a, b, u0, u1)
-
-Flux of the side `x0 -> x1` is `A σ ∫ φ(u) ψ(a + b u) du` over `[u0, u1]`, for the relative path `g` with velocity `dg`.
-"""
-@inline function _side_parameters(cov::JointCovariance, g, dg, x0, x1)
-	e = x1 - x0
-	l = norm(e)
-	τ = e / l
-	n = SVector(τ[2], -τ[1])
-	w0 = g + x0
-	s⊥ = sqrt(dot(n, cov.ww * n))
-	q = 1 / sqrt(dot(τ, cov.ww_inv * τ))
-	m = -q^2 * dot(τ, cov.ww_inv * w0)
-	A = _phi(dot(w0, n) / s⊥) / s⊥
-	σ = sqrt(max(dot(n, cov.cond * n), 1e-18))
-	a = dot(dg - cov.K * (w0 + m * τ), n) / σ
-	b = -q * dot(cov.K * τ, n) / σ
-	return A, σ, a, b, -m / q, (l - m) / q
-end
-
-"Integral of `φ(u) ψ(a + b u)` over `[u0, u1]`."
-function _side_integral end
-
-"Mean of a unit Gaussian truncated to `[a, b]`."
-function _truncated_mean(a, b)
-	a > 0 || b < 0 || return (_phi(a) - _phi(b)) / _mass(a, b)
-	l, h = a > 0 ? (a, b) : (-b, -a)
-	d = exp((l - h) * (l + h) / 2)
-	m = 2 * INV_SQRT2PI * (1 - d) / (erfcx(l / SQRT2) - d * erfcx(h / SQRT2))
-	return clamp(a > 0 ? m : -m, a, b)
-end
-
-"Integral of `φ(u)` times the tangent of `log ψ` with a quadratic term of size `curvature`, tangent near the best point."
-function _tangent_integral(a, b, u0, u1, curvature::F) where {F}
-	ū = clamp(zero(a), u0, u1)
-	for _ in 1:2 # any tangent point is valid; a good one is the mean of the tilted, truncated Gaussian
-		_, h, c = _log_psi(a + b * ū)
-		s = sqrt(1 + b^2 * c)
-		μ = (b * h + b^2 * c * ū) / s^2
-		ū = clamp(μ + _truncated_mean(s * (u0 - μ), s * (u1 - μ)) / s, u0, u1)
-	end
-	ψ, h, c = _log_psi(a + b * ū)
-	κ = b^2 * curvature(c)
-	# φ(u) ψ exp(λ(u-ū) - κ(u-ū)²/2), with λ = b h, is a Gaussian of precision 1+κ and mean μ
-	s = sqrt(1 + κ)
-	δ = (b * h - ū) / s^2
-	return ψ / s * _exp_mass(-ū^2 / 2 + s^2 * δ^2 / 2, s * (u0 - ū - δ), s * (u1 - ū - δ))
-end
-function _side_integral(::UpperBound, a, b, u0, u1)
-	abs(b) < 1e-10 && return _mass(u0, u1) * _psi(a)
-	x0, x1 = a + b * u0, a + b * u1
-	κ = max(0.0, _log_psi(max(x0, x1))[3])
-	tangent = _tangent_integral(a, b, u0, u1, _ -> κ)
-	# ψ is convex: the chord is an upper bound too, and keeps very long sides under control
-	θ = (_truncated_mean(u0, u1) - u0) / (u1 - u0)
-	chord = _mass(u0, u1) * ((1 - θ) * _psi(x0) + θ * _psi(x1))
-	return isnan(tangent) ? chord : min(tangent, chord)
-end
-function _side_integral(::LowerBound, a, b, u0, u1)
-	abs(b) < 1e-10 && return _mass(u0, u1) * _psi(a)
-	κ = min(1.0, _log_psi(min(a + b * u0, a + b * u1))[3])
-	tangent = _tangent_integral(a, b, u0, u1, _ -> κ)
-	jensen = _mass(u0, u1) * _psi(a + b * _truncated_mean(u0, u1))
-	return isnan(tangent) ? jensen : max(tangent, jensen)
-end
-_side_integral(::LogQuadratic, a, b, u0, u1) = abs(b) < 1e-10 ? _mass(u0, u1) * _psi(a) : _tangent_integral(a, b, u0, u1, identity)
-
-function _side_integral(::OnePoint, a, b, u0, u1)
-	u = (u0 + u1) / 2
-	return (u1 - u0) * _phi(u) * _psi(a + b * u)
-end
-function _side_integral(::OnePointTilted, a, b, u0, u1)
-	u = (u0 + u1) / 2
-	ψ, h, _ = _log_psi(a + b * u)
-	k = (b * h - u) * (u1 - u0) / 2
-	return (u1 - u0) * _phi(u) * ψ * (abs(k) < 1e-6 ? one(k) : sinh(k) / k)
-end
-
-"Gauss-Legendre nodes and weights on `[0, 1]`."
-function gauss_legendre(n::Int)
-	d = [k / sqrt(4k^2 - 1) for k in 1:(n - 1)]
-	E = eigen(SymTridiagonal(zeros(n), d))
-	return (E.values .+ 1) ./ 2, E.vectors[1, :] .^ 2
-end
-@generated function _nodes(::Val{N}) where {N}
-	x, w = gauss_legendre(N)
-	return :($(SVector{N}(x)), $(SVector{N}(w)))
-end
-"""
-Part of `[u0, u1]` that carries the mass of a unit Gaussian centred at `c`. If the centre lies outside, the density falls
-quickly from the nearest end, and the window is short. Few points get a narrow window, many points a wide one.
-"""
-@inline function _window(u0, u1, c, ::Val{N}) where {N}
-	r = sqrt((clamp(c, u0, u1) - c)^2 + min(3 + (N - 2) / 2, 9.0)^2)
-	return max(u0, c - r), min(u1, c + r)
-end
-function _side_integral(::GaussPoints{N}, a, b, u0, u1) where {N}
-	l, r = _window(u0, u1, b * _log_psi(a + b * clamp(zero(a), u0, u1))[2], Val(N))
-	x, w = _nodes(Val(N))
-	return (r - l) * sum(ntuple(i -> w[i] * _phi(l + (r - l) * x[i]) * _psi(a + b * (l + (r - l) * x[i])), Val(N)))
-end
+include("side_rules.jl")
 
 "Rate of entries through the side `x0 -> x1`."
 @inline function side_flux(rule::AbstractSideRule, cov, g, dg, x0, x1)
