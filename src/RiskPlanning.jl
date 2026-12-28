@@ -100,7 +100,7 @@ export EntryCountCost, entry_count, SpaceTimeSteering
 
 # Entry count with an uncertain heading
 using .PoseEntryCount
-export HeadingGrid, PeakHeading, FlatFaces, FixedHeading, ContactLines, pose_entry_rate, pose_entry_count
+export HeadingGrid, PeakHeading, FlatFaces, FixedHeading, ContactLines, HeadingBound, pose_entry_rate, pose_entry_count, start_bound
 
 # Planners & Components
 using .RRTPlanner

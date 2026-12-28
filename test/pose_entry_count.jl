@@ -56,6 +56,22 @@ using Statistics
 		@test count(ContactLines{5}(), error, 0.03) ≈ full rtol = 0.01
 	end
 
+	@testset "the bound over all headings is above, and shrinks towards the count" begin
+		coarse, fine = (count(HeadingBound(; Δθ, Δs = 3Δθ), error, 0.03) for Δθ in (0.1, 0.05))
+		@test 0.98full < fine < coarse < 1.3full
+	end
+
+	@testset "sliding past an obstacle: the likeliest contact is in the middle of a side" begin
+		tracked = BicycleError(bike; speed_std = 0.15, steer_std = 0.12, along = 0.8, lateral = 0.6, heading = 1.2)
+		scene = Scene(Robot(body, tracked), (Obstacle(person, SVector(4.0, 0.75), ConstantVelocity(position_std = 0.05)),))
+		moments = initial_moments(tracked; position_std = 0.05, heading_std = 0.03)
+		late = propagate_moments(tracked, moments, 1.0, 0.0, 4.2)
+		c = RiskPlanning.PoseEntryCount.Encounter(tracked, SVector(4.2, 0.0, 0.0), 1.0, 0.0, late, scene.obstacles[1], 4.2)
+		rates = [pose_entry_rate(r, c, body, person) for r in (HeadingGrid(161), ContactLines(), HeadingBound(; Δθ = 0.02, Δs = 0.05))]
+		@test rates[2] ≈ rates[1] rtol = 0.05
+		@test 0.95rates[1] < rates[3] < 1.2rates[1]
+	end
+
 	@testset "a round obstacle" begin
 		round, corners = still(SVector(4.3, 1.2); shape = disk(0.25)), still(SVector(4.3, 1.2); shape = outer_polygon(disk(0.25); corner_sides = 6))
 		@test count(ContactLines{5}(), error, 0.03, round) ≈ count(HeadingGrid(81), error, 0.03, corners) rtol = 0.015
@@ -70,5 +86,6 @@ using Statistics
 		@test sim.start == 0
 		@test abs(sim.entries - full) < 4 * sqrt(full / sim.runs) + 0.08full
 		@test sim.collision <= sim.entries
+		@test sim.collision <= start_bound(HeadingBound(), scene, path, first_error) + count(HeadingBound(), error, 0.03)
 	end
 end

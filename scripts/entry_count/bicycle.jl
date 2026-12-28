@@ -27,7 +27,7 @@ cases(; shape = PERSON) = (
 const RULES = (
 	"81 headings" => HeadingGrid(81), "81 headings, upper bound on sides" => HeadingGrid(81; side = UpperBound()), "3 headings at the peak" => PeakHeading{3}(),
 	"1 heading at the peak" => PeakHeading{1}(), "flat faces" => FlatFaces(), "contact lines, 3 points" => ContactLines{3}(), "contact lines, 5 points" => ContactLines{5}(),
-	"heading fixed" => FixedHeading(),
+	"bound over all headings" => HeadingBound(), "heading fixed" => FixedHeading(),
 )
 
 "Scene, path and first error of a case."
