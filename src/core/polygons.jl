@@ -133,7 +133,7 @@ end
 
 "Convex hull (counterclockwise, no collinear points) by the monotone chain."
 function _convex_hull(points::Vector{SVector{2, T}}) where {T}
-	p = sort(points; by = Tuple)
+	p = sort(points; by = x -> (x[1], x[2]))
 	chain(q) = begin
 		h = SVector{2, T}[]
 		for x in q
@@ -144,7 +144,7 @@ function _convex_hull(points::Vector{SVector{2, T}}) where {T}
 		end
 		h
 	end
-	lower, upper = chain(p), chain(reverse(p))
+	lower, upper = chain(p), chain(Iterators.reverse(p))
 	return vcat(lower[1:(end - 1)], upper[1:(end - 1)])
 end
 

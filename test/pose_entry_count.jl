@@ -40,13 +40,14 @@ using Statistics
 		first_error = initial_moments(tracked; position_std = 0.05, heading_std = 0.03)
 		MC, κ, h = RiskPlanning.MonteCarlo, 0.489, 0.01
 		grid, nominal = MC._sample(ArcPath(start, 1.0, [ArcSegment(κ, 4.0)]), h)
+		controls = MC._controls(tracked, nominal)
 		step, factor = RiskPlanning.ErrorModels.transition(tracked, h), cholesky(Symmetric(first_error.cov)).L
 		rng = Xoshiro(3)
 		ends = map(1:40_000) do _
 			ξ = factor * randn(rng, SVector{5, Float64})
 			x, δ = pose_compose(start, ξ[SVector(1, 2, 3)]), ξ[SVector(4, 5)]
 			for i in 1:(length(grid) - 1)
-				x, δ = MC._drive(rng, tracked, x, δ, nominal[i], nominal[i + 1][1], 1.0, step)
+				x, δ = MC._drive(rng, tracked, x, δ, controls[i], 1.0, step)
 			end
 			pose_difference(nominal[end][1], x)
 		end

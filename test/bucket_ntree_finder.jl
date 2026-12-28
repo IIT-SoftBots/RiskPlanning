@@ -85,6 +85,10 @@ allocated_delete!(finder, point, idx, points) = @allocated delete_from_finder!(f
 		finder = make_bucket_ntree_finder(points, workspace, cell_type; bucket_capacity=4, max_depth=32)
 		results = Int[]
 
+		failed_deletions = Int[]
+		failed_ranges = Int[]
+		failed_indices = Int[]
+		failed_distances = Int[]
 		for step in 1:80
 			point = SVector{3,Float64}(2 .* rand(rng, 3) .- 1)
 			push!(points, point)
@@ -94,20 +98,24 @@ allocated_delete!(finder, point, idx, points) = @allocated delete_from_finder!(f
 			if step % 7 == 0
 				active_ids = findall(active)
 				id = active_ids[rand(rng, eachindex(active_ids))]
-				@test delete_from_finder!(finder, points[id], id, points)
+				delete_from_finder!(finder, points[id], id, points) || push!(failed_deletions, step)
 				active[id] = false
 			end
 
 			query = SVector{3,Float64}(2 .* rand(rng, 3) .- 1)
 			radius = 0.25 + 0.5 * rand(rng)
 			find_neighbors_in_range!(results, finder, query, radius, points)
-			@test sort(results) == sort(brute_range(points, active, query, radius))
+			sort(results) == sort(brute_range(points, active, query, radius)) || push!(failed_ranges, step)
 
 			idx, dist = find_nearest_neighbor(finder, query, points)
 			brute_idx, brute_dist = brute_nearest(points, active, query)
-			@test idx == brute_idx
-			@test dist ≈ brute_dist
+			idx == brute_idx || push!(failed_indices, step)
+			dist ≈ brute_dist || push!(failed_distances, step)
 		end
+		@test isempty(failed_deletions)
+		@test isempty(failed_ranges)
+		@test isempty(failed_indices)
+		@test isempty(failed_distances)
 	end
 
 	@testset "factory initial build" begin
@@ -175,9 +183,10 @@ end
 	finder = make_ntree_finder(points, workspace, cell_type)
 	active = trues(length(points))
 	queries = [SVector(3 * rand(rng) - 1.5, 3 * rand(rng) - 1.5) for _ in 1:24]
-	for query in queries
-		@test find_nearest_neighbor(finder, query, points) == brute_nearest(points, active, query)
+	mismatches = findall(queries) do query
+		find_nearest_neighbor(finder, query, points) != brute_nearest(points, active, query)
 	end
+	@test isempty(mismatches)
 
 	# Ties go to the lowest id, whichever cell is visited first.
 	tied = [SVector(-0.25, 0.25), SVector(0.25, 0.25)]

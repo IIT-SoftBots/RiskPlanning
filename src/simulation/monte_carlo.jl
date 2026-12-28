@@ -159,7 +159,8 @@ function simulate(scene::Scene{<:Robot{<:Any, <:BicycleError}}, path::ArcPath, s
 	robot_step = transition(robot.error, h)
 	steps = map(o -> transition(o.error, h), obstacles)
 	factor = SMatrix{5, 5}(cholesky(Symmetric(start.cov + 1e-18I)).L)
-	return _average(rng -> _run_bicycle(rng, robot.error, obstacles, pairs, robot_step, steps, start.mean, factor, path.speed, grid, nominal), runs, seed)
+	controls = _controls(robot.error, nominal)
+	return _average(rng -> _run_bicycle(rng, robot.error, obstacles, pairs, robot_step, steps, start.mean, factor, path.speed, grid, path.start, controls), runs, seed)
 end
 
 "Nominal pose and steering angle at equal steps in time."
@@ -207,18 +208,18 @@ _contact_pairs(robot, shape) = Tuple(ContactPair(a, b) for a in _parts(robot) fo
 	return overlap(p.robot, turned, R * z, p.radius; normals_A = p.robot_normals, normals_B = map(n -> R * n, p.obstacle_normals))
 end
 
-function _run_bicycle(rng, e::BicycleError, obstacles, pairs, robot_step, steps, mean, factor, speed, grid, nominal)
+function _run_bicycle(rng, e::BicycleError, obstacles, pairs, robot_step, steps, mean, factor, speed, grid, start, controls)
 	ξ = mean + factor * randn(rng, SVector{5, Float64})
-	x = pose_compose(nominal[1][1], SVector(ξ[1], ξ[2], ξ[3]))
+	x = pose_compose(start, SVector(ξ[1], ξ[2], ξ[3]))
 	δ = SVector(ξ[4], ξ[5])
 	w = map(o -> draw(rng, o.error), obstacles)
 	was = map(_ -> false, obstacles)
 	entries, started = 0, 0
-	for i in eachindex(nominal)
+	for i in eachindex(grid)
 		t, at = grid[i], x
 		now = map(obstacles, w, pairs) do o, z, ps
 			d = displace(nominal_position(o.motion, t), o.error, z) - SVector(at[1], at[2])
-			any(map(p -> _overlaps(p, d, at[3]), ps))
+			any(p -> _overlaps(p, d, at[3]), ps)
 		end
 		if i == 1
 			started = any(now) ? 1 : 0
@@ -226,21 +227,31 @@ function _run_bicycle(rng, e::BicycleError, obstacles, pairs, robot_step, steps,
 			entries += sum(map((a, b) -> a && !b, now, was))
 		end
 		was = now
-		i == length(nominal) && break
-		x, δ = _drive(rng, e, x, δ, nominal[i], nominal[i + 1][1], speed, robot_step)
+		i == length(grid) && break
+		x, δ = _drive(rng, e, x, δ, controls[i], speed, robot_step)
 		w = map((o, z, s) -> advance(rng, o.error, z, s), obstacles, w, steps)
 	end
 	return _outcome(entries, started)
 end
 
+"Steering and nominal midpoint for each step, shared by every simulated trajectory."
+function _controls(e::BicycleError, nominal)
+	return map(1:(length(nominal) - 1)) do i
+		pose, κ = nominal[i]
+		midpoint = pose_compose(pose, pose_difference(pose, nominal[i + 1][1]) / 2)
+		(steer_angle(e.dynamics, κ), midpoint)
+	end
+end
+
 "One step of the closed loop: pose `x` and errors `δ` of speed and steering angle."
-@inline function _drive(rng, e::BicycleError, x, δ, (pose, κ), next, speed, step)
-	steer = steer_angle(e.dynamics, κ)
-	# feedback on the pose in the middle of the step, so that the simulation adds no delay of its own
-	x̄ = pose_compose(pose, pose_difference(pose, next) / 2)
-	y = propagate(e.dynamics, x, SVector(speed + δ[1], steer + δ[2]), step.h / 2)
-	p = rotation(x̄[3])' * SVector(y[1] - x̄[1], y[2] - x̄[2])
-	goal = SVector(-e.along * p[1], -e.lateral * p[2] - e.heading * (y[3] - x̄[3]))
+@inline function _drive(rng, e::BicycleError, x, δ, (steer, midpoint), speed, step)
+	goal = zero(δ)
+	if !iszero(e.along) || !iszero(e.lateral) || !iszero(e.heading)
+		# Evaluate feedback halfway through the step to avoid adding a delay.
+		y = propagate(e.dynamics, x, SVector(speed + δ[1], steer + δ[2]), step.h / 2)
+		p = rotation(midpoint[3])' * SVector(y[1] - midpoint[1], y[2] - midpoint[2])
+		goal = SVector(-e.along * p[1], -e.lateral * p[2] - e.heading * (y[3] - midpoint[3]))
+	end
 	δ1 = goal + step.decay * (δ - goal) + step.kick * SVector(e.speed_std * randn(rng), e.steer_std * randn(rng))
 	mid = (δ + δ1) / 2
 	return propagate(e.dynamics, x, SVector(speed + mid[1], steer + mid[2]), step.h), δ1

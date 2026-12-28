@@ -64,10 +64,19 @@ function _enclosed_rate(r::HeadingBound, c::Encounter, robot::ConvexPolygon{M}, 
 	Θ = _largest_heading(r, c)
 	total = _heading_escape(law, Θ)
 	turned = RoundedPolygon(robot, 0.0)
-	for i in 1:M, j in 1:N
-		cone_a, cone_b = corner_cone(robot, i), corner_cone(shape, j)
-		total += _face_bound(r, law, _robot_side(c, turned, shape, i, j, cone_b), _side_length(robot, i), Θ, _spin(c))
-		N > 1 && (total += _face_bound(r, law, _obstacle_side(c, turned, shape, i, j, cone_a), _side_length(shape, j), Θ, _spin(c)))
+	obstacle_sides = N > 1 ? ntuple(j -> _obstacle_edge(c, turned, shape, j), Val(N)) : ()
+	cones = ntuple(j -> corner_cone(shape, j), Val(N))
+	for i in 1:M
+		side = _robot_edge(c, turned, i)
+		cone = corner_cone(robot, i)
+		for j in 1:N
+			point = _robot_side(side, _seen(c, shape.vertices[j]), cones[j])
+			total += _face_bound(r, law, point, side.length, Θ, _spin(c))
+			if N > 1
+				other = _obstacle_side(obstacle_sides[j], robot.vertices[i], cone)
+				total += _face_bound(r, law, other, obstacle_sides[j].length, Θ, _spin(c))
+			end
+		end
 	end
 	return total
 end
@@ -157,11 +166,11 @@ end
 Bound on the inward flux through the triangle with corners `P`, `Q`, `S`, of which `Q` and `S` share a heading. The closing speed is Gaussian with a mean that is linear on the triangle, and `log ψ` lies below its tangents.
 """
 function _triangle_flux(law, P, Q, S, out)
-	ν = cross(Q.x - P.x, S.x - P.x)
-	area2 = norm(ν)
+	normal = cross(Q.x - P.x, S.x - P.x)
+	area2 = norm(normal)
 	area2 > 1e-12 || return 0.0
-	ν /= area2
-	dot(ν[SVector(1, 2)], out) < 0 && (ν = -ν)
+	unit = normal / area2
+	ν = dot(unit[SVector(1, 2)], out) < 0 ? -unit : unit
 	σ = sqrt(max(dot(ν, law.cond * ν), 1e-18))
 	speed(C) = dot(C.v - law.velocity - law.K * (C.x - law.mean), ν) / σ
 	yP, yQ, yS = (law.whiten * (C.x - law.mean) for C in (P, Q, S))

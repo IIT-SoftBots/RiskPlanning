@@ -22,10 +22,12 @@ end
 	random() = rand(rng, SVector{N, Float64})
 	points = [random() for _ in 1:600]
 	finder = make_growing_kdtree_finder(view(points, 1:1), nothing; leaf_size)
+	failed_updates = Int[]
 	for id in 2:600
-		@test update_finder!(finder, points[id], id, points) === finder
+		update_finder!(finder, points[id], id, points) === finder || push!(failed_updates, id)
 		id in (2, 17, 100, 600) && @test agrees_with_scan(finder, points[1:id], () -> 1.4random() .- 0.2)
 	end
+	@test isempty(failed_updates)
 	# points and queries on a grid: many ties, duplicates, and points on the cuts and on the radius
 	grid() = SVector{N}(rand(rng, 0:4, N)) / 4
 	points = [grid() for _ in 1:400]

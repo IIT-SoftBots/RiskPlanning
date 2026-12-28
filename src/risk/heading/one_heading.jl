@@ -4,8 +4,8 @@
 Side `k` of the collision set `R(α) robot - obstacle`. Returns its start, tangent, normal, length, the arm on the robot
 at the start, and `1` if the arm moves along the side (side of the robot) or `0` (side of the obstacle).
 """
-@inline function _face(robot::ConvexPolygon{M}, shape, α, k) where {M}
-	R = rotation(α)
+@inline _face(robot, shape, α, k) = _rotated_face(robot, shape, rotation(α), k)
+@inline function _rotated_face(robot::ConvexPolygon{M}, shape, R, k) where {M}
 	if k <= M
 		p, q = edge(robot, k)
 		a, e = R * p, R * (q - p)
@@ -32,10 +32,6 @@ _faces(::ConvexPolygon{M}, ::ConvexPolygon{N}) where {M, N} = N == 1 ? M : M + N
 """
 function heading_flux(c::Encounter, robot, shape, θ; rule = GaussPoints{3}(), banana = true, turn = true)
 	G = -rotation(c.pose[3]) * (banana ? twist_translation(θ) : _I2)
-	return sum(f -> _face_flux(c, robot, shape, θ, G, f, rule, turn), 1:_faces(robot, shape))
-end
-"Flux through side `f` for one heading error, times the density of that heading error."
-function _face_flux(c::Encounter, robot, shape, θ, G, f, rule, turn)
 	μ, P = c.moments.mean, c.moments.cov
 	i, j, keep = SVector(1, 2), SVector(3, 4), SVector(1, 2, 4, 5)
 	k, C = _given_heading(c)
@@ -45,13 +41,6 @@ function _face_flux(c::Encounter, robot, shape, θ, G, f, rule, turn)
 	mz = c.offset + G * m[i]
 	Cz = G * Ci * G' + c.ww * _I2
 	W = inv(Cz)
-	x0, τ, n, l, a0, moving = _face(robot, shape, c.pose[3] + θ, f)
-	s⊥ = sqrt(dot(n, Cz * n))
-	q = 1 / sqrt(dot(τ, W * τ))
-	s0 = -q^2 * dot(τ, W * (x0 - mz))
-	A = _phi(dot(x0 - mz, n) / s⊥) / s⊥
-	A *= exp(-dθ^2 / (2P[3, 3])) / sqrt(2π * P[3, 3])
-	A < 1e-30 && return 0.0
 	Ku = (G * Cx)' * W # speed and steering errors given the position
 	Cuu = Cu - Ku * (G * Cx)
 	Ko = c.wv * W # velocity error of the obstacle given the position
@@ -59,14 +48,29 @@ function _face_flux(c::Encounter, robot, shape, θ, G, f, rule, turn)
 	Cuo = -c.wv * Ku
 	rates = _turn_rates(c)
 	ω = _spin(c)
-	ahead = SVector(cos(c.pose[3] + θ), sin(c.pose[3] + θ))
+	R = rotation(c.pose[3] + θ)
+	density = exp(-dθ^2 / (2P[3, 3])) / sqrt(2π * P[3, 3])
+	law = (; mz, Cz, W, Ku, Cuu, Ko, Coo, Cuo, rates, ω, R, density, controls = m[j])
+	return sum(f -> _face_flux(c, robot, shape, law, f, rule, turn), 1:_faces(robot, shape))
+end
+"Flux through side `f` for one heading error, times the density of that heading error."
+function _face_flux(c::Encounter, robot, shape, law, f, rule, turn)
+	(; mz, Cz, W, Ku, Cuu, Ko, Coo, Cuo, rates, ω, R, density, controls) = law
+	x0, τ, n, l, a0, moving = _rotated_face(robot, shape, R, f)
+	ahead = R[:, 1]
+	s⊥ = sqrt(dot(n, Cz * n))
+	q = 1 / sqrt(dot(τ, W * τ))
+	s0 = -q^2 * dot(τ, W * (x0 - mz))
+	A = _phi(dot(x0 - mz, n) / s⊥) / s⊥
+	A *= density
+	A < 1e-30 && return 0.0
 	# closing speed at arc length s: mean and variance are quadratic in s
 	function closing(s)
 		d = x0 + s * τ - mz
 		arm = a0 + (moving * s) * τ
 		r = turn ? dot(J2 * arm, n) : 0.0
 		g = SVector(dot(ahead, n) + rates[1] * r, rates[2] * r)
-		mean = c.v * dot(ahead, n) + ω * r + dot(g, m[j] + Ku * d) - dot(c.velocity + Ko * d, n)
+		mean = c.v * dot(ahead, n) + ω * r + dot(g, controls + Ku * d) - dot(c.velocity + Ko * d, n)
 		var = dot(g, Cuu * g) + dot(n, Coo * n) - 2dot(g, Cuo * n)
 		return mean, max(var, 1e-12)
 	end
@@ -110,6 +114,6 @@ function pose_entry_rate(::FixedHeading, c::Encounter, robot::ConvexPolygon, sha
 	pos = R̄ * SMatrix{2, 5, Float64, 10}(1, 0, 0, 1, 0, 0, 0, 0, 0, 0)
 	vel = R̄ * SMatrix{2, 5, Float64, 10}(0, 0, 0, 0, 0, c.v, 1, 0, 0, 0)
 	J = JointCovariance(pos * P * pos' + c.ww * _I2, vel * P * pos' + c.wv * _I2, vel * P * vel' + c.vv * _I2)
-	S = minkowski_difference(ConvexPolygon([R̄ * v for v in robot.vertices]), shape)
+	S = minkowski_difference(ConvexPolygon(map(v -> R̄ * v, robot.vertices)), shape)
 	return entry_rate(GaussPoints{12}(), J, Boundary(S), -c.offset, c.v * SVector(cos(c.pose[3]), sin(c.pose[3])) - c.velocity)
 end

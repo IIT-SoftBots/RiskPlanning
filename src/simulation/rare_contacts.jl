@@ -134,7 +134,8 @@ function simulate_rare(scene::Scene{<:Robot{<:Any, <:BicycleError}}, path::ArcPa
 		return any(p -> _overlaps(ContactPair(p.robot, p.obstacle, p.robot_normals, p.obstacle_normals, p.radius + more, p.reach + more), d, x[3]), pairs[j])
 	end
 	guide = _guide(block, blocks, grid, box, near, plain)
-	return _weighted_average(tape -> _run_bicycle(tape, robot.error, obstacles, pairs, robot_step, steps, start.mean, factor, path.speed, grid, nominal), guide, runs, seed)
+	controls = _controls(robot.error, nominal)
+	return _weighted_average(tape -> _run_bicycle(tape, robot.error, obstacles, pairs, robot_step, steps, start.mean, factor, path.speed, grid, path.start, controls), guide, runs, seed)
 end
 
 "The step of `_drive`, linear in the pose error, the errors of speed and steering, and the normal numbers."

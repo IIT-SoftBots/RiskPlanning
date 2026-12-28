@@ -36,40 +36,55 @@ function pose_entry_rate(r::ContactLines, c::Encounter, robot::RoundedPolygon{M}
 	m, s = _heading(c)
 	range = (max(m - 7s, -3.0), min(m + 7s, 3.0))
 	law = _contact_law(c)
+	cones_a = ntuple(i -> corner_cone(robot.core, i), Val(M))
+	cones_b = ntuple(j -> corner_cone(shape, j), Val(N))
+	# A straight side has one contact direction for every opposing vertex.
+	robot_sides = M > 1 ? ntuple(i -> _robot_edge(c, robot, i), Val(M)) : ()
+	obstacle_sides = N > 1 ? ntuple(j -> _obstacle_edge(c, robot, shape, j), Val(N)) : ()
+	vertices = map(b -> _seen(c, b), shape.vertices)
 	total = 0.0
 	for i in 1:M, j in 1:N
-		cone_a, cone_b = corner_cone(robot.core, i), corner_cone(shape, j)
-		M > 1 && (total += _contact_flux(r, c, law, _robot_side(c, robot, shape, i, j, cone_b), _side_length(robot.core, i), range))
-		N > 1 && (total += _contact_flux(r, c, law, _obstacle_side(c, robot, shape, i, j, cone_a), _side_length(shape, j), range))
+		cone_a, cone_b = cones_a[i], cones_b[j]
+		M > 1 && (total += _contact_flux(r, c, law, _robot_side(robot_sides[i], vertices[j], cone_b), robot_sides[i].length, range))
+		N > 1 && (total += _contact_flux(r, c, law, _obstacle_side(obstacle_sides[j], robot.core.vertices[i], cone_a), obstacle_sides[j].length, range))
 		robot.radius > 0 && (total += _contact_flux(r, c, law, _corner(c, robot, shape, i, j, cone_a, cone_b), robot.radius * cone_a[2], range))
 	end
 	return total
 end
 # --- The three kinds of contact ---
 
-_side_length(S, i) = (e = edge(S, i); norm(e[2] - e[1]))
 "Obstacle corner in the nominal frame of the robot."
 _seen(c::Encounter, b) = rotation(c.pose[3])' * (c.offset + b)
 "Heading errors for which direction `angle` of the robot meets the cone of an obstacle corner, or the other way round."
 _meets(cone, angle) = cone[2] >= 2π ? (-Inf, Inf) : (cone[1] - angle, cone[1] - angle + cone[2])
 
-"Side `i` of the robot against corner `j` of the obstacle."
-function _robot_side(c, robot, shape, i, j, cone)
+function _robot_edge(c, robot, i)
 	p, q = edge(robot.core, i)
-	n, τ = outer_normal(q - p), (q - p) / norm(q - p)
-	a0, β = p + robot.radius * n, _seen(c, shape.vertices[j])
-	headings = _meets(cone, atan(n[2], n[1]) + π + c.pose[3])
+	len = norm(q - p)
+	n = outer_normal(q - p)
+	return (; a0 = p + robot.radius * n, τ = (q - p) / len, n, length = len,
+		angle = atan(n[2], n[1]) + π + c.pose[3])
+end
+"Robot side against obstacle corner β."
+function _robot_side(side, β, cone)
+	(; a0, τ, n, angle) = side
+	headings = _meets(cone, angle)
 	return s -> ContactPoint(a0 + s * τ, β, τ, zero(τ), n, true, headings)
 end
-"Corner `i` of the robot against side `j` of the obstacle."
-function _obstacle_side(c, robot, shape, i, j, cone)
+function _obstacle_edge(c, robot, shape, j)
 	p, q = edge(shape, j)
-	ν, τ = outer_normal(q - p), (q - p) / norm(q - p)
+	len = norm(q - p)
+	ν = outer_normal(q - p)
 	R = rotation(c.pose[3])'
-	a, β0, dβ, n = robot.core.vertices[i], _seen(c, p + robot.radius * ν), R * τ, -(R * ν)
-	angle = atan(n[2], n[1]) # direction of the contact in the nominal frame of the robot
+	n = -(R * ν)
+	return (; β0 = _seen(c, p + robot.radius * ν), dβ = R * ((q - p) / len), n,
+		length = len, angle = atan(n[2], n[1]))
+end
+"Obstacle side against robot corner a."
+function _obstacle_side(side, a, cone)
+	(; β0, dβ, n, angle) = side
 	headings = cone[2] >= 2π ? (-Inf, Inf) : (angle - cone[1] - cone[2], angle - cone[1])
-	return s -> ContactPoint(a, β0 + s * dβ, zero(τ), dβ, n, false, headings)
+	return s -> ContactPoint(a, β0 + s * dβ, zero(dβ), dβ, n, false, headings)
 end
 "Rounded corner `i` of the robot against corner `j` of the obstacle, by arc length."
 function _corner(c, robot, shape, i, j, cone_a, cone_b)

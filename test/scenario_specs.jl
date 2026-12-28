@@ -50,14 +50,14 @@ end
 		@test all(spec.workspace.lo .<= obstacle.lo)
 		@test all(obstacle.hi .<= spec.workspace.hi)
 	end
-	for obstacle in spec.uncertain_obstacles
-		@test all(spec.workspace.lo .<= obstacle.mean .- obstacle.radius)
-		@test all(obstacle.mean .+ obstacle.radius .<= spec.workspace.hi)
-		for deterministic in spec.deterministic_obstacles
-			closest = clamp.(obstacle.mean, deterministic.lo, deterministic.hi)
-			@test norm(obstacle.mean - closest) >= obstacle.radius
+	function valid_disk(center, radius)
+		all(spec.workspace.lo .<= center .- radius) || return false
+		all(center .+ radius .<= spec.workspace.hi) || return false
+		return all(spec.deterministic_obstacles) do box
+			norm(center - clamp.(center, box.lo, box.hi)) >= radius
 		end
 	end
+	@test all(o -> valid_disk(o.mean, o.radius), spec.uncertain_obstacles)
 
 	problem = build_planning_problem(spec, RDMode(0.3))
 	@test problem.workspace.lo ≈ planner_workspace.lo
@@ -66,14 +66,8 @@ end
 	realizations = sample_h3_realizations(spec; seed = 2_042, n_rollouts = 5)
 	@test length(realizations) == 5
 	for realization in realizations
-		for (center, obstacle) in zip(realization.uncertain_centers, spec.uncertain_obstacles)
-			@test all(spec.workspace.lo .<= center .- obstacle.radius)
-			@test all(center .+ obstacle.radius .<= spec.workspace.hi)
-			for deterministic in spec.deterministic_obstacles
-				closest = clamp.(center, deterministic.lo, deterministic.hi)
-				@test norm(center - closest) >= obstacle.radius
-			end
-		end
+		disks = zip(realization.uncertain_centers, spec.uncertain_obstacles)
+		@test all(valid_disk(center, obstacle.radius) for (center, obstacle) in disks)
 	end
 
 	mktempdir() do directory

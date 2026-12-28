@@ -4,7 +4,7 @@ using RiskPlanning.NeighborFinders
 using StaticArrays
 
 @testset "Buffered KD-tree insertion and query results" begin
-	for dimension in (2, 3)
+	@testset "Dimension $dimension" for dimension in (2, 3)
 		rng = MersenneTwister(44 + dimension)
 		points = [SVector{dimension}(ntuple(_ -> rand(rng), dimension)) for _ in 1:64]
 		finder = make_buffered_kdtree_finder(view(points, 1:0), nothing; rebuild_batch=7)
@@ -18,20 +18,26 @@ using StaticArrays
 		@test_throws ArgumentError update_finder!(finder, query * Inf, 1, points)
 		@test_throws ArgumentError make_buffered_kdtree_finder(points, nothing; rebuild_batch=0)
 
+		failed_updates = Int[]
+		failed_nearest = Tuple{Int, Int}[]
+		failed_ranges = Tuple{Int, Int}[]
 		for (id, point) in enumerate(points)
-			@test update_finder!(finder, point, id, points) === finder
+			update_finder!(finder, point, id, points) === finder || push!(failed_updates, id)
 			if id in (1, 6, 7, 8, 20, 64)
 				@test id - finder.indexed_count < max(7, 8isqrt(finder.indexed_count))
-				for _ in 1:3
+				for trial in 1:3
 					q = SVector{dimension}(ntuple(_ -> 1.4rand(rng) - 0.2, dimension))
 					squared = [sum(abs2, p - q) for p in view(points, 1:id)]
 					best = argmin(squared)
-					@test find_nearest_neighbor(finder, q, points) == (best, sqrt(squared[best]))
+					find_nearest_neighbor(finder, q, points) == (best, sqrt(squared[best])) || push!(failed_nearest, (id, trial))
 					find_neighbors_in_range!(results, finder, q, 0.4, points)
-					@test results == findall(<=(0.4^2), squared)
+					results == findall(<=(0.4^2), squared) || push!(failed_ranges, (id, trial))
 				end
 			end
 		end
+		@test isempty(failed_updates)
+		@test isempty(failed_nearest)
+		@test isempty(failed_ranges)
 	end
 
 	@testset "Duplicate and equidistant ids across rebuilds" begin
