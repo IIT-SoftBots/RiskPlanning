@@ -4,7 +4,7 @@ The highest measured payoff was in heading verification and fixed-heading evalua
 
 ## Follow-up against f34aeac
 
-Run `julia --project=. -t4 scripts/benchmarks/bicycle_kernels.jl` for the additional experiments. In VS Code, run the cells in [test_bicycle.jl](scripts/test_bicycle.jl) for a two-row graph of biarc alternatives, synchronized footprints, dashed 2σ position contours and a plot of marginal uncertainty. The robot contours use a first-order rear-axle projection. Use `:drawn`, `:random` or `:paper` to choose a layout. The 100 paper layouts contain obstacle descriptions and historical scores. The bicycle routes, predictions and scores are computed at runtime.
+Run `julia --project=. -t4 scripts/benchmarks/bicycle_kernels.jl` for the additional experiments. In VS Code, run the cells in [test_scene.jl](scripts/test_scene.jl) with `bicycle_robot()` and `FixedRoutes()` for a two-row graph of biarc alternatives, footprints at matching times, 2σ halos and a plot of the uncertainty over time. The halos use a first-order rear-axle projection. Use `drawn_scene`, `pedestrian_scene` or `paper_scene` to choose a layout. The 100 paper layouts contain obstacle descriptions and historical scores. The bicycle routes, predictions and scores are computed at runtime.
 
 Single-threaded ContactLines timings below use the same seven cases as the original benchmark. Every path allocated zero bytes. Counts of straight feature pairs include both contact directions.
 
