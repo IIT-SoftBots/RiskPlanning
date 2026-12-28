@@ -44,6 +44,7 @@ include("scenarios/Scenarios.jl")
 include("simulation/mujoco.jl")
 include("simulation/monte_carlo.jl")
 include("simulation/simulationutils.jl")
+include("analysis/scene_timeline.jl")
 include("analysis/timing.jl")
 include("analysis/plotting_api.jl")
 include("analysis/reporting_utils.jl")
@@ -143,7 +144,9 @@ using .Mujoco
 export MujocoExperimentBundle, H3Realization, sample_h3_realizations, build_mujoco_experiment_bundle
 export mujoco_experiment_bundle_dict, write_mujoco_experiment_bundle
 using .MonteCarlo
-export simulate, SimulationResult, simulate_rare, RareResult
+export simulate, SimulationResult, simulate_rare, RareResult, simulate_run, SimulatedRun, collided
+using .SceneTimelines
+export SceneTimeline, scene_timeline, expected_entries
 using .Simulation
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
 export mc_simulation_composite_h2, mc_simulation_composite_h3, run_composite_mc_validation

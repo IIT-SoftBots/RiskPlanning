@@ -16,6 +16,7 @@ using Random
 using StaticArrays
 
 export SimulationResult, simulate, RareResult, simulate_rare
+export SimulatedRun, simulate_run, collided
 
 """
 	SimulationResult
@@ -258,5 +259,6 @@ end
 end
 
 include("rare_contacts.jl")
+include("one_run.jl")
 
 end # module MonteCarlo

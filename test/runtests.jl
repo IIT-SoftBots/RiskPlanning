@@ -33,6 +33,7 @@ ti = time()
 		include("pose_entry_count.jl")
 		include("scene_simulation.jl")
 		include("rare_contacts.jl")
+		include("scene_timeline.jl")
 	end
 end
 
