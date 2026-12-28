@@ -13,11 +13,10 @@ using ..NeighborFinders
 using ..Geometry
 using StaticArrays
 using LinearAlgebra
-using Distributions: MvNormal, pdf
 using DataStructures
 
 
-export AbstractSampler, UniformSampler, DispersedSampler, RiskPotentialSampler, FrontierSampler, MahalanobisFrontierSampler
+export AbstractSampler, UniformSampler, DispersedSampler, FrontierSampler, MahalanobisFrontierSampler
 export sample
 export on_node_added!, on_planner_init!
 

@@ -7,8 +7,8 @@ using ..Dynamics
 using ..Geometry
 
 export UncertainObstacle, EuclideanLength, UncPoly
-export RiskCosts, RDensity, RDProb, RDRisk, RDProbHybrid, CCProb
-export RDSteering, RDProbSteering, RDRiskSteering, HybridSteering, CCProbSteering
+export RiskCosts, RDProb, RDRisk, RDProbHybrid, CCProb
+export RDProbSteering, RDRiskSteering, HybridSteering, CCProbSteering
 export get_inv_shape_matrix, get_shape_matrix
 
 export AbstractDistributionContext, GaussianContext, CauchyContext
@@ -127,10 +127,6 @@ struct UncPoly{N,T}
 end
 
 # --- Cost Functional Types ---
-struct RDensity{N_OBS,N,T,C} <: CostFunctional
-    obstacles::SVector{N_OBS,UncertainObstacle{N,T,C}}
-end
-
 struct RDProb{N_OBS, N, T, C} <: CostFunctional
     obstacles::SVector{N_OBS, UncertainObstacle{N, T, C}}
 end
@@ -158,16 +154,12 @@ struct CCProb{N_OBS,N,T, C} <: CostFunctional
 end
 
 "A union type for all risk-based cost functionals for easy dispatch."
-const RiskCosts{N_OBS,N,T, C} = Union{RDensity{N_OBS,N,T, C}, RDProb{N_OBS,N,T, C}, RDRisk{N_OBS,N,T, C}, RDProbHybrid{N_OBS,N,T, C}, CCProb{N_OBS,N,T, C}}
+const RiskCosts{N_OBS,N,T, C} = Union{RDProb{N_OBS,N,T, C}, RDRisk{N_OBS,N,T, C}, RDProbHybrid{N_OBS,N,T, C}, CCProb{N_OBS,N,T, C}}
 
 uncertain_obstacles(::CostFunctional) = ()
 uncertain_obstacles(cost::RiskCosts) = cost.obstacles
 
 # --- BVP CONSTRUCTORS (Convenience Wrappers) ---
-
-function RDSteering(dynamics, cost_type, obstacles::Vector{UncertainObstacle{N,T,C}}, b::T) where {N,T,C}
-    return SteeringBVP(dynamics, cost_type(obstacles), BoundedControlNorm(b))
-end
 
 function RDProbSteering(obstacles::SVector{N_OBS,UncertainObstacle{N,T,C}}, b::T=one(T)) where {N_OBS,N,T,C}
     dynamics = SingleIntegratorDynamics{N}() 

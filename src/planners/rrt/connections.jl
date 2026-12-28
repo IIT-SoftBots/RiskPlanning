@@ -2,7 +2,7 @@
 
 # A cached entry means both a cost and a successful collision check. It holds in both directions for these costs on
 # straight lines and for geometric checks.
-const SymmetricStraightLineCost = Union{EuclideanLength,RDensity,RDProb,RDRisk,RDProbHybrid}
+const SymmetricStraightLineCost = Union{EuclideanLength,RDProb,RDRisk,RDProbHybrid}
 can_reverse_cached_edge(bvp, checker) = false
 can_reverse_cached_edge(::SteeringBVP{<:SingleIntegratorDynamics,<:SymmetricStraightLineCost}, ::CollisionChecker) = true
 

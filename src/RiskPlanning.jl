@@ -82,8 +82,8 @@ export PlanningTree, tree_add_node!, tree_rewire!, tree_get_parent, tree_get_chi
 # Risk & Cost Definitions
 using .RiskCostsDefinitions
 export UncertainObstacle, EuclideanLength, UncPoly, CCProb
-export RiskCosts, RDensity, RDProb, RDRisk, RDProbHybrid
-export RDSteering, RDProbSteering, RDRiskSteering, HybridSteering, CCProbSteering
+export RiskCosts, RDProb, RDRisk, RDProbHybrid
+export RDProbSteering, RDRiskSteering, HybridSteering, CCProbSteering
 export is_probabilistically_feasible
 
 # The simulated world: errors as processes, robots, obstacles
