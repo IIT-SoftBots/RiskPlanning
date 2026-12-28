@@ -66,7 +66,6 @@ struct NTreeFinder{N,T,L,C<:RegionCell{Int,N,T,L}} <: NeighborFinder{N,T}
 	tree::C
 end
 
-NTreeFinder(tree::RegionCell{Int,N,T,L}) where {N,T,L} = NTreeFinder{N,T,L,typeof(tree)}(tree)
 NTreeFinder{N,T,L}(tree::RegionCell{Int,N,T,L}) where {N,T,L} = NTreeFinder(tree)
 
 """
@@ -82,10 +81,6 @@ struct BucketNTreeFinder{N,T,L,C<:RegionCell{Vector{Int},N,T,L}} <: NeighborFind
 	tree::C
 	bucket_capacity::Int
 	max_depth::Int
-end
-
-function BucketNTreeFinder(tree::RegionCell{Vector{Int},N,T,L}, capacity::Int, depth::Int) where {N,T,L}
-	return BucketNTreeFinder{N,T,L,typeof(tree)}(tree, capacity, depth)
 end
 
 function BucketNTreeFinder{N,T,L}(tree::RegionCell{Vector{Int},N,T,L}, capacity::Int, depth::Int) where {N,T,L}
