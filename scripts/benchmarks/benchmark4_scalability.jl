@@ -32,7 +32,7 @@ function run_single_scalability_trial(
     
     planner = RRTStar(; sampler=sampler, planner_defaults...)
     
-    solution = plan!(planner, problem, instrument = true)
+    solution = plan!(planner, problem)
 
     # Return only the necessary, lightweight summary data as a NamedTuple.
     # The massive `solution` object will be discarded when this function exits.
