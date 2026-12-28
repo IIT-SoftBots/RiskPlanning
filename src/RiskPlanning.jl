@@ -122,6 +122,7 @@ export refine_path
 using .NeighborFinders
 export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder, make_bucket_ntree_finder
 export BucketNTreeFinder, BufferedKDTreeFinder, make_buffered_kdtree_finder, delete_from_finder!
+export GrowingKDTreeFinder, make_growing_kdtree_finder
 using .SamplingUtils
 export UniformSampler, DispersedSampler, FrontierSampler, MahalanobisFrontierSampler
 export on_node_added!, on_planner_init!

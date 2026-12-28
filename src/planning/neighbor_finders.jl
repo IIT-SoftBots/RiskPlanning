@@ -11,6 +11,7 @@ using LinearAlgebra
 export NeighborFinder, KDTreeFinder, BruteTreeFinder, NTreeFinder, BucketNTreeFinder
 export update_finder!, delete_from_finder!, find_neighbors_in_range!, find_nearest_neighbor
 export BufferedKDTreeFinder, make_buffered_kdtree_finder
+export GrowingKDTreeFinder, make_growing_kdtree_finder
 export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder, make_bucket_ntree_finder
 
 
@@ -525,5 +526,6 @@ function intersects(ball::Ball{N,T}, rect::HyperRectangle{N,T}) where {N,T}
 end
 
 include("neighbor_finders/buffered_kdtree.jl")
+include("neighbor_finders/growing_kdtree.jl")
 
 end
