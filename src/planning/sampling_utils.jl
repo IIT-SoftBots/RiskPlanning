@@ -187,12 +187,12 @@ by sampling around the leaf node with the minimum heuristic cost.
 - `p_global::Float64`: The probability of drawing a global, uniform sample instead of sampling from the frontier. This helps the planner escape local minima and ensures continued exploration.
 - `pq::PriorityQueue`: The internal priority queue that stores `node_idx => heuristic_cost` for efficient retrieval of the best frontier node.
 """
-struct FrontierSampler{H <: Function,T} <: AbstractSampler
+struct FrontierSampler{H <: Function, T, Q <: PriorityQueue{Int, T}} <: AbstractSampler
     heuristic::H
     radius_factor::T
     goal_bias::T
     p_global::T
-    pq::PriorityQueue{Int, T} 
+    pq::Q
 end
 
 """
