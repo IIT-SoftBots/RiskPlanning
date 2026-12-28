@@ -95,6 +95,10 @@ end
 	return (_handle(cell, index) for index in first:(first + L - 1))
 end
 
+"""Return child number `k` of a divided region tree cell, in the order of `children`."""
+@inline child(cell::Cell, k::Int) = @inbounds cell.children[k]
+@inline child(cell::PackedCell, k::Int) = _handle(cell, _node(cell).first_child + k - 1)
+
 @inline function child_boundary(cell::PackedCell, indices)
 	boundary = cell_boundary(cell)
 	half_widths = boundary.widths / 2

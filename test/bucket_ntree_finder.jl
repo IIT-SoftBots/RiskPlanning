@@ -168,7 +168,7 @@ allocated_delete!(finder, point, idx, points) = @allocated delete_from_finder!(f
 	end
 end
 
-@testset "NTreeFinder nearest with an initial distance bound ($cell_type)" for cell_type in (Cell, PackedCell)
+@testset "NTreeFinder nearest ($cell_type)" for cell_type in (Cell, PackedCell)
 	workspace = AxisAlignedBox(SVector(-1.0, -1.0), SVector(1.0, 1.0))
 	rng = MersenneTwister(44)
 	points = [SVector(2 * rand(rng) - 1, 2 * rand(rng) - 1) for _ in 1:64]
@@ -179,14 +179,11 @@ end
 		@test find_nearest_neighbor(finder, query, points) == brute_nearest(points, active, query)
 	end
 
-	# Seeding with a point in the query's leaf must preserve the original tie order.
+	# Ties go to the lowest id, whichever cell is visited first.
 	tied = [SVector(-0.25, 0.25), SVector(0.25, 0.25)]
-	tied_finder = make_ntree_finder(tied, workspace, cell_type)
-	query = SVector(0.0, 0.25)
-	expected_idx, expected_sq = RiskPlanning.NeighborFinders._find_nearest_recursive(
-		tied_finder.tree, query, tied, -1, Inf,
-	)
-	@test find_nearest_neighbor(tied_finder, query, tied) == (expected_idx, sqrt(expected_sq))
+	for points in (tied, reverse(tied)), make in (make_ntree_finder, make_bucket_ntree_finder)
+		@test find_nearest_neighbor(make(points, workspace, cell_type), SVector(0.0, 0.25), points) == (1, 0.25)
+	end
 end
 
 @testset "KDTreeFinder reuses range buffers" begin

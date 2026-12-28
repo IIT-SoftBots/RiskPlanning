@@ -299,16 +299,7 @@ end
 
 function find_nearest_neighbor(finder::NTreeFinder{N,T}, state::SVector{N,T}, all_states::AbstractVector) where {N,T}
     isleaf(finder.tree) && cell_data(finder.tree) == 0 && return -1, typemax(T)
-    # Start with a nearby upper bound so the search can prune from the root.
-    # Keep the original traversal order to give equidistant neighbors the same tie-break.
-    initial_bound = typemax(T)
-    if _in_boundary(state, cell_boundary(finder.tree))
-        leaf = findleaf(finder.tree, state)
-        if cell_data(leaf) != 0
-            @inbounds initial_bound = sum(abs2, all_states[cell_data(leaf)] - state)
-        end
-    end
-    best_idx, min_dist_sq = _find_nearest_recursive(finder.tree, state, all_states, -1, initial_bound)
+    best_idx, min_dist_sq = _find_nearest_recursive(finder.tree, state, all_states, -1, typemax(T))
 	return best_idx, sqrt(min_dist_sq)
 end
 
@@ -417,18 +408,6 @@ function _query_recursive!(cell::RegionCell{Int, N, T, L},
 	return
 end
 
-@inline function child_key_sq(child, qp::SVector)
-    ctr = SVector(RegionTrees.center(child.boundary))  # make sure this is non-alloc
-    return sum(abs2, qp - ctr)
-end
-
-@inline function child_order(cell::RegionTrees.Cell{Int,N,T,L}, qp::SVector{N,T}) where {N,T,L}
-    ch = children(cell)                               # NTuple{L,Cell}
-    d  = ntuple(i -> child_key_sq(ch[i], qp), Val(L)) # NTuple{L,T}
-    perm = sortperm(SVector{L,T}(d))                  # SVector{L,Int}
-    return ntuple(i -> ch[perm[i]], Val(L))           # NTuple{L,Cell}
-end
-
 # --- Internal N-tree Helpers ---
 function _dist_sq_to_box(p::SVector{N,T}, box::RegionTrees.HyperRectangle{N,T}) where {N,T}
     dist_sq = zero(T)
@@ -440,6 +419,22 @@ function _dist_sq_to_box(p::SVector{N,T}, box::RegionTrees.HyperRectangle{N,T}) 
         end
     end
     return dist_sq
+end
+
+"""
+	_child_towards(cell, x) -> Int
+
+Zero-based position among the children of the one on the side of `x`: bit `i - 1` tells the half of the cell along
+axis `i`. Flipping the bits of this position, as `k ⊻ first` does for `k = 0, 1, ...`, visits that child first and the
+opposite one last. A nearest search that starts there has a tight bound for the other children.
+"""
+@inline function _child_towards(cell::RegionCell, x::SVector{N}) where {N}
+	middle = RegionTrees.center(cell_boundary(cell))
+	position = 0
+	@inbounds for i in 1:N
+		position |= (x[i] >= middle[i]) << (i - 1)
+	end
+	return position
 end
 
 """
@@ -460,7 +455,7 @@ the returned tuple on the stack across recursive calls.
         idx = cell_data(cell)
         iszero(idx) && return best_idx, min_dist_sq
         @inbounds dist_sq = sum(abs2, all_states[idx] - query_point)
-        if dist_sq < min_dist_sq || (best_idx == -1 && dist_sq == min_dist_sq && isfinite(dist_sq))
+        if dist_sq < min_dist_sq || (dist_sq == min_dist_sq && idx < best_idx)
             return idx, dist_sq
         end
         return best_idx, min_dist_sq
@@ -468,7 +463,9 @@ the returned tuple on the stack across recursive calls.
 
     _dist_sq_to_box(query_point, cell_boundary(cell)) > min_dist_sq && return best_idx, min_dist_sq
 
-    for child in children(cell)
+    first_child = _child_towards(cell, query_point)
+    for k in 0:(L - 1)
+        child = RegionTrees.child(cell, (k ⊻ first_child) + 1)
         best_idx, min_dist_sq = _find_nearest_recursive(child, query_point, all_states, best_idx, min_dist_sq)
 	end
 	return best_idx, min_dist_sq
@@ -497,7 +494,9 @@ end
 
 	_dist_sq_to_box(query_point, cell_boundary(cell)) > min_dist_sq && return best_idx, min_dist_sq
 
-	for child in children(cell)
+	first_child = _child_towards(cell, query_point)
+	for k in 0:(L - 1)
+		child = RegionTrees.child(cell, (k ⊻ first_child) + 1)
 		best_idx, min_dist_sq = _find_nearest_bucket_recursive(child, query_point, all_states, best_idx, min_dist_sq)
 	end
 	return best_idx, min_dist_sq
