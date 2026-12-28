@@ -1,8 +1,8 @@
 # Uncertain heading of a bicycle: rules for the integral over the heading, against simulated vehicles.
-# Usage: julia -t auto --project=. scripts/entry_count/bicycle.jl [runs] [cases, e.g. 1,3]
+# Usage: julia -t auto --project=. scripts/entry_count/bicycle.jl [runs] [cases, e.g. 1,3] [file for the results, *.json]
 using DrWatson
 @quickactivate "RiskPlanning"
-using LinearAlgebra, Printf, RiskPlanning, StaticArrays
+using JSON, LinearAlgebra, Printf, RiskPlanning, StaticArrays
 
 const BIKE = BicycleDynamics(0.7, 0.6)
 const BODY = translate(box_polygon(1.2, 0.5), SVector(0.3, 0.0)) # drawn around the rear axle
@@ -24,7 +24,10 @@ cases(; shape = PERSON) = (
 	("feedback, straight", feedback(0.15, 0.12), [ArcSegment(0.0, 7.0)], still(SVector(4.0, 0.75), 0.05; shape)),
 	("feedback, S, walker", feedback(0.15, 0.12), s_curve(), walker(SVector(4.6, -1.9), SVector(0.0, 0.45); shape)),
 )
+"Reference: the integral over heading, side and time, with many points in each."
+const FULL = HeadingGrid(161; side = GaussPoints{12}())
 const RULES = (
+	"161 headings, 12 points per side" => FULL,
 	"81 headings" => HeadingGrid(81), "81 headings, upper bound on sides" => HeadingGrid(81; side = UpperBound()), "3 headings at the peak" => PeakHeading{3}(),
 	"1 heading at the peak" => PeakHeading{1}(), "flat faces" => FlatFaces(), "contact lines, 3 points" => ContactLines{3}(), "contact lines, 5 points" => ContactLines{5}(),
 	"bound over all headings" => HeadingBound(), "heading fixed" => FixedHeading(),
@@ -36,21 +39,26 @@ problem((name, error, arcs, obstacle)) =
 
 function run_case(case; runs = 200_000)
 	scene, path, first_error = problem(case)
-	sim = simulate(scene, path, first_error; runs)
+	t_sim = @elapsed sim = simulate(scene, path, first_error; runs)
 	count(rule) = pose_entry_count(rule, scene, path, first_error)
 	_, final = count(FixedHeading())
+	result = Dict{String, Any}("case" => case[1], "heading_deg" => rad2deg(sqrt(final.cov[3, 3])), "position_std" => sqrt(max(final.cov[1, 1], final.cov[2, 2])),
+		"entries" => sim.entries, "collision" => sim.collision, "start" => sim.start, "runs" => sim.runs, "simulation_s" => t_sim)
 	@printf("%s | heading error at the end %.0f deg | simulated: entries %.5f +- %.5f, collisions %.5f, start %.1e\n",
 		case[1], rad2deg(sqrt(final.cov[3, 3])), sim.entries, sqrt(sim.entries / sim.runs), sim.collision, sim.start)
 	for (k, rule) in RULES
 		x, _ = count(rule)
 		t = minimum(@elapsed(count(rule)) for _ in 1:3)
+		result[k] = Dict("count" => x, "ms" => 1e3t)
 		@printf("   %-36s %.5f  %.3f x simulated  %8.2f ms\n", k, x, x / sim.entries, 1e3t)
 	end
 	flush(stdout)
+	return result
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
 	runs = isempty(ARGS) ? 200_000 : parse(Int, ARGS[1])
 	chosen = length(ARGS) < 2 ? eachindex(cases()) : parse.(Int, split(ARGS[2], ","))
-	foreach(i -> run_case(cases()[i]; runs), chosen)
+	results = map(i -> run_case(cases()[i]; runs), chosen)
+	length(ARGS) < 3 || open(io -> JSON.print(io, results, 1), ARGS[3], "w")
 end
