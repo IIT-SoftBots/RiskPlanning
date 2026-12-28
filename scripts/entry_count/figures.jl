@@ -95,6 +95,8 @@ function scene_drawing(scene, times; horizon)
 	return join(out)
 end
 
+"A probability in per cent, with two digits."
+percent(x) = x >= 0.1 ? @sprintf("%.0f\\%%", 100x) : x >= 0.01 ? @sprintf("%.1f\\%%", 100x) : x >= 0.001 ? @sprintf("%.2f\\%%", 100x) : @sprintf("%.3f\\%%", 100x)
 const PLANS = ("rd" => "Rd", "mid" => "Mid", "count" => "Count", "rd_refined" => "RdFix", "mid_refined" => "MidFix", "ways" => "Ways")
 states(row, name) = [SVector{3, Float64}(x) for x in row[name]["path"]]
 function scene_data(io, D)
@@ -102,7 +104,7 @@ function scene_data(io, D)
 		write(io, macro_line("jsScene$n", scene_drawing(scene, times; horizon = min(9.0, row["count"]["T"]))))
 		for (name, short) in PLANS
 			path = states(row, name)
-			write(io, macro_line("js$short$n", line(path)))
+			write(io, macro_line("js$short$n", line(path)), macro_line("js$(short)Risk$n", percent(row[name]["N"]) * " / " * percent(row[name]["P"])))
 			for (k, t) in enumerate(times)
 				write(io, macro_line("js$short$(n)At$(letter(k))", at(position_at(path, t))[2:(end - 1)]))
 			end
