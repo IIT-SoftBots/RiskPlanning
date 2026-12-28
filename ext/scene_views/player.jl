@@ -10,15 +10,15 @@ struct Player{L, S}
 end
 
 "Picture at `time`. The layout below row 3 is free for buttons."
-function _player(scene, path, start...; graph = nothing, walls = (), seed = 1, dt = 0.02, ghosts = 40, runs = 10_000)
+function _player(scene, path, start...; graph = nothing, walls = (), room = nothing, seed = 1, dt = 0.02, ghosts = 40, runs = 10_000)
 	line = scene_timeline(scene, path, start...; dt)
 	run = Observable(simulate_run(scene, path, start...; dt, seed))
 	time, seed = Observable(line.times[1]), Ref(seed)
 	step = @lift clamp(searchsortedlast(line.times, $time + 1e-9), 1, length(line.times))
 	colors = obstacle_colors(line)
-	limits = _limits(scene, line)
+	limits = _limits(scene, line, room)
 	fig = Figure(size = (1000, round(Int, 900 * (limits[4] - limits[3]) / (limits[2] - limits[1])) + 450), figure_padding = (15, 30, 15, 15))
-	ax = _plane_axis(fig[1, 1], scene, line; title = _status(line, run, step, seed),
+	ax = _plane_axis(fig[1, 1], scene, line, room; title = _status(line, run, step, seed),
 		subtitle = "solid: this run.  dashed: the plan.  halo: body grown by 2 standard deviations")
 	graph === nothing || draw_graph!(ax, graph; alpha = 0.25)
 	draw_walls!(ax, _walls(walls))

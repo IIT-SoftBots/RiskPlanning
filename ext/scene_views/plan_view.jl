@@ -1,13 +1,13 @@
 # A plan among moving obstacles in one picture, on the plane or in space and time.
 
 plot_plan(scene::Scenes.Scene, solution::PlannerSolution; kw...) = plot_plan(scene, space_time_path(solution.path); graph = solution, kw...)
-function plot_plan(scene::Scenes.Scene, path, start...; graph = nothing, walls = (), view = :plane, snapshots = 5, runs = 10_000, fontsize = 15)
-	view in (:plane, :spacetime) || throw(ArgumentError("view is :plane or :spacetime, not :$view"))
+function plot_plan(scene::Scenes.Scene, path, start...; graph = nothing, walls = (), room = nothing, view = :plane, snapshots = 5, runs = 10_000, fontsize = 15)
+	views = (plane = _plane_view, spacetime = _space_time_view, uncertainty = _uncertainty_view)
+	haskey(views, view) || throw(ArgumentError("view is one of $(keys(views)), not :$view"))
 	line = scene_timeline(scene, path, start...)
 	title = "$(round(line.times[end] - line.times[1]; digits = 1)) s   |   expected entries $(_entries(line))   |   $(collisions_text(scene, path, start...; runs))"
 	return with_theme(theme_latexfonts(); fontsize) do
-		draw = view == :plane ? _plane_view : _space_time_view
-		draw(scene, line, graph, _walls(walls), snapshots, title)
+		views[view](scene, line, graph, _walls(walls), room, snapshots, title)
 	end
 end
 
@@ -19,11 +19,11 @@ function _colorbars!(fig, line, edges)
 	return nothing
 end
 
-function _plane_view(scene, line, graph, walls, snapshots, title)
-	limits = _limits(scene, line)
+function _plane_view(scene, line, graph, walls, room, snapshots, title)
+	limits = _limits(scene, line, room)
 	width = 950
 	fig = Figure(size = (width + 130, round(Int, width * (limits[4] - limits[3]) / (limits[2] - limits[1])) + 110))
-	ax = _plane_axis(fig[1, 1], scene, line; title, subtitle = "same colour, same time; bands and halos: body grown by 2 standard deviations")
+	ax = _plane_axis(fig[1, 1], scene, line, room; title, subtitle = "same colour, same time; bands and halos: body grown by 2 standard deviations")
 	edges = graph === nothing ? nothing : draw_graph!(ax, graph)
 	draw_walls!(ax, walls)
 	draw_furniture!(ax, scene)
@@ -71,11 +71,26 @@ function _band!(ax, o::Obstacle, times; colormap, colorrange)
 	end
 end
 
+# --- Uncertainty over the time ---
+
+function _uncertainty_view(scene, line, graph, walls, room, snapshots, title)
+	largest(Σ) = 100sqrt(max(eigmax(Symmetric(Matrix(Σ))), 0.0))
+	fig = Figure(size = (900, 420))
+	ax = Axis(fig[1, 1]; xlabel = "time [s]", ylabel = "largest std. dev.\nof the position [cm]", title, limits = (extrema(line.times), (0, nothing)),
+		rightspinevisible = false, topspinevisible = false, xgridvisible = false)
+	for (j, (o, color)) in enumerate(zip(scene.obstacles, obstacle_colors(line)))
+		lines!(ax, line.times, [largest(error_moments(o.error, t).ww) for t in line.times]; color, linewidth = 2, label = "obstacle $j", linestyle = color == FURNITURE ? :dot : :solid)
+	end
+	lines!(ax, line.times, [largest(last(position_law(line, i))) for i in eachindex(line.times)]; color = PATH_COLOR, linewidth = 3, label = "robot")
+	Legend(fig[1, 2], ax; framevisible = false)
+	return fig
+end
+
 # --- Space and time ---
 
-function _space_time_view(scene, line, graph, walls, snapshots, title)
+function _space_time_view(scene, line, graph, walls, room, snapshots, title)
 	fig = Figure(size = (1080, 820))
-	l = _limits(scene, line)
+	l = _limits(scene, line, room)
 	top = line.times[end]
 	ax = Axis3(fig[1, 1]; xlabel = "x [m]", ylabel = "y [m]", zlabel = "time [s]", title, limits = (l..., line.times[1], top),
 		aspect = (l[2] - l[1], l[4] - l[3], 0.8top), azimuth = -0.35π, elevation = 0.14π, protrusions = 60)

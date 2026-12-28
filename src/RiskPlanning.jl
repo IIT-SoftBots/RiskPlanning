@@ -61,7 +61,7 @@ export @maybe_timeit
 # Plotting & Reporting
 using .Plotting
 export plot_solution, plot_scenario!, calculate_figure_size
-export plot_plan, play_plan, record_plan
+export plot_plan, play_plan, record_plan, play_solution, record_solution
 using .ReportingUtils
 export summarize_solution, save_planning_result
 using .PlottingUtils

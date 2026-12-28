@@ -7,6 +7,12 @@ using Statistics
 using DrWatson
 using ..PlanningCore
 using ..Geometry
+using ..Dynamics
+using ..SceneProblems
+using ..SceneProblems: plan_arguments, travel_time, search_problem
+using ..SpaceTimePlanner: expected_parents, SpaceTimeGraph
+using ..MonteCarlo: simulate
+using ..PoseEntryCount
 using JLD2
 
 
@@ -106,6 +112,37 @@ function summarize_solution(sol::PlannerSolution, prob::PlanningProblem, planner
         alignment = :l,
     )
 end
+
+"""
+	summarize_solution(solution::SceneSolution, problem, planner; runs = 10_000)
+
+The plan in numbers, with the collisions in `runs` simulated runs, and the settings that led to it.
+"""
+function summarize_solution(sol::SceneSolution, prob::SceneProblem, planner::AbstractPlanner; runs = 10_000)
+	rows = ["Status" => string(sol.status)]
+	if is_successful(sol)
+		arguments = plan_arguments(prob, sol.path)
+		push!(rows, "Travel time" => @sprintf("%.2f s", travel_time(sol.path)), "Expected entries" => @sprintf("%.3g %%", 100sol.entries))
+		append!(rows, _bound_rows(prob, sol.path))
+		if runs > 0
+			sim = simulate(prob.scene, arguments...; runs)
+			push!(rows, "Simulated collisions" => @sprintf("%d of %d runs, %.3g %%", round(Int, sim.collision * sim.runs), sim.runs, 100sim.collision))
+		end
+		push!(rows, "Value of the objective" => @sprintf("%.4g", sol.value))
+	end
+	push!(rows, "Search" => @sprintf("%.2f s", sol.planning_time), "Refinement" => @sprintf("%.2f s", sol.refinement_time), "Objective" => string(prob.objective))
+	planner isa SpaceTimeGraph && push!(rows, "Possible parents per state" => @sprintf("about %.0f", expected_parents(planner, search_problem(prob, something(planner.reach, 2.0)))))
+	append!(rows, ["  $key" => string(value) for (key, value) in pairs(struct2ntuple(planner))])
+	println("Solution of $(nameof(typeof(planner)))")
+	pretty_table([first.(rows) last.(rows)]; column_labels = ["Metric", "Value"], alignment = :l)
+end
+_bound_rows(prob, path) = Pair{String, String}[]
+function _bound_rows(prob, path::ArcPath)
+	rule = HeadingBound()
+	bound = start_bound(rule, prob.scene, path, prob.first_error) + first(pose_entry_count(rule, prob.scene, path, prob.first_error))
+	return ["Bound over all headings" => @sprintf("%.3g %%", 100bound)]
+end
+struct2ntuple(x) = NamedTuple{fieldnames(typeof(x))}(ntuple(i -> getfield(x, i), fieldcount(typeof(x))))
 
 """
     _prepare_save_params(planner) -> Dict

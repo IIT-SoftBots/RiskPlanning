@@ -12,6 +12,8 @@ using RiskPlanning.ErrorModels
 using RiskPlanning.Scenes: Scenes, Obstacle, nominal_position # Makie has a Scene too
 using RiskPlanning.MonteCarlo
 using RiskPlanning.SceneTimelines
+using RiskPlanning.SceneProblems
+using RiskPlanning.SceneProblems: plan_arguments
 using Random: Xoshiro
 using Statistics: quantile
 using Makie
@@ -22,7 +24,7 @@ using Colors
 using GeometryBasics
 using RiskPlanning.Geometry: dimension
 
-import RiskPlanning.Plotting: plot_solution, plot_scenario!, calculate_figure_size, plot_plan, play_plan, record_plan
+import RiskPlanning.Plotting: plot_solution, plot_scenario!, calculate_figure_size, plot_plan, play_plan, record_plan, play_solution, record_solution
 
 _get_colormap_for_cost(::CostFunctional) = :turbo
 _get_colormap_for_cost(::Union{RDProb,RDRisk,RDProbHybrid}) = :dense
@@ -367,5 +369,6 @@ end
 include("scene_views/drawing.jl")
 include("scene_views/plan_view.jl")
 include("scene_views/player.jl")
+include("scene_views/solutions.jl")
 
 end

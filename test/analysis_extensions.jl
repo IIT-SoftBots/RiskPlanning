@@ -39,7 +39,7 @@ using CairoMakie
 		for (error, plan) in ((TrackingLoop(Kp = 4.0, Kd = 4.0, position_std = 0.2), (TimedPath([0.0, 5.0], [SVector(0.0, 0.0), SVector(6.0, 0.0)]),)),
 			(bicycle, (ArcPath(SVector(0.0, 0.0, 0.0), 1.2, [ArcSegment(0.1, 6.0)]), initial_moments(bicycle; position_std = 0.05, heading_std = 0.03))))
 			scene = RiskPlanning.Scene(Robot(box_polygon(1.2, 0.5), error), (walker, box))
-			for view in (:plane, :spacetime)
+			for view in (:plane, :spacetime, :uncertainty)
 				@test plot_plan(scene, plan...; view) isa Figure
 			end
 			@test filesize(record_plan(joinpath(directory, "plan.mp4"), scene, plan...; framerate = 4, speed = 4)) > 0

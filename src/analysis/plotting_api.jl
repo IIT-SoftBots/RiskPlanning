@@ -3,13 +3,32 @@ module Plotting
 using ..PlanningCore: PlanningProblem
 
 export plot_solution, plot_scenario!, calculate_figure_size
-export plot_plan, play_plan, record_plan
+export plot_plan, play_plan, record_plan, play_solution, record_solution
 
-"Plot a planning solution. Load a Makie backend to enable plotting."
+"""
+	plot_solution(problem, solution; ...)
+
+Plot a planning solution. Load a Makie backend to enable plotting. For a `SceneProblem` the keywords are those of
+`plot_plan`: `view = :plane`, `:spacetime` or `:uncertainty`, `show_graph = true`, `snapshots = 5`, `runs = 10_000`.
+"""
 function plot_solution end
 
 "Draw a planning scenario on a Makie axis."
 function plot_scenario! end
+
+"""
+	play_solution(problem::SceneProblem, solution; seed = 1, speed = 1.0, show_graph = false, ...)
+
+Window that plays simulated runs of the solution; see `play_plan`. Needs GLMakie.
+"""
+function play_solution end
+
+"""
+	record_solution(file, problem::SceneProblem, solution; framerate = 30, speed = 1.0, ...) -> file
+
+The player as an `.mp4` or `.gif`; see `record_plan`.
+"""
+function record_solution end
 
 """
 	plot_plan(scene, path[, start]; graph = nothing, walls = (), view = :plane, snapshots = 5, runs = 10_000) -> Figure
@@ -17,10 +36,12 @@ function plot_scenario! end
 
 A plan among obstacles that move, in one picture. Colour is time: the path, the bodies and the bands of the moving obstacles
 have the same colour where they are at the same moment. A band or a halo is the body grown by two standard deviations of its
-position. `view = :spacetime` draws the time as a third axis.
+position. `view = :spacetime` draws the time as a third axis, and
+`view = :uncertainty` the largest standard deviation of the position of each body over the time.
 
 - `graph`: a `PlannerSolution`, whose tree is drawn with its cost to come, or pairs `(path, cost)` of candidates.
 - `walls`: balls and boxes of a collision checker, drawn in black like the obstacles without error.
+- `room`: box that holds everything, drawn as a frame.
 - `start`: for an `ArcPath`, the `PoseMoments` of the first error.
 - `runs`: the title says how many of so many simulated runs collide. `0` leaves the simulation out.
 """

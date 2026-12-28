@@ -96,8 +96,9 @@ function draw_graph!(ax, graph; alpha = 0.7)
 	return linesegments!(ax, pairs; color = costs[order], colormap = COST_COLORS, alpha, colorrange = (minimum(costs), top), highclip = (colorant"#D5DBE0", alpha), linewidth = 0.8, transparency = ax isa Axis3)
 end
 
-"Limits of a picture that holds the plan and the obstacles near it."
-function _limits(scene, line, margin = 1.2)
+"Limits of a picture that holds the room, or the plan and the obstacles near it."
+function _limits(scene, line, room; margin = 1.2)
+	room === nothing || return (room.lo[1] - 0.2, room.hi[1] + 0.2, room.lo[2] - 0.2, room.hi[2] + 0.2)
 	points = [SVector(x[1], x[2]) for x in line.nominal]
 	for o in scene.obstacles
 		_moves(o) || push!(points, nominal_position(o.motion, 0.0))
@@ -106,8 +107,12 @@ function _limits(scene, line, margin = 1.2)
 	middle, half = (lo + hi) / 2, max.((hi - lo) / 2, SVector(0.0, 2.8))
 	return (middle[1] - half[1], middle[1] + half[1], middle[2] - half[2], middle[2] + half[2])
 end
-_plane_axis(position, scene, line; kw...) = Axis(position; xlabel = "x [m]", ylabel = "y [m]", aspect = DataAspect(), limits = _limits(scene, line),
-	xgridvisible = false, ygridvisible = false, rightspinevisible = false, topspinevisible = false, kw...)
+function _plane_axis(position, scene, line, room; kw...)
+	ax = Axis(position; xlabel = "x [m]", ylabel = "y [m]", aspect = DataAspect(), limits = _limits(scene, line, room),
+		xgridvisible = false, ygridvisible = false, rightspinevisible = false, topspinevisible = false, kw...)
+	room === nothing || lines!(ax, room; color = INK, linewidth = 2.5)
+	return ax
+end
 
 draw_walls!(ax::Axis, walls) = foreach(w -> poly!(ax, outlines(w, SVector(0.0, 0.0, 0.0)); color = INK), walls)
 "Obstacles that stand still: black if their place is certain, else grey with a halo."
