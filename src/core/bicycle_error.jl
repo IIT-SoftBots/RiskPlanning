@@ -38,6 +38,29 @@ function drift_matrix(e::BicycleError{T}, v, κ) where {T}
 	)
 end
 
+"""
+	mean_drift(error, v, κ, P)
+
+How fast noise moves the mean of the error state, to second order, if its covariance is `P`. With `ξ = (ρ, θ)` and the
+errors `ν = (δv, 0, δω)` of speed and turn rate, the exact equation is `ξ̇ = -[ū, ξ] + ν + [ξ, ν] / 2 + ...`, and
+
+- the turn rate is not linear: `δω ≈ κ δv + g δφ + (1 + κ²L²) (δv δφ + v κ L δφ²) / L`. Noise makes the vehicle turn more;
+- poses compose by rotation: the term `[ξ, ν] / 2`;
+- the feedback measures the position `ρ + θ J ρ / 2`, not `ρ`.
+"""
+function mean_drift(e::BicycleError{T}, v, κ, P) where {T}
+	L = e.dynamics.wheelbase
+	c, m = turn_rates(e.dynamics, v, κ), 1 / e.memory
+	turn(i) = c[1] * P[4, i] + c[2] * P[5, i] # covariance of the turn rate with a component of the state
+	return SVector{5, T}(
+		turn(2) / 2,
+		(P[3, 4] - turn(1)) / 2,
+		(1 + (κ * L)^2) * (v * κ * P[5, 5] + P[4, 5] / L),
+		e.along * m * P[3, 2] / 2,
+		-e.lateral * m * P[3, 1] / 2,
+	)
+end
+
 "Mean and covariance of the error state `(ρ₁, ρ₂, θ, δv, δφ)`."
 struct PoseMoments{T}
 	mean::SVector{5, T}
@@ -50,14 +73,15 @@ initial_moments(e::BicycleError; position_std, heading_std) =
 """
 	propagate_moments(error, moments, v, κ, dt)
 
-Moments after `dt` at nominal speed `v` and curvature `κ`, for the linear dynamics of the exponential coordinates. Terms
-of second order (drift of the mean, skew) were tried and did not make the entry count more accurate.
+Moments after `dt` at nominal speed `v` and curvature `κ`. The covariance follows the linear dynamics of the exponential
+coordinates, the mean also the drift of second order (`mean_drift`). Not included: the skew, which is of the same order as
+the drift, and corrections of the covariance, which are smaller.
 """
 function propagate_moments(e::BicycleError, s::PoseMoments{T}, v, κ, dt; step = 0.05) where {T}
 	dt <= 0 && return s
 	A = drift_matrix(e, v, κ)
 	Q = SMatrix{5, 5, T, 25}(Diagonal(SVector(0, 0, 0, 2e.speed_std^2 / e.memory, 2e.steer_std^2 / e.memory)))
-	rate(m, P) = (A * m, A * P + P * A' + Q)
+	rate(m, P) = (A * m + mean_drift(e, v, κ, P), A * P + P * A' + Q)
 	n = ceil(Int, dt / step)
 	h = dt / n
 	m, P = s.mean, s.cov

@@ -13,7 +13,7 @@ using StaticArrays
 export AbstractErrorModel, NoError, FrozenError, RedrawnError, SettledError, TrackingLoop, ConstantVelocity
 export ErrorMoments, error_moments, position_variance, velocity_variance
 export draw, transition, advance, displace, is_static, is_redrawn
-export BicycleError, PoseMoments, initial_moments, propagate_moments, turn_rates
+export BicycleError, PoseMoments, initial_moments, propagate_moments, turn_rates, mean_drift
 
 """
 Supertype of the laws of an error over time. A distribution context (`GaussianContext`, `CauchyContext`) is the law of a

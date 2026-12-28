@@ -35,6 +35,28 @@ using Statistics
 		@test (propagate(bike, x, u, h) - x) / h ≈ SVector(1.3cos(0.7), 1.3sin(0.7), 1.3tan(0.4) / 0.7) atol = 1e-5
 	end
 
+	@testset "noise moves the mean of the pose error towards the inside of a turn" begin
+		tracked = BicycleError(bike; speed_std = 0.15, steer_std = 0.12, along = 0.8, lateral = 0.6, heading = 1.2)
+		first_error = initial_moments(tracked; position_std = 0.05, heading_std = 0.03)
+		MC, κ, h = RiskPlanning.MonteCarlo, 0.489, 0.01
+		grid, nominal = MC._sample(ArcPath(start, 1.0, [ArcSegment(κ, 4.0)]), h)
+		step, factor = RiskPlanning.ErrorModels.transition(tracked, h), cholesky(Symmetric(first_error.cov)).L
+		rng = Xoshiro(3)
+		ends = map(1:40_000) do _
+			ξ = factor * randn(rng, SVector{5, Float64})
+			x, δ = pose_compose(start, ξ[SVector(1, 2, 3)]), ξ[SVector(4, 5)]
+			for i in 1:(length(grid) - 1)
+				x, δ = MC._drive(rng, tracked, x, δ, nominal[i], nominal[i + 1][1], 1.0, step)
+			end
+			pose_difference(nominal[end][1], x)
+		end
+		predicted = propagate_moments(tracked, first_error, 1.0, κ, 4.0)
+		@test predicted.mean[2] > 0.01
+		@test all(abs.(mean(ends) - predicted.mean[SVector(1, 2, 3)]) .< 0.002)
+		straight = propagate_moments(tracked, first_error, 1.0, 0.0, 4.0)
+		@test abs(straight.mean[2]) < 1e-9 # by symmetry
+	end
+
 	@testset "biarcs" begin
 		rng = Xoshiro(2)
 		pose() = SVector(4rand(rng), 4rand(rng), 2π * rand(rng))

@@ -49,7 +49,8 @@ function RelativePose(c::Encounter)
 	K = Cvx / Σ
 	cond = Cvv - K * Cvx'
 	drift = rotation(c.pose[3])' * c.velocity - SVector(c.v, 0.0)
-	return RelativePose(μ[i], inv(SMatrix{3, 3}(cholesky(Symmetric(Σ)).L)), Σ, A * μ, K, (cond + cond') / 2, β -> drift - ω * (J2 * β))
+	mean_velocity = A * μ + mean_drift(c.error, c.v, c.κ, P)[i]
+	return RelativePose(μ[i], inv(SMatrix{3, 3}(cholesky(Symmetric(Σ)).L)), Σ, mean_velocity, K, (cond + cond') / 2, β -> drift - ω * (J2 * β))
 end
 
 function pose_entry_rate(r::HeadingBound, c::Encounter, robot::SimpleConvexSet, shape::SimpleConvexSet)
