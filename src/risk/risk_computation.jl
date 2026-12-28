@@ -339,8 +339,10 @@ end
 
 
 
-_cross_section(radius::T, ::Val{2}) where T = radius          # 2D: width
-_cross_section(radius::T, ::Val{3}) where T = T(π) * radius^2 # 3D: area
+# The risk density is twice the integral of the density along the path, so that it needs half the cross-section:
+# half of the width 2r in the plane, half of the area πr² in space.
+_cross_section(radius::T, ::Val{2}) where T = radius
+_cross_section(radius::T, ::Val{3}) where T = T(π) * radius^2 / 2
 
 function (cost::RDProb{N_OBS, N, T, C})(x0::S, xf::S) where {N_OBS, N, T, S <: SVector{N,T}, C}
     total_risk = zero(T)
