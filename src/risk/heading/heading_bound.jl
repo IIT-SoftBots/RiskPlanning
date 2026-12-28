@@ -53,27 +53,30 @@ function RelativePose(c::Encounter)
 	return RelativePose(μ[i], inv(SMatrix{3, 3}(cholesky(Symmetric(Σ)).L)), Σ, mean_velocity, K, (cond + cond') / 2, β -> drift - ω * (J2 * β))
 end
 
-function pose_entry_rate(r::HeadingBound, c::Encounter, robot::SimpleConvexSet, shape::SimpleConvexSet)
+function _prepare(r::HeadingBound, robot::SimpleConvexSet, shape::SimpleConvexSet)
 	A, B = _split_radius(robot, shape)
 	enlarged = RoundedPolygon(A.core, A.radius + _LARGEST_ERROR * r.Δθ^2 * abs(_half_cotangent(_LARGEST_HEADING)[3]) / 8)
-	return _enclosed_rate(r, c, outer_polygon(enlarged; corner_sides = A.radius > 0 ? 3 : 0), B)
+	polygon = outer_polygon(enlarged; corner_sides = A.radius > 0 ? 3 : 0)
+	return (; polygon, a = _features(polygon, 0.0), obstacle = B, b = _features(B, 0.0))
 end
+_prepared_rate(r::HeadingBound, c, g::NamedTuple) = _enclosed_rate(r, c, g.polygon, g.obstacle, g.a, g.b)
+pose_entry_rate(r::HeadingBound, c::Encounter, robot::SimpleConvexSet, shape::SimpleConvexSet) =
+	_prepared_rate(r, c, _prepare(r, robot, shape))
 "Entries into the body that encloses the collision set of two polygons."
-function _enclosed_rate(r::HeadingBound, c::Encounter, robot::ConvexPolygon{M}, shape::ConvexPolygon{N}) where {M, N}
+function _enclosed_rate(r::HeadingBound, c::Encounter, robot::ConvexPolygon{M}, shape::ConvexPolygon{N}, a, b) where {M, N}
 	law = RelativePose(c)
 	Θ = _largest_heading(r, c)
 	total = _heading_escape(law, Θ)
-	turned = RoundedPolygon(robot, 0.0)
-	obstacle_sides = N > 1 ? ntuple(j -> _obstacle_edge(c, turned, shape, j), Val(N)) : ()
-	cones = ntuple(j -> corner_cone(shape, j), Val(N))
+	R = rotation(c.pose[3])'
+	obstacle_sides = map(side -> _seen_side(R, c.offset, side), b.sides)
+	vertices = map(v -> R * (c.offset + v), shape.vertices)
 	for i in 1:M
-		side = _robot_edge(c, turned, i)
-		cone = corner_cone(robot, i)
+		side = a.sides[i]
 		for j in 1:N
-			point = _robot_side(side, _seen(c, shape.vertices[j]), cones[j])
+			point = _robot_side(side, vertices[j], _meets(b.cones[j], side.angle + π + c.pose[3]))
 			total += _face_bound(r, law, point, side.length, Θ, _spin(c))
 			if N > 1
-				other = _obstacle_side(obstacle_sides[j], robot.vertices[i], cone)
+				other = _obstacle_side(obstacle_sides[j], robot.vertices[i], _against(a.cones[i], obstacle_sides[j].angle))
 				total += _face_bound(r, law, other, obstacle_sides[j].length, Θ, _spin(c))
 			end
 		end

@@ -109,11 +109,31 @@ end
 
 "One Gaussian for the position, and the robot at its nominal heading."
 struct FixedHeading <: AbstractHeadingRule end
-function pose_entry_rate(::FixedHeading, c::Encounter, robot::ConvexPolygon, shape::ConvexPolygon)
+function _prepare(::FixedHeading, robot::ConvexPolygon{M}, shape::ConvexPolygon{N}) where {M, N}
+	points = sizehint!(Vector{eltype(robot.vertices)}(), M * N)
+	return (; robot, shape, points, hull = sizehint!(empty(points), M + N + 1))
+end
+
+pose_entry_rate(r::FixedHeading, c::Encounter, robot::ConvexPolygon, shape::ConvexPolygon) =
+	_prepared_rate(r, c, _prepare(r, robot, shape))
+
+function _prepared_rate(::FixedHeading, c, g::NamedTuple)
+	(; robot, shape, points, hull) = g
 	P, R̄ = c.moments.cov, rotation(c.pose[3])
 	pos = R̄ * SMatrix{2, 5, Float64, 10}(1, 0, 0, 1, 0, 0, 0, 0, 0, 0)
 	vel = R̄ * SMatrix{2, 5, Float64, 10}(0, 0, 0, 0, 0, c.v, 1, 0, 0, 0)
 	J = JointCovariance(pos * P * pos' + c.ww * _I2, vel * P * pos' + c.wv * _I2, vel * P * vel' + c.vv * _I2)
-	S = minkowski_difference(ConvexPolygon(map(v -> R̄ * v, robot.vertices)), shape)
-	return entry_rate(GaussPoints{12}(), J, Boundary(S), -c.offset, c.v * SVector(cos(c.pose[3]), sin(c.pose[3])) - c.velocity)
+	turned = ConvexPolygon(map(v -> R̄ * v, robot.vertices))
+	dg = c.v * R̄[:, 1] - c.velocity
+	rule = GaussPoints{12}()
+	if length(robot.vertices) == 1 || length(shape.vertices) == 1
+		return entry_rate(rule, J, Boundary(minkowski_difference(turned, shape)), -c.offset, dg)
+	end
+	Geometry._difference_hull!(hull, points, turned, shape)
+	total = 0.0
+	for i in eachindex(hull)
+		next = i == length(hull) ? 1 : i + 1
+		total += side_flux(rule, J, -c.offset, dg, hull[i], hull[next])
+	end
+	return total
 end

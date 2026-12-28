@@ -16,12 +16,13 @@ letter(k) = string('A' + k - 1)
 function driven(rng, scene, path, moments; dt = 0.01, skip = 20)
 	MC, e = RiskPlanning.MonteCarlo, scene.robot.error
 	grid, nominal = MC._sample(path, dt)
+	controls = MC._controls(e, nominal)
 	step = RiskPlanning.ErrorModels.transition(e, grid[2])
 	ξ = cholesky(Symmetric(moments.cov)).L * randn(rng, SVector{5})
 	x, δ = pose_compose(nominal[1][1], SVector(ξ[1], ξ[2], ξ[3])), SVector(ξ[4], ξ[5])
 	out = [x]
 	for i in 1:(length(nominal) - 1)
-		x, δ = MC._drive(rng, e, x, δ, nominal[i], nominal[i + 1][1], path.speed, step)
+		x, δ = MC._drive(rng, e, x, δ, controls[i], path.speed, step)
 		(i % skip == 0 || i == length(nominal) - 1) && push!(out, x)
 	end
 	return out

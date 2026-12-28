@@ -50,4 +50,6 @@ function benchmark_case(i)
 end
 
 println(VERSION, " ", Sys.CPU_NAME, " ", Threads.nthreads())
-foreach(benchmark_case, 1:7)
+if abspath(PROGRAM_FILE) == @__FILE__
+	foreach(benchmark_case, 1:7)
+end

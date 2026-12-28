@@ -2,7 +2,29 @@
 
 The highest measured payoff was in heading verification and fixed-heading evaluation. For search with `ContactLines()`, the next experiments should target the number of contact integrals evaluated and the cost of each Newton search. Moment propagation is a smaller part of the measured path cost.
 
-## Reproducing the measurements
+## Follow-up against f34aeac
+
+Run `julia --project=. -t4 scripts/benchmarks/bicycle_kernels.jl` for the additional experiments. In VS Code, run the cells in [test_bicycle.jl](scripts/test_bicycle.jl) for a two-row graph of biarc alternatives, synchronized footprints, dashed 2σ position contours and a plot of marginal uncertainty. The robot contours use a first-order rear-axle projection. Use `:drawn`, `:random` or `:paper` to choose a layout. The 100 paper layouts contain obstacle descriptions and historical scores. The bicycle routes, predictions and scores are computed at runtime.
+
+Single-threaded ContactLines timings below use the same seven cases as the original benchmark. Every path allocated zero bytes. Counts of straight feature pairs include both contact directions.
+
+| Case | Before → after (ms) | Nodes skipped | Pairs after distance → angular sweep → exact clipping |
+|---|---:|---:|---:|
+| 1 | 3.12 → 2.92 | 21/84 | 4032 → 2800 → 2044 |
+| 2 | 2.46 → 2.20 | 20/84 | 4096 → 2432 → 1664 |
+| 3 | 3.16 → 2.82 | 6/84 | 4992 → 3328 → 2392 |
+| 4 | 3.31 → 3.05 | 21/72 | 3264 → 2064 → 1452 |
+| 5 | 5.29 → 5.13 | 24/96 | 4608 → 4384 → 3712 |
+| 6 | 1.28 → 1.05 | 29/84 | 3520 → 1760 → 1100 |
+| 7 | 2.70 → 2.43 | 23/72 | 3136 → 1928 → 1340 |
+| 16 walkers | 20.60 → 10.59 | 922/1152 | 14720 → 8968 → 6208 |
+
+- ContactLines skips encounters beyond a twelve-sigma position envelope. This approximate search cutoff is independent of HeadingBound. Across 1,250 seeded comparisons with polygons, disks and capsules, the largest absolute rate difference was 1.67e-15. No positive reference rate became zero. A separate arc sweep added 52 KB per path with inconsistent timing gains.
+- Cached geometry and reusable hull buffers reduced case 6 allocations from 129,024 to 8,832 bytes for HeadingBound and from 440,016 to 77,456 for FixedHeading. Bound timing varied around 14 ms. FixedHeading fell from 0.55 to 0.38 ms.
+- The new `pose_entry_counts` batch API shares prepared geometry. Scoring 24 mixed-scene paths took 79.0 ms serially and 22.6 ms on four threads, with identical outputs. Batch allocations rose from 6 to 43 KB.
+- For 4,096 Float64 inputs, four-lane SLEEFPirates reduced Gaussian density time from 14.8 to 6.0 μs, positive-part time from 44.8 to 38.9 μs and half-cotangent value time from 60.4 to 21.1 μs. Maximum relative error on the grids was 6.1e-15. Packing heading intervals lost to cyclic lookup (27.9 versus 19.2 μs per 1,024 angles). The explicit SIMD variants live in the benchmark. The evaluator uses cyclic filtering and scalar Gaussian tails.
+
+## Reproducing the original measurements
 
 From the repository root, run
 

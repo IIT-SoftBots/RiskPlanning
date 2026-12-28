@@ -16,10 +16,11 @@ using ..EntryCount
 using ..EntryCount: _side_integral, _window
 using ..GaussianIntegrals: _phi, _psi, _log_psi, _mass, _exp_mass, _truncated_mean, _nodes
 using LinearAlgebra
+using OhMyThreads: tmap
 using StaticArrays
 
 export AbstractHeadingRule, HeadingGrid, PeakHeading, FlatFaces, FixedHeading, ContactLines, HeadingBound
-export pose_entry_rate, pose_entry_count, start_bound
+export pose_entry_rate, pose_entry_count, pose_entry_counts, start_bound
 
 const J2 = SMatrix{2, 2, Float64, 4}(0, 1, -1, 0)
 const _I2 = SMatrix{2, 2, Float64, 4}(1, 0, 0, 1)

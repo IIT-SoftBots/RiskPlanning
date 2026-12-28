@@ -132,20 +132,28 @@ end
 # --- Collision sets ---
 
 "Convex hull (counterclockwise, no collinear points) by the monotone chain."
-function _convex_hull(points::Vector{SVector{2, T}}) where {T}
-	p = sort(points; by = x -> (x[1], x[2]))
-	chain(q) = begin
-		h = SVector{2, T}[]
-		for x in q
-			while length(h) >= 2 && cross2(h[end] - h[end - 1], x - h[end]) <= 1e-12
-				pop!(h)
+function _convex_hull!(hull, points)
+	sort!(points; by = x -> (x[1], x[2]), alg = QuickSort)
+	empty!(hull)
+	for order in (points, Iterators.reverse(points))
+		first = length(hull) + 1
+		for x in order
+			while length(hull) > first && cross2(hull[end] - hull[end - 1], x - hull[end]) <= 1e-12
+				pop!(hull)
 			end
-			push!(h, x)
+			push!(hull, x)
 		end
-		h
+		pop!(hull) # the other chain starts here
 	end
-	lower, upper = chain(p), chain(Iterators.reverse(p))
-	return vcat(lower[1:(end - 1)], upper[1:(end - 1)])
+	return hull
+end
+
+function _difference_hull!(hull, points, A, B)
+	empty!(points)
+	for a in A.vertices, b in B.vertices
+		push!(points, a - b)
+	end
+	return _convex_hull!(hull, points)
 end
 
 """
@@ -156,7 +164,8 @@ Collision set `{a - b}` of a robot that does not turn: they touch when the obsta
 function minkowski_difference(A::ConvexPolygon{M}, B::ConvexPolygon{N}) where {M, N}
 	M == 1 && return ConvexPolygon(map(b -> A.vertices[1] - b, B.vertices))
 	N == 1 && return translate(A, -B.vertices[1])
-	return ConvexPolygon(_convex_hull([a - b for a in A.vertices for b in B.vertices]))
+	points = sizehint!(Vector{eltype(A.vertices)}(), M * N)
+	return ConvexPolygon(_difference_hull!(empty(points), points, A, B))
 end
 minkowski_difference(A::RoundedPolygon, B::RoundedPolygon) = RoundedPolygon(minkowski_difference(A.core, B.core), A.radius + B.radius)
 minkowski_difference(A::SimpleConvexSet, B::SimpleConvexSet) = minkowski_difference(rounded(A), rounded(B))

@@ -111,6 +111,50 @@ using Statistics
 	end
 
 	full = count(HeadingGrid(81), error, 0.03)
+	@testset "prepared bicycle contacts and shared path batches" begin
+		pc = RiskPlanning.PoseEntryCount
+		rule = ContactLines()
+		m = initial_moments(error; position_std = 0.05, heading_std = 0.03)
+		walker = Obstacle(person, LinearMotion(SVector(4.0, -2.0), SVector(0.0, 0.4)), ConstantVelocity(position_std = 0.1))
+		side = still(SVector(2.0, 0.8); shape = box_polygon(0.4, 0.3))
+		scene = Scene(Robot(body, error), (walker, side))
+		paths = [path, ArcPath(start, 1.2, [ArcSegment(0.2, 4.0)])]
+		expected = [pose_entry_count(rule, scene, p, m; t0 = 0.5) for p in paths]
+		@test all(pose_entry_counts(rule, scene, paths, m; t0 = 0.5, threaded) == expected for threaded in (false, true))
+		far = pc.Encounter(error, start, 1.0, 0.0, m, walker, 0.0)
+		g = pc._prepare(rule, body, person)
+		@test pc._distant(far, g.reach)
+		@test pc._contact_rate(rule, far, g) == pose_entry_rate(rule, far, body, person) == 0.0
+		# A complete revolution must preserve the same feasible contacts.
+		poses = (SVector(4.0, 0.1, angle) for angle in (-π, -π / 4, 0.0, π / 4, π))
+		function rate_at(pose)
+			c = pc.Encounter(error, pose, 1.0, 0.0, m, walker, 4.0)
+			return pose_entry_rate(rule, c, body, person)
+		end
+		@test all(isapprox(rate_at(p), rate_at(p + SVector(0, 0, 2π)); atol = 1e-12) for p in poses)
+		function covers_contacts(angle, width, i)
+			window = (-width, width)
+			cone = g.a.cones[i]
+			corners = pc._candidate_corners(g.starts, g.b.cones[1][1], cone, angle, window)
+			active = mod1.(corners, length(g.b.cones))
+			return all(eachindex(g.b.cones)) do j
+				j in active && return true
+				robot_range = pc._meets(g.b.cones[j], g.a.sides[i].angle + π + angle)
+				obstacle_range = pc._against(cone, g.b.sides[j].angle + π - angle)
+				return all((robot_range, obstacle_range)) do bounds
+					lo, hi = pc._common(bounds, window)
+					hi <= lo
+				end
+			end
+		end
+		@test all(covers_contacts(k * π / 16, w, i) for k in -48:48, w in (0.01, π / 4, 2.9), i in 1:4)
+		# A strongly correlated, positive definite covariance still has a finite density.
+		C = @SMatrix [1.0 0.99999999; 0.99999999 1.0]
+		W, determinant = pc._precision((; Cρ = C, ww = 0.0), 1.0, 0.0)
+		@test W * C ≈ I atol = 1e-7
+		@test determinant ≈ inv(det(C)) rtol = 1e-7
+	end
+
 	@testset "rules against the full integral" begin
 		@test count(HeadingGrid(81; side = UpperBound()), error, 0.03) >= full
 		@test all(isapprox(count(r, error, 0.03), full; rtol = 0.1) for r in (PeakHeading{1}(), PeakHeading{3}(), FlatFaces()))

@@ -7,14 +7,41 @@ Expected entries along an `ArcPath`, driven at constant speed by a robot with a 
 the path are returned, so that the next edge can start from them.
 """
 function pose_entry_count(rule::AbstractHeadingRule, scene::Scene, path::ArcPath, moments::PoseMoments; t0 = 0.0, nodes::Val = Val(6), step = 0.5)
-	robot = scene.robot
-	return _walk(robot.error, path, moments, nodes, step) do pose, κ, here, t
-		sum(scene.obstacles) do o
-			c = Encounter(robot.error, pose, path.speed, κ, here, o, t0 + t)
-			o.severity * _shape_rate(rule, c, robot.shape, o.shape)
+	targets = _targets(rule, scene)
+	return _count_targets(rule, scene.robot.error, targets, path, moments, nodes, step, t0)
+end
+
+function _targets(rule, scene)
+	return map(scene.obstacles) do o
+		(o, _prepare(rule, scene.robot.shape, o.shape))
+	end
+end
+
+"""
+	pose_entry_counts(rule::ContactLines, scene, paths, moments; threaded = true, t0 = 0.0, nodes = Val(6), step = 0.5)
+
+Score independent bicycle paths from a common time and initial belief. Share immutable
+contact geometry and return (count, final moments) pairs in input order.
+"""
+function pose_entry_counts(rule::ContactLines, scene::Scene, paths::AbstractVector{<:ArcPath}, moments::PoseMoments;
+	threaded = true, t0 = 0.0, nodes::Val = Val(6), step = 0.5)
+	targets = _targets(rule, scene)
+	score(path) = _count_targets(rule, scene.robot.error, targets, path, moments, nodes, step, t0)
+	return threaded && Threads.nthreads() > 1 && length(paths) > 1 ? tmap(score, paths) : map(score, paths)
+end
+
+# Keep the size of a polygon built at runtime concrete throughout the time walk.
+function _count_targets(rule, error, targets, path, moments, nodes, step, t0)
+	return _walk(error, path, moments, nodes, step) do pose, κ, here, t
+		sum(targets) do (o, geometry)
+			c = Encounter(error, pose, path.speed, κ, here, o, t0 + t)
+			o.severity * _prepared_rate(rule, c, geometry)
 		end
 	end
 end
+
+_prepare(rule, robot, shape) = (robot, shape)
+_prepared_rate(rule, c, geometry) = _shape_rate(rule, c, geometry...)
 
 "Integral of `f(pose, curvature, moments, time)` over the time along the path, and the moments at its end."
 function _walk(f, error::BicycleError, path::ArcPath, moments, ::Val{K}, step) where {K}
