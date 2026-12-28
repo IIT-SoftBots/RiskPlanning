@@ -18,7 +18,7 @@ export ConvexPolygon, box_polygon, regular_polygon, minkowski_difference, transl
 export AbstractErrorModel, FrozenError, SettledError, PredictionError, TrackingLoop, ConstantVelocity, position_variance, velocity_variance, JointCovariance, joint_covariance
 export MovingObstacle, collision_mass
 export AbstractSideRule, OnePoint, OnePointTilted, UpperBound, LowerBound, LogQuadratic, GaussPoints
-export EntryCountCost, side_flux, entry_rate, entry_count, SpaceTimeSteering, BoundedSpeed, FirstOrder
+export EntryCountCost, side_flux, entry_rate, entry_count, SpaceTimeSteering, FirstOrder
 
 # --- Shapes ---
 
@@ -387,11 +387,6 @@ end
 "Expected entries along a path of states `(x, y, t)`, without the time term."
 entry_count(cost::EntryCountCost, path) = sum(cost(path[i], path[i + 1]) - cost.λ * (path[i + 1][3] - path[i][3]) for i in 1:(length(path) - 1))
 
-"Steering constraint of a robot that moves in any direction at a speed of at most `vmax`, by at most `reach` seconds."
-struct BoundedSpeed{T} <: SteeringConstraints
-	vmax::T
-	reach::T
-end
 SpaceTimeSteering(cost::EntryCountCost, vmax, reach) = SteeringBVP(SingleIntegratorDynamics{2}(), cost, BoundedSpeed(vmax, reach))
 
 end # module EntryCount

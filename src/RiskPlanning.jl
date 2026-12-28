@@ -64,6 +64,7 @@ using .Dynamics
 export SteeringBVP, BoundedControlNorm, SingleIntegratorDynamics, CostFunctional
 export BicycleDynamics, ArcSegment, steer, end_pose, path_length, truncate_path, path_curvature, steer_angle, min_turning_radius
 export pose_compose, pose_difference, twist_translation, rotation, propagate
+export ArcPath, TimedPath, space_time_path, unit_speed_path, duration, BoundedSpeed
 using .CollisionChecking
 export CollisionChecker, GoalState, ChanceConstraintChecker, AbstractCollisionChecker
 export is_free_state, is_free_motion, rand_free_state
@@ -82,7 +83,7 @@ export is_probabilistically_feasible
 using .EntryCount
 export ConvexPolygon, box_polygon, regular_polygon, minkowski_difference, translate
 export AbstractErrorModel, FrozenError, SettledError, PredictionError, TrackingLoop, ConstantVelocity, joint_covariance
-export MovingObstacle, EntryCountCost, entry_rate, entry_count, SpaceTimeSteering, BoundedSpeed
+export MovingObstacle, EntryCountCost, entry_rate, entry_count, SpaceTimeSteering
 export OnePoint, OnePointTilted, UpperBound, LowerBound, LogQuadratic, GaussPoints, FirstOrder
 
 # Entry count with an uncertain heading
