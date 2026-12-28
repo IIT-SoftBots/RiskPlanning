@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "RiskPlanning",
+  "project_id": "ee43c44d-055b-4351-ab91-3c6e1ed2a82d"
+}
