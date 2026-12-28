@@ -26,6 +26,7 @@ end
 		rows = timing_breakdown(solution.time_sections, solution.planning_time)
 		@test sum(row -> row.time_ns, rows) ≈ 1e9 * solution.planning_time
 		@test all(row -> row.time_ns >= 0, rows)
+		@test sum(row -> row.bytes, rows) == only(node.alloc for node in collect_nodes(solution.time_sections) if node.path == "Main Loop")
 	end
 	@test_throws ArgumentError plan!(planner, problem; instrument = :everything)
 	@test_throws ArgumentError print_breakdown(off)

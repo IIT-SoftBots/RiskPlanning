@@ -54,20 +54,23 @@ function _own_time(section, cost::SectionCost)
 	return max(own - timers, 0.0)
 end
 
+"Bytes that a section allocated outside its children."
+_own_bytes(section) = TimerOutputs.allocated(section) - sum(TimerOutputs.allocated, values(_sections(section)); init = 0)
+
 const TIMERS_ROW = "Timers (estimate)"
 
 """
-	timing_breakdown(timer, total_seconds; cost = section_cost()) -> Vector{(; section, ncalls, time_ns)}
+	timing_breakdown(timer, total_seconds; cost = section_cost()) -> Vector{(; section, ncalls, time_ns, bytes)}
 
-Where the time of a run went, the largest part first. Every section has its own time, without the sections inside it. The
-last rows are the cost of the timers, which is an estimate, and the time outside all sections. The rows sum to
+Where the time of a run went, the largest part first, and what it allocated. Every section has its own time and bytes,
+without the sections inside it. Allocations of other tasks that run at the same time are counted too. The last rows are the cost of the timers, which is an estimate, and the time outside all sections. The rows sum to
 `total_seconds`.
 """
 function timing_breakdown(timer::TimerOutput, total_seconds::Real; cost::SectionCost = section_cost())
-	rows = @NamedTuple{section::String, ncalls::Int, time_ns::Float64}[]
+	rows = @NamedTuple{section::String, ncalls::Int, time_ns::Float64, bytes::Int}[]
 	function walk(parent, prefix)
 		for (name, section) in _sections(parent)
-			push!(rows, (; section = prefix * name, ncalls = TimerOutputs.ncalls(section), time_ns = _own_time(section, cost)))
+			push!(rows, (; section = prefix * name, ncalls = TimerOutputs.ncalls(section), time_ns = _own_time(section, cost), bytes = _own_bytes(section)))
 			walk(section, "$prefix$name/")
 		end
 	end
@@ -75,18 +78,18 @@ function timing_breakdown(timer::TimerOutput, total_seconds::Real; cost::Section
 	sort!(rows; by = row -> row.time_ns, rev = true)
 	timed = sum(TimerOutputs.time, values(_sections(timer)); init = 0)
 	own = sum(row -> row.time_ns, rows; init = 0.0)
-	push!(rows, (; section = TIMERS_ROW, ncalls = sum(row -> row.ncalls, rows; init = 0), time_ns = timed - own))
-	push!(rows, (; section = "Outside the timers", ncalls = 1, time_ns = 1e9 * total_seconds - timed))
+	push!(rows, (; section = TIMERS_ROW, ncalls = sum(row -> row.ncalls, rows; init = 0), time_ns = timed - own, bytes = 0))
+	push!(rows, (; section = "Outside the timers", ncalls = 1, time_ns = 1e9 * total_seconds - timed, bytes = 0))
 	return rows
 end
 
 """
-	print_breakdown(solution; cost = section_cost())
+	print_breakdown(solution; allocations = false, cost = section_cost())
 
 Print the `timing_breakdown` of a solution from `plan!(...; instrument = true)` or `instrument = :kernels`. The shares leave
-out the cost of the timers. The estimate of that cost is a little low, so a run without timers is still faster than the rest.
+out the cost of the timers. With `allocations = true` a second table lists the sections that allocate. The estimate of that cost is a little low, so a run without timers is still faster than the rest.
 """
-function print_breakdown(solution; cost::SectionCost = section_cost())
+function print_breakdown(solution; allocations::Bool = false, cost::SectionCost = section_cost())
 	solution.time_sections === nothing && throw(ArgumentError("this run was not timed, call plan! with instrument = true"))
 	rows = timing_breakdown(solution.time_sections, solution.planning_time; cost)
 	total = 1e9 * solution.planning_time
@@ -100,6 +103,23 @@ function print_breakdown(solution; cost::SectionCost = section_cost())
 	end
 	println("-"^74)
 	line("Total", "", total, "")
+	allocations && _print_allocations(rows)
+	return nothing
+end
+
+"Table of the bytes that each section allocates by itself, the largest first."
+function _print_allocations(rows)
+	allocating = sort(filter(row -> row.bytes > 0, rows); by = row -> row.bytes, rev = true)
+	total = sum(row -> row.bytes, allocating; init = 0)
+	line(name, calls, bytes, per_call, percent) = @printf("%-42s %10s %12s %12s %7s\n", name, calls, bytes, per_call, percent)
+	println()
+	line("Section (own allocations)", "calls", "allocated", "per call", "share")
+	println("-"^87)
+	for row in allocating
+		line(row.section, row.ncalls, fmt_bytes(row.bytes), fmt_bytes(round(Int, row.bytes / row.ncalls)), @sprintf("%.1f%%", 100 * row.bytes / total))
+	end
+	println("-"^87)
+	line("Total inside the timers", "", fmt_bytes(total), "", "")
 	return nothing
 end
 
