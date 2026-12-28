@@ -24,7 +24,7 @@ const SEED = 42
 
 function run_planner(; instrument::Bool, seed::Int=SEED)
 	Random.seed!(seed)
-	problem = get_paper_scenario(mode=RDMode(0.3))
+	problem = get_paper_scenario(mode=HybridMode(0.3, 1e-8))
 	planner = RRTStar(
 		n_samples = N_SAMPLES,
 		search_radius_factor = 0.3,
@@ -91,7 +91,7 @@ import RiskPlanning: sample, on_planner_init!, on_node_added!
 const _steer_towards = RiskPlanning.RiskComputation.steer_towards
 
 Random.seed!(SEED)
-problem = get_paper_scenario(mode=RDMode(0.3))
+problem = get_paper_scenario(mode=HybridMode(0.3, 1e-8))
 
 # Set up state manually (mirrors plan! initialization)
 max_nodes = N_SAMPLES + 1
