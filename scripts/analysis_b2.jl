@@ -106,7 +106,6 @@ function plot_convergence_curves_by_samples(df_raw::DataFrame, scenario_name::St
     println("Saved sample-based convergence plot to plots/$filename")
 end
 
-# TODO maybe dont do normalized
 """
     plot_convergence_curves_by_time(df_raw, scenario_name)
 

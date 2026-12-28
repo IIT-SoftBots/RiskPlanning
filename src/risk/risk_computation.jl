@@ -98,12 +98,6 @@ function _compute_risk_density(
     # Guard c ≈ 0 first: c = dᵀ Σ⁻¹ d, so c → 0 means zero-length segment
     # whose integral contribution is zero.
     c < 1e-12 && return zero(T)
-    # Distance-based pruning: skip if the perpendicular Mahalanobis distance
-    # from the obstacle mean to the segment line exceeds 5σ.
-    # The exponent of the Gaussian peak is (b²/c - a)/2.  When a - b²/c > 25
-    # (i.e. 5² = 25, corresponding to 5σ), exp(-12.5) ≈ 3.7e-6 -- negligible.
-    # Useless in most cases, since we already did the hard part of multiplying
-    #a - b^2 / c > 25.0 && return zero(T)
 
     sqrt_2_c = sqrt(2 * c)
     inv_sqrt_2_c = 1.0 / sqrt_2_c
@@ -119,7 +113,6 @@ function _compute_risk_density(
     val_erf1 = (b + c) * inv_sqrt_2_c
     val_erf2 = b * inv_sqrt_2_c
     erf_term = fast_erf(val_erf1) - fast_erf(val_erf2)
-    #erf_term = erf(val_erf2, val_erf1)
 
     val = norm(d) * exp_term * erf_term
 

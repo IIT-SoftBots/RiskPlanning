@@ -166,20 +166,6 @@ function analyze_benchmark1(;
     # Reference line
     ablines!(ax_approx, 0, 1, color=:red, linestyle=:dash, label="Perfect fit")
 
-    #=
-    # Baselines scatter (keep as you had)
-    scatter!(ax_approx,
-        @rsubset(df_prob_approx, :PlannerVariant in [^(:Inflated), ^(:CCRRT)]).RD_Approx_Prob,
-        @rsubset(df_prob_approx, :PlannerVariant in [^(:Inflated), ^(:CCRRT)]).MC_Prob_H3,
-        label="Baselines H3", color=(:green, 0.35), marker=:circle
-    )
-
-    scatter!(ax_approx,
-        @rsubset(df_prob_approx, :PlannerVariant in [^(:Inflated), ^(:CCRRT)]).RD_Approx_Prob,
-        @rsubset(df_prob_approx, :PlannerVariant in [^(:Inflated), ^(:CCRRT)]).MC_Prob_H2,
-        label="Baselines H2", color=(:blue, 0.35), marker=:circle
-    )
-    =#
     axislegend(ax_approx, position=:rb)
     output_figure(fig_approx, "analysis1_approxquality.pdf")
 

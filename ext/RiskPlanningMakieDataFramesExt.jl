@@ -97,7 +97,6 @@ function plot_benchmark_hybrid(df::DataFrame; mc_type::Symbol=:H2)
     # Left Axis for Probability
     ax_prob = Axis(fig[1, 1],
         ylabel="Collision Probability P(C)",
-        # yscale=log10, # Log scale can sometimes hide important variations near zero
         xscale=log10, # Lambda is swept logarithmically
         xlabel="Length Weight (λ)"
     )

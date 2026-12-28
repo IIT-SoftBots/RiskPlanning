@@ -93,7 +93,6 @@ function run_funnel_trap_comparison()
         end
     end
 
-    #axislegend(ax, position=:ct) # Center-top position
     
     # --- 5. Save and Display ---
     save(plotsdir("publication_fig_funnel_trap.pdf"), fig)

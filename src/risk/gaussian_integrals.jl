@@ -7,7 +7,6 @@ using LinearAlgebra
 using SpecialFunctions
 using StaticArrays
 
-# TODO the consts here are always float and dont adapt to the type here yeah ? maybe an issue ?
 const SQRT2 = sqrt(2.0)
 const INV_SQRT2PI = 1 / sqrt(2π)
 _phi(x) = INV_SQRT2PI * exp(-x^2 / 2)

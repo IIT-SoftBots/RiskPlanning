@@ -9,15 +9,6 @@ using LinearAlgebra
 export CollisionChecker, ChanceConstraintChecker, AbstractCollisionChecker
 export is_free_state, is_free_motion, rand_free_state, is_probabilistically_feasible
 
-# TODO we could probably find better collision checking algorithms, maybe enven continuous ones
-# For example we could skip checking collisions for some obstacles, for example we could put obstacles in a N-tree aswell and check only those within radius ≈ segment_length + max_obstacle_radius of the segment midpoint
-# TODO also maybe a functor design is better
-
-
-# TODO: Add spatial index for obstacles (e.g., N-tree or grid) to accelerate
-# collision checking in cluttered environments. Currently all obstacles are
-# checked linearly in is_free_state / is_free_motion.
-
 "Abstract supertype for all collision checking strategies."
 abstract type AbstractCollisionChecker end
 

@@ -1,9 +1,6 @@
 # --- Lightweight Tree Data Structure ---
-# Replaces Graphs.jl SimpleDiGraph for the RRT* search tree.
 # A rooted tree where each node has exactly one parent (except the root)
-# and zero or more children. Stores parent and children indices in flat vectors,
-# avoiding the overhead of SimpleDiGraph's dual adjacency lists.
-# TODO maybe think if this is the best strategy long term
+# and zero or more children. Stores parent and children indices in flat vectors.
 
 """
 	PlanningTree

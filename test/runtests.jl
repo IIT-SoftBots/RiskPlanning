@@ -1,8 +1,6 @@
 using DrWatson, Test
 @quickactivate "RiskPlanning"
 
-# Here you include files using `srcdir`
-# include(srcdir("file.jl"))
 
 # Run test suite
 println("Starting tests")

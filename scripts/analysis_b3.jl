@@ -64,7 +64,6 @@ function analyze_sensitivity_results()
         ga_radius = fig_radius[1, 1] = GridLayout()
         ax_cost_r = Axis(ga_radius[1, 1], xlabel="Search Radius Factor", ylabel="Normalized Mean Cost")
         ax_time_r = Axis(ga_radius[1, 2], xlabel="Search Radius Factor", ylabel="Normalized Mean Time")
-        #fig_radius[0, :] = Label(fig_radius, "Sensitivity to Search Radius in '$scenario' (Steer Threshold = $median_steer_factor)", fontsize=24, tellwidth=false)
 
         df_radius_subset = @rsubset(scenario_agg_df, :SteerFactor == median_steer_factor)
         local_max_cost_r = maximum(skipmissing(df_radius_subset.MeanCost))
@@ -97,7 +96,6 @@ function analyze_sensitivity_results()
         ga_steer = fig_steer[1, 1] = GridLayout()
         ax_cost_s = Axis(ga_steer[1, 1], xlabel="Cost Steer Threshold", ylabel="Normalized Mean Cost")
         ax_time_s = Axis(ga_steer[1, 2], xlabel="Cost Steer Threshold", ylabel="Normalized Mean Time")
-        #fig_steer[0, :] = Label(fig_steer, "Sensitivity to Steer Threshold in '$scenario' (Search Radius Factor = $median_radius_factor)", fontsize=24, tellwidth=false)
 
         for rc_name in radius_computers
             df_plot = @rsubset(scenario_agg_df, :RadiusComputer == rc_name, :RadiusFactor == median_radius_factor)

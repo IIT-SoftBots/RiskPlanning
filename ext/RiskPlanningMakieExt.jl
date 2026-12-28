@@ -12,8 +12,6 @@ using ColorSchemes
 using StaticArrays
 using LinearAlgebra
 using Colors
-# NOTE: Previously used Graphs.jl (edges, src, dst) for graph iteration.
-# Now uses tree_edges from PlanningCore which yields (parent, child) tuples.
 using GeometryBasics
 using RiskPlanning.Geometry: dimension
 

@@ -13,8 +13,6 @@ using ..NeighborFinders
 using ..Geometry
 using StaticArrays
 using LinearAlgebra
-# NOTE: Previously used Graphs.jl (outneighbors) to check leaf status.
-# Now uses tree_is_leaf from PlanningCore.
 using Distributions: MvNormal, pdf
 using DataStructures
 
@@ -143,7 +141,6 @@ struct RiskDispersedSampler <: AbstractSampler
 end
 RiskDispersedSampler(; k=3, goal_bias=0.05) = RiskDispersedSampler(k, goal_bias)
 
-# TODO if we keep this sampler unmodified and we implement cauchy then it is going to break
 function _min_mahalanobis_dist_sq(sample::SVector, obstacles::AbstractVector{<:UncertainObstacle})
     min_dist_sq = Inf
     for obs in obstacles
