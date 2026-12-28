@@ -1,12 +1,13 @@
-module Plotting
+module RiskPlanningMakieExt
 
-using ..PlanningCore
-using ..Geometry
-using ..RiskCostsDefinitions
-using ..CollisionChecking
-using ..SolutionUtils
-using ..Dynamics
-using CairoMakie
+using RiskPlanning.PlanningCore
+using RiskPlanning.Geometry
+using RiskPlanning.RiskCostsDefinitions
+using RiskPlanning.RiskCostsDefinitions: uncertain_obstacles
+using RiskPlanning.CollisionChecking
+using RiskPlanning.SolutionUtils
+using RiskPlanning.Dynamics
+using Makie
 using ColorSchemes
 using StaticArrays
 using LinearAlgebra
@@ -14,56 +15,32 @@ using Colors
 # NOTE: Previously used Graphs.jl (edges, src, dst) for graph iteration.
 # Now uses tree_edges from PlanningCore which yields (parent, child) tuples.
 using GeometryBasics
-using ..Geometry: dimension
+using RiskPlanning.Geometry: dimension
 
-export plot_solution, plot_scenario!, calculate_figure_size
+import RiskPlanning.Plotting: plot_solution, plot_scenario!, calculate_figure_size
 
-"""
-Selects a visually distinct colormap based on the cost function type.
-"""
-function _get_colormap_for_cost(cost_func::CostFunctional)
-    if cost_func isa RDProb
-        return :dense
-    elseif cost_func isa RDRisk
-        return :dense
-    elseif cost_func isa RDProbHybrid
-        return :dense
-    elseif cost_func isa EuclideanLength
-        return :plasma
-    else
-        return :turbo # A reasonable default
-    end
-end
+_get_colormap_for_cost(::CostFunctional) = :turbo
+_get_colormap_for_cost(::Union{RDProb,RDRisk,RDProbHybrid}) = :dense
+_get_colormap_for_cost(::EuclideanLength) = :plasma
+
+_cost_label(::CostFunctional) = "Path Length"
+_cost_label(::RDProb) = "Probability"
+_cost_label(cost::RDProbHybrid) = "Hybrid cost λ=$(round(cost.λ; sigdigits = 2))"
+
+_uncertainty_color(::AbstractDistributionContext) = (:lightsalmon, 0.3)
+_uncertainty_color(::CauchyContext) = (:lightskyblue, 0.3)
+
+_deterministic_checker(checker) = checker
+_deterministic_checker(checker::ChanceConstraintChecker) = checker.deterministic_checker
+
+_plot_obstacles(checker, cost) = uncertain_obstacles(cost)
+_plot_obstacles(checker::ChanceConstraintChecker, cost) = checker.uncertain_obstacles
 
 pointinaxes(ax::Axis) = Point2f[]
 pointinaxes(ax::Axis, s) = Point2f(s)
 
 pointinaxes(ax::Axis3) = Point3f[]
 pointinaxes(ax::Axis3, s) = Point3f(s)
-
-"""
-    calculate_figure_size(problem; base_res=800, padding=(350, 250)) -> Tuple{Int, Int}
-
-Calculates figure size based on workspace aspect ratio, adding generous padding
-for titles, labels, and colorbars.
-"""
-function calculate_figure_size(problem::PlanningProblem; base_res=800, padding=(350, 250))
-    ws = problem.workspace
-    ws_width = ws.hi[1] - ws.lo[1]
-    ws_height = ws.hi[2] - ws.lo[2]
-
-    axis_width, axis_height = if ws_width >= ws_height
-        w = base_res
-        h = round(Int, base_res * (ws_height / ws_width))
-        (w, h)
-    else
-        h = base_res
-        w = round(Int, base_res * (ws_width / ws_height))
-        (w, h)
-    end
-    
-    return (axis_width + padding[1], axis_height + padding[2])
-end
 
 # --- Specialized Plotting Helpers via Multiple Dispatch ---
 
@@ -85,7 +62,7 @@ Draws an uncertainty ellipse and a nominal circle.
 function _render_uncertain_obstacle!(ax::Axis, obs::UncertainObstacle, nominal_color, unc_color)
     # 1. Calculate geometry
     radii, vecs = _get_uncertainty_params(get_shape_matrix(obs))
-    
+
     # 2. Generate Ellipse Points
     theta_rot = atan(vecs[2, 1], vecs[1, 1])
     el_points = [Point2f(radii[1] * cos(t), radii[2] * sin(t)) for t in range(0, 2pi, length = 100)]
@@ -113,12 +90,12 @@ function _render_uncertain_obstacle!(ax::Axis3, obs::UncertainObstacle, nominal_
     # We start with a high-resolution sphere
     ref_sphere = Sphere(Point3f(0), 1)
     # Increase tessellation for a smoother ellipsoid looks (default is somewhat coarse)
-    ref_mesh = normal_mesh(ref_sphere) 
-    
+    ref_mesh = normal_mesh(ref_sphere)
+
     # We compute the linear transform matrix: T = Rotation * Scale
     # T = V * diag(radii)
     T = vecs * Diagonal(radii)
-    
+
     # Transform every vertex of the reference sphere
     # x_new = mean + T * x_old
     new_vertices = map(coordinates(ref_mesh)) do p
@@ -146,11 +123,7 @@ Delegates to internal renderer with standard colors.
 """
 function plot_uncertain_obstacle!(ax, obs::UncertainObstacle, cost_func::CostFunctional)
     nominal_color = (:mediumblue, 0.6)
-    uncertainty_color = if obs.context isa CauchyContext
-        (:lightskyblue, 0.3) # Blue-ish for Cauchy
-    else
-        (:lightsalmon, 0.3)  # Orange-ish for Gaussian (Default)
-    end
+    uncertainty_color = _uncertainty_color(obs.context)
     _render_uncertain_obstacle!(ax, obs, nominal_color, uncertainty_color)
 end
 
@@ -161,17 +134,42 @@ Delegates to internal renderer with severity-based colors.
 function plot_uncertain_obstacle!(ax, obs::UncertainObstacle, cost_func::RDRisk, sev_cmap_object, sev_lims)
     # Normalize severity to [0, 1]
     norm_sev = (obs.severity - sev_lims[1]) / (sev_lims[2] - sev_lims[1] + 1.0e-6)
-    
+
     # Get color from colormap
     base_color = get(sev_cmap_object, norm_sev)
     nominal_color = (base_color, 0.6)
-    uncertainty_color = if obs.context isa CauchyContext
-        (:lightskyblue, 0.3) # Blue-ish for Cauchy
-    else
-        (:lightsalmon, 0.3)  # Orange-ish for Gaussian (Default)
-    end
-    
+    uncertainty_color = _uncertainty_color(obs.context)
+
     _render_uncertain_obstacle!(ax, obs, nominal_color, uncertainty_color)
+end
+
+function _plot_uncertain_obstacles!(ax, obstacles, cost::CostFunctional)
+    for obs in obstacles
+        plot_uncertain_obstacle!(ax, obs, cost)
+    end
+end
+
+function _plot_uncertain_obstacles!(ax, obstacles, cost::RDRisk)
+    isempty(obstacles) && return
+    severity_limits = extrema(obs -> obs.severity, obstacles)
+    colormap = reverse(colorschemes[:RdYlGn])
+    for obs in obstacles
+        plot_uncertain_obstacle!(ax, obs, cost, colormap, severity_limits)
+    end
+end
+
+_plot_goal!(ax::Axis, goal) = poly!(ax, goal, color = (:green, 0.3))
+_plot_goal!(ax::Axis3, goal) = mesh!(ax, goal, color = (:green, 0.3))
+
+_plot_deterministic_obstacle!(ax::Axis, obs) =
+    poly!(ax, obs, color = :black, strokecolor = :black, strokewidth = 1)
+
+function _plot_deterministic_obstacle!(ax::Axis3, obs)
+    return mesh!(ax, obs,
+        color = (:grey20, 0.8), shading = false, backlight = 0.3,
+        transparency = true, diffuse = Vec3f(0.9, 0.9, 0.9),
+        specular = Vec3f(0.7, 0.7, 0.7), fxaa = false, shininess = 1.0f0,
+    )
 end
 
 # --- Scenario Plotting Helper ---
@@ -183,11 +181,10 @@ Plots the fundamental elements of a planning problem onto a given Makie axis.
 """
 function plot_scenario!(ax, problem::PlanningProblem)
     cost_func = problem.bvp.cost
-    is_risk_variant = cost_func isa RDRisk
 
     # --- Plot Deterministic Obstacles ---
-    deterministic_checker = problem.checker isa ChanceConstraintChecker ? problem.checker.deterministic_checker : problem.checker
-    
+    deterministic_checker = _deterministic_checker(problem.checker)
+
     # Dispatch plotting of bounds/obstacles based on Axis type (handled by Makie recipes generally)
     # 2D uses 'lines!' (continuous loop), 3D uses 'linesegments!' (wireframe edges).
     if dimension(problem.workspace) == 3
@@ -195,56 +192,14 @@ function plot_scenario!(ax, problem::PlanningProblem)
     else
         lines!(ax, problem.workspace, color = :black, linewidth = 3)
     end
-    
+
     for obs in Iterators.flatten((deterministic_checker.boxes, deterministic_checker.balls))
-        if ax isa Axis3
-             mesh!(ax, obs, 
-                   color = (:grey20, 0.8),
-                   shading = false,
-                   backlight = 0.3, 
-                   transparency = true,
-                   diffuse = Vec3f(0.9, 0.9, 0.9),
-                   specular = Vec3f(0.7, 0.7, 0.7),
-                   fxaa = false,
-                   shininess = 1.0f0
-             )
-        else
-             poly!(ax, obs, color = :black, strokecolor = :black, strokewidth = 1)
-        end
+        _plot_deterministic_obstacle!(ax, obs)
     end
 
-    uncertain_obstacles = if problem.checker isa ChanceConstraintChecker
-        problem.checker.uncertain_obstacles
-    elseif cost_func isa RiskCosts
-        cost_func.obstacles
-    else
-        []
-    end
+    _plot_uncertain_obstacles!(ax, _plot_obstacles(problem.checker, cost_func), cost_func)
 
-    if !isempty(uncertain_obstacles)
-        if is_risk_variant
-            severities = [obs.severity for obs in uncertain_obstacles]
-            sev_lims = isempty(severities) ? (0.0, 1.0) : (minimum(severities), maximum(severities))
-            sev_cmap_object = reverse(colorschemes[:RdYlGn])
-
-            for obs in uncertain_obstacles
-                plot_uncertain_obstacle!(ax, obs, cost_func, sev_cmap_object, sev_lims)
-            end
-        else
-            for obs in uncertain_obstacles
-                plot_uncertain_obstacle!(ax, obs, cost_func)
-            end
-        end
-    end
-
-    scatter!(ax, problem.start, marker = :diamond, color = :maroon2, markersize = 15, strokecolor = :black, strokewidth = 2)
-    
-    # Goal Region
-    if ax isa Axis3
-        mesh!(ax, problem.goal.region, color = (:green, 0.3))
-    else
-        poly!(ax, problem.goal.region, color = (:green, 0.3))
-    end
+    _plot_goal!(ax, problem.goal.region)
     return scatter!(ax, problem.goal.region.c, marker = :star5, color = :lightgreen, markersize = 25, strokecolor = :black, strokewidth = 2)
 end
 
@@ -274,7 +229,7 @@ function plot_solution(
         fig, ax = if isnothing(figure)
             fig_size = calculate_figure_size(problem)
             f = Figure(size = fig_size)
-            
+
             # Create axis based on problem dimension
             if dimension(problem.workspace) == 2
                 a = Axis(f[1, 1], aspect = DataAspect(), xgridvisible = false, ygridvisible = false)
@@ -304,11 +259,7 @@ function plot_solution(
 
         if show_bound
             scatter!(ax, problem.start, marker = :diamond, color = :maroon2, markersize = 15, strokecolor = :black, strokewidth = 2)
-            if ax isa Axis3
-                mesh!(ax, problem.goal.region, color = (:green, 0.3))
-            else
-                poly!(ax, problem.goal.region, color = (:green, 0.3))
-            end
+            _plot_goal!(ax, problem.goal.region)
             scatter!(ax, problem.goal.region.c, marker = :star5, color = :lightgreen, markersize = 25, strokecolor = :black, strokewidth = 2)
         end
 
@@ -322,30 +273,23 @@ function plot_solution(
                 severities = [obs.severity for obs in cost_func.obstacles]
                 sev_lims = isempty(severities) ? (0.0, 1.0) : (minimum(severities), maximum(severities))
                 sev_cmap_object = reverse(colorschemes[:RdYlGn])
-                
-                Colorbar(fig[2, 1], label="Severity", colormap=sev_cmap_object, limits=sev_lims, 
+
+                Colorbar(fig[2, 1], label="Severity", colormap=sev_cmap_object, limits=sev_lims,
                          vertical=false, flipaxis=false,
                          height=20, tellwidth=false)
 
                 if !isnothing(graph_plot_object)
                     Colorbar(fig[1:2, 2], graph_plot_object, label="Risk", width=30)
                 end
-                
+
                 rowgap!(fig.layout, 1, 15)
                 colgap!(fig.layout, 1, 15)
 
             # --- CASE 2: All other variants (standard layout) ---
             else
                 if !isnothing(graph_plot_object)
-                    cost_label = if cost_func isa RDProb
-                        "Probability"
-                    elseif cost_func isa RDProbHybrid
-                        "Hybrid cost λ=$(round(cost_func.λ; sigdigits = 2))"
-                    else
-                        "Path Length"
-                    end
-                    
-                    Colorbar(fig[1, 2], graph_plot_object, label=cost_label, width=30)
+
+                    Colorbar(fig[1, 2], graph_plot_object, label=_cost_label(cost_func), width=30)
                     colgap!(fig.layout, 1, 15)
                 end
             end
@@ -397,7 +341,7 @@ Makie.convert_arguments(::Type{<:Makie.Mesh}, b::AxisAlignedBox{3}) = begin
     lo = Point3f(b.lo)                 # force Float32
     sz = Vec3f(b.hi .- b.lo)           # force Float32
     rect = GeometryBasics.Rect3f(lo, sz)
-    (normal_mesh(rect),)
+    (expand_faceviews(normal_mesh(rect)),)
 end
 
 function Makie.convert_arguments(P::Type{<:Makie.LineSegments}, b::AxisAlignedBox{3})

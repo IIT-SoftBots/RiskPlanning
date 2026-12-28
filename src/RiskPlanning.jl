@@ -38,8 +38,7 @@ include("scenarios.jl")
 include("mujoco.jl")
 include("simulationutils.jl")
 include("error_simulation.jl")
-include("plotting.jl")
-include("plottingutils.jl")
+include("analysis/plotting_api.jl")
 include("reporting_utils.jl")
 
 
@@ -52,7 +51,7 @@ export @maybe_timeit
 using .Plotting
 export plot_solution, plot_scenario!, calculate_figure_size
 using .ReportingUtils
-export summarize_solution, summarize_benchmark, save_planning_result
+export summarize_solution, save_planning_result
 using .PlottingUtils
 export plot_benchmark_inflated, plot_benchmark_hybrid
 
@@ -103,7 +102,7 @@ using .NeighborFinders
 export make_kdtree_finder, make_brute_tree_finder, make_ntree_finder, make_bucket_ntree_finder
 export BucketNTreeFinder, delete_from_finder!
 using .SamplingUtils
-export UniformSampler, DispersedSampler, FrontierSampler, MahalanobisFrontierSampler, HybridSampler
+export UniformSampler, DispersedSampler, FrontierSampler, MahalanobisFrontierSampler
 export on_node_added!, on_planner_init!
 
 # Experimentation

@@ -160,6 +160,9 @@ end
 "A union type for all risk-based cost functionals for easy dispatch."
 const RiskCosts{N_OBS,N,T, C} = Union{RDensity{N_OBS,N,T, C}, RDProb{N_OBS,N,T, C}, RDRisk{N_OBS,N,T, C}, RDProbHybrid{N_OBS,N,T, C}, CCProb{N_OBS,N,T, C}}
 
+uncertain_obstacles(::CostFunctional) = ()
+uncertain_obstacles(cost::RiskCosts) = cost.obstacles
+
 # --- BVP CONSTRUCTORS (Convenience Wrappers) ---
 
 function RDSteering(dynamics, cost_type, obstacles::Vector{UncertainObstacle{N,T,C}}, b::T) where {N,T,C}

@@ -33,6 +33,12 @@ Run tests directly (useful for quick feedback):
 julia --project=. test/runtests.jl
 ```
 
+Test the optional plotting and reporting extensions in a fresh Julia process:
+
+```bash
+julia --project=. test/analysis_extensions.jl
+```
+
 Run a single test:
 
 - There is a single testset in `test/runtests.jl` and it does not currently
@@ -135,7 +141,7 @@ Follow Julia community conventions and mirror existing patterns in the codebase.
 
 ### Graph and Geometry Conventions
 
-- Graphs use `Graphs.jl` and `SimpleDiGraph` with 1-based indexing.
+- Search trees use `PlanningTree` with 1-based node indices.
 - Path/state vectors are indexed by node ids; keep indices aligned.
 - Geometry uses `StaticArrays` and typed structs; keep units consistent within a
   given function.

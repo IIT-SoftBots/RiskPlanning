@@ -2,7 +2,7 @@
 
 RiskPlanning.jl is a Julia package for risk-aware motion planning with uncertain obstacles. It contains RRT*-style and informed sampling planners, risk-density cost models, collision checking utilities, plotting helpers, and scripts used to run benchmarks and reproduce paper figures.
 
-The main package is intended to be usable in both interactive desktop sessions and headless environments. Package-level plotting uses `CairoMakie`; scripts that need an interactive window can explicitly activate `GLMakie`.
+`using RiskPlanning` loads the planners without initializing Makie or DataFrames. Load `CairoMakie` for headless plots or `GLMakie` for interactive plots. Benchmark plotting also uses `DataFrames`, and loading `DataFrames` enables the sampler report functions in `RiskPlanning.ReportingUtils`. The repository environment includes these packages for the existing research scripts.
 
 ## Requirements
 

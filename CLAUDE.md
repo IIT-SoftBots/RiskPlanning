@@ -75,3 +75,9 @@ _Add a brief overview of your project architecture_
 ## Conventions & Patterns
 
 _Add your project-specific conventions here_
+
+Test the optional plotting and reporting extensions in a fresh Julia process:
+
+```bash
+julia --project=. test/analysis_extensions.jl
+```

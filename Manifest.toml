@@ -2,7 +2,7 @@
 
 julia_version = "1.13.5"
 manifest_format = "2.1"
-project_hash = "8c91b38635cbc48704c49b263943c8ab9a8f86b5"
+project_hash = "22e9af6a088951cb88d80ede87ba8fc2bf8d8daa"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "0a81a018463de6c3f4f2c9360121c562e5add9e4"
@@ -2020,6 +2020,18 @@ git-tree-sha1 = "62389eeff14780bfe55195b7204c0d8738436d64"
 registries = "General"
 uuid = "ae029012-a4dd-5104-9daa-d747884805df"
 version = "1.3.1"
+
+[[deps.RiskPlanning]]
+deps = ["AbstractTrees", "CairoMakie", "ColorSchemes", "Colors", "DataFrames", "DataFramesMeta", "DataStructures", "Distributions", "DrWatson", "GLMakie", "GeometryBasics", "Infiltrator", "IterTools", "JLD2", "JSON", "LaTeXStrings", "LinearAlgebra", "LoopVectorization", "NearestNeighbors", "OhMyThreads", "Optim", "PDMats", "PrettyTables", "Printf", "Profile", "ProgressMeter", "Random", "RegionTrees", "SLEEFPirates", "SimpleNonlinearSolve", "SpecialFunctions", "StaticArrays", "Statistics", "TOML", "TimerOutputs"]
+path = "."
+uuid = "f0dcc3f0-7ea9-5e74-b920-525bbf6641af"
+version = "0.1.0"
+weakdeps = ["Makie"]
+
+    [deps.RiskPlanning.extensions]
+    RiskPlanningDataFramesExt = "DataFrames"
+    RiskPlanningMakieDataFramesExt = ["Makie", "DataFrames"]
+    RiskPlanningMakieExt = "Makie"
 
 [[deps.Rmath]]
 deps = ["Random", "Rmath_jll"]
