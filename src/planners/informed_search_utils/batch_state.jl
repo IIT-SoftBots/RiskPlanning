@@ -56,15 +56,3 @@ function add_batch_node!(state::BatchInformedSearchState, new_state, parent_idx:
 	state.finder = update_finder!(state.finder, new_state, new_idx, state.states)
 	return new_idx
 end
-
-function rewire_batch_node!(
-	state::BatchInformedSearchState,
-	node_idx::Int,
-	new_parent_idx::Int,
-	new_cost,
-	propagate_cost::Bool,
-	qbuf::Vector{Int},
-)
-	rewire_with_costs!(state.tree, state.costs, node_idx, new_parent_idx, new_cost, propagate_cost, qbuf)
-	return nothing
-end

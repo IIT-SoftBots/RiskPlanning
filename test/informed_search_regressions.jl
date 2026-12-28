@@ -77,9 +77,9 @@ end
 
 	edge = ISU.BatchEdge(1, 1, false)
 	cache = Dict{ISU.BatchEdge,ISU.CachedEdge{Float64}}()
-	ISU.cache_cost_rejected_edge!(cache, edge)
+	ISU.cache_invalid_edge!(cache, edge, ISU.EDGE_COST_REJECTED)
 	@test cache[edge].status == ISU.EDGE_COST_REJECTED
 	@test ISU.edge_is_invalid(cache, edge)
-	ISU.cache_collision_invalid_edge!(cache, edge)
+	ISU.cache_invalid_edge!(cache, edge, ISU.EDGE_COLLISION_INVALID)
 	@test cache[edge].status == ISU.EDGE_COLLISION_INVALID
 end
