@@ -101,4 +101,6 @@ function run_funnel_trap_comparison()
 end
 
 # --- Execution ---
-run_funnel_trap_comparison()
+if abspath(PROGRAM_FILE) == @__FILE__
+	run_funnel_trap_comparison()
+end

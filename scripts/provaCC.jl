@@ -2,39 +2,32 @@ using DrWatson
 @quickactivate "RiskPlanning"
 
 using RiskPlanning
-using GLMakie
-using StaticArrays
+using CairoMakie
 
+function run_chance_constrained_demo(; safety_threshold=0.2, n_samples=5000, mc_samples=5000)
+	base_problem = get_paper_scenario(mode=RDMode(0.3))
+	problem = make_cc_problem(base_problem, safety_threshold)
+	planner = RRTStar(
+		n_samples=n_samples,
+		search_radius_factor=0.4,
+		sampler=UniformSampler(goal_bias=0.1),
+		max_time=20.0,
+	)
+	solution = plan!(planner, problem)
+	is_successful(solution) || return (; solution, figure=nothing)
 
+	validation_cost = base_problem.bvp.cost
+	probabilities = run_monte_carlo_validation(solution, validation_cost; n_samples=mc_samples)
+	rd_estimate = evaluate_path_cost(solution.path, validation_cost)
+	@info "Chance-constrained solution" status=solution.status length=solution.cost rd_estimate probabilities
+	return (; solution, figure=plot_solution(problem, solution))
+end
 
-
-base_problem = get_paper_scenario(mode=RDMode(0.3))
-validation_cost_func = base_problem.bvp.cost
-safety_threshold = 0.2 # Prune if P(collision) > 10%
-
-problem = make_cc_problem(base_problem, safety_threshold)
-
-@info "CC-RRT* problem ready. Safety threshold δ = $safety_threshold"
-
-# --- 3. Define the Planner ---
-planner = RRTStar(
-    n_samples = 5000,
-    search_radius_factor = 0.4,
-    sampler = UniformSampler(goal_bias=0.1),
-    #sampler = DispersedSampler(k=3, goal_bias=0.1),
-    # sampler = FrontierSampler(goal_bias=0.1, p_global=0.2), # Frontier might struggle
-    max_time = 20.0,
-    propagate_cost = true
-)
-##
-# --- 4. Run the Planner ---
-solution = plan!(planner, problem)
-mc_probs = run_monte_carlo_validation(solution, validation_cost_func; n_samples=5000)
-rd_prob_estimation = evaluate_path_cost(solution.path, validation_cost_func)
-
-# --- 5. Process and Visualize ---
-@info "Flag: $(solution.status). Cost (Length): $(solution.cost). Planning time: $(solution.planning_time)s"
-
-fig = plot_solution(problem, solution)
-
-display(fig)
+if abspath(PROGRAM_FILE) == @__FILE__
+	result = run_chance_constrained_demo()
+	if result.figure !== nothing
+		path = plotsdir("chance_constrained_solution.png")
+		mkpath(dirname(path))
+		save(path, result.figure)
+	end
+end

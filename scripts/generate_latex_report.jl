@@ -232,4 +232,6 @@ function generate_report()
 end
 
 # --- Execution ---
-generate_report()
+if abspath(PROGRAM_FILE) == @__FILE__
+	generate_report()
+end

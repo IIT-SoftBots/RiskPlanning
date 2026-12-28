@@ -138,4 +138,6 @@ function generate_publication_plots_final()
 end
 
 # --- Execution ---
-generate_publication_plots_final()
+if abspath(PROGRAM_FILE) == @__FILE__
+	generate_publication_plots_final()
+end

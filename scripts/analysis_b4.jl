@@ -74,4 +74,6 @@ function analyze_scalability_results()
 end
 
 # --- Execution ---
-analyze_scalability_results()
+if abspath(PROGRAM_FILE) == @__FILE__
+	analyze_scalability_results()
+end

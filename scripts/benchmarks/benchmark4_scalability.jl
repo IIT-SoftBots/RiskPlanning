@@ -118,4 +118,6 @@ function run_scalability_benchmark(;
 end
 
 # --- Execution ---
-run_scalability_benchmark()
+if abspath(PROGRAM_FILE) == @__FILE__
+	run_scalability_benchmark()
+end

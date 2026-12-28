@@ -397,31 +397,34 @@ function run_mujoco_rd_probability_benchmark(;
 	return results_df
 end
 
+function load_mujoco_benchmark_analysis()
+	if !isdefined(@__MODULE__, :save_mujoco_rd_probability_plots)
+		include(joinpath(PROJECT_ROOT, "scripts", "analysis_b9_mujoco_rd_probability.jl"))
+	end
+	return nothing
+end
+
 function save_mujoco_rd_probability_benchmark_plots(; kwargs...)
-	include(joinpath(PROJECT_ROOT, "scripts", "analysis_b9_mujoco_rd_probability.jl"))
-	return save_mujoco_rd_probability_plots(; kwargs...)
+	load_mujoco_benchmark_analysis()
+	return Base.invokelatest(save_mujoco_rd_probability_plots; kwargs...)
 end
 
 function add_geometric_h3_to_mujoco_benchmark_results(; kwargs...)
-	include(joinpath(PROJECT_ROOT, "scripts", "analysis_b9_mujoco_rd_probability.jl"))
-	return add_geometric_h3_to_mujoco_results(; kwargs...)
+	load_mujoco_benchmark_analysis()
+	return Base.invokelatest(add_geometric_h3_to_mujoco_results; kwargs...)
 end
-##
 
-run_mujoco_rd_probability_benchmark(scenario_seeds = 1:50,
-	planner_seed = 12345,
-	h3_seed_start = 20_000,
-	n_h3_seeds = 500,
-	heading_modes = ("path_tangent",),
-	h3_sampling_modes = (:joint_valid, :independent_valid, :independent_allow_outside))
-
-
-##
-
-include(joinpath(PROJECT_ROOT, "scripts", "analysis_b9_mujoco_rd_probability.jl"))
-add_geometric_h3_to_mujoco_results(
-    n_geometric_h3_samples = 1000,
-)
-save_mujoco_rd_probability_plots(
-    input_filename = "benchmark9_mujoco_rd_probability_with_geometric_h3.jld2",
-)
+if abspath(PROGRAM_FILE) == @__FILE__
+	run_mujoco_rd_probability_benchmark(
+		scenario_seeds = 1:50,
+		planner_seed = 12345,
+		h3_seed_start = 20_000,
+		n_h3_seeds = 500,
+		heading_modes = ("path_tangent",),
+		h3_sampling_modes = (:joint_valid, :independent_valid, :independent_allow_outside),
+	)
+	add_geometric_h3_to_mujoco_benchmark_results(n_geometric_h3_samples = 1000)
+	save_mujoco_rd_probability_benchmark_plots(
+		input_filename = "benchmark9_mujoco_rd_probability_with_geometric_h3.jld2",
+	)
+end

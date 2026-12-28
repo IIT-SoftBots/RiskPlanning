@@ -22,45 +22,10 @@ function wilson_interval(k::Integer, n::Integer; z::Real = 1.96)
 	return (max(0.0, center - margin), min(1.0, center + margin))
 end
 
-function fit_line_with_confband(x_in, y_in; level = 0.95, n_grid = 250)
-	x = Float64.(x_in)
-	y = Float64.(y_in)
-	mask = isfinite.(x) .& isfinite.(y)
-	x = x[mask]
-	y = y[mask]
-	n = length(x)
-	n < 3 && error("Need at least 3 finite points for regression. Got n=$n")
-
-	xbar = mean(x)
-	ybar = mean(y)
-	Sxx = sum((x .- xbar).^2)
-	Sxy = sum((x .- xbar) .* (y .- ybar))
-	beta = Sxy / Sxx
-	alpha = ybar - beta * xbar
-	yhat = alpha .+ beta .* x
-	sse = sum((y .- yhat).^2)
-	sigma2 = sse / (n - 2)
-	se_beta = sqrt(sigma2 / Sxx)
-	se_alpha = sqrt(sigma2 * (1 / n + (xbar^2) / Sxx))
-	tcrit = quantile(TDist(n - 2), 1 - (1 - level) / 2)
-
-	x_grid = collect(range(minimum(x), maximum(x), length = n_grid))
-	y_pred = alpha .+ beta .* x_grid
-	se_mean = sqrt.(sigma2 .* (1 / n .+ (x_grid .- xbar).^2 ./ Sxx))
-	band = tcrit .* se_mean
-	return (
-		alpha = alpha,
-		beta = beta,
-		se_alpha = se_alpha,
-		se_beta = se_beta,
-		tcrit = tcrit,
-		x_grid = x_grid,
-		y_pred = y_pred,
-		y_lo = y_pred .- band,
-		y_hi = y_pred .+ band,
-		n = n,
-	)
+if !isdefined(@__MODULE__, :BenchmarkRegression)
+	include(joinpath(@__DIR__, "common", "regression.jl"))
 end
+using .BenchmarkRegression: fit_line_with_confband
 
 function h3_sampling_mode_values(df::DataFrame)
 	if :H3SamplingMode in propertynames(df)
@@ -153,14 +118,14 @@ function _mode_label(h3_sampling_mode)
 end
 
 function _fit_label(prefix, fit)
-	delta_alpha = fit.tcrit * fit.se_alpha
-	delta_beta = fit.tcrit * fit.se_beta
+	delta_alpha = fit.tcrit * fit.seα
+	delta_beta = fit.tcrit * fit.seβ
 	return @sprintf(
 		"%s: y = %.3f ± %.3f + (%.2f ± %.2f)x",
 		prefix,
-		fit.alpha,
+		fit.α,
 		delta_alpha,
-		fit.beta,
+		fit.β,
 		delta_beta,
 	)
 end
@@ -476,4 +441,6 @@ function analyze_mujoco_rd_probability(; input_filename = "benchmark9_mujoco_rd_
 	return save_mujoco_rd_probability_plots(df)
 end
 
-analyze_mujoco_rd_probability()
+if abspath(PROGRAM_FILE) == @__FILE__
+	analyze_mujoco_rd_probability()
+end

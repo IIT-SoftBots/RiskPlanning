@@ -2,6 +2,7 @@ using DrWatson
 @quickactivate "RiskPlanning"
 
 using RiskPlanning
+using RiskPlanning.ReportingUtils: process_sampler_results_to_summary, sampler_summary_to_latex
 using DataFrames
 using Random
 using Printf
@@ -111,25 +112,14 @@ function run_sampler_benchmark(;
     
     return df_raw
 end
-##
 
+function run_sampler_benchmark_report(; scenario_to_show="Risk Trap", benchmark_kwargs...)
+	raw_results = run_sampler_benchmark(; benchmark_kwargs...)
+	summary = process_sampler_results_to_summary(raw_results)
+	println(sampler_summary_to_latex(summary, scenario_to_show))
+	return summary
+end
 
-    raw_results_df = run_sampler_benchmark()
-##
-    # Immediately process and display the results using the new reporting functions
-    println("\n" * "="^120)
-    println("GENERATING SUMMARY TABLES AND LATEX OUTPUT")
-    println("="^120)
-    
-    # Load the reporting utilities (assuming they are in the RiskPlanning module)
-    using RiskPlanning.ReportingUtils
-
-    # Process the raw data into a summary table
-    summary_df = process_sampler_results_to_summary(raw_results_df)
-
-    # Generate and print a LaTeX table for one of the scenarios as a demonstration
-    scenario_to_show = "Risk Trap"
-    println("\n--- LaTeX Table for Scenario: '$scenario_to_show' ---")
-    
-    latex_string = sampler_summary_to_latex(summary_df, scenario_to_show)
-    println(latex_string)
+if abspath(PROGRAM_FILE) == @__FILE__
+	run_sampler_benchmark_report()
+end

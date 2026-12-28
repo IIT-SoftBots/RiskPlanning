@@ -161,4 +161,6 @@ end
 ##
 
 # --- Execution ---
-run_3d_benchmark()
+if abspath(PROGRAM_FILE) == @__FILE__
+	run_3d_benchmark()
+end

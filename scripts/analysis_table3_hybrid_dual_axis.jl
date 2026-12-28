@@ -85,4 +85,6 @@ function plot_table3_hybrid_dual_axis()
     return fig
 end
 
-plot_table3_hybrid_dual_axis()
+if abspath(PROGRAM_FILE) == @__FILE__
+	plot_table3_hybrid_dual_axis()
+end

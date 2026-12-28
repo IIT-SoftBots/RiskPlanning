@@ -206,4 +206,6 @@ function main_analysis()
 end
 
 # --- Execution ---
-main_analysis()
+if abspath(PROGRAM_FILE) == @__FILE__
+	main_analysis()
+end

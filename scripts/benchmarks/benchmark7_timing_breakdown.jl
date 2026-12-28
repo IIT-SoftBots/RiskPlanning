@@ -291,4 +291,6 @@ end
 ##
 
 # --- Execution ---
-run_timing_breakdown_benchmark()
+if abspath(PROGRAM_FILE) == @__FILE__
+	run_timing_breakdown_benchmark()
+end

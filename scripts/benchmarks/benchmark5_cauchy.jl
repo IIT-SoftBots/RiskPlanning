@@ -116,4 +116,6 @@ function run_cauchy_benchmark(;
 end
 
 # --- Execution ---
-run_cauchy_benchmark()
+if abspath(PROGRAM_FILE) == @__FILE__
+	run_cauchy_benchmark()
+end

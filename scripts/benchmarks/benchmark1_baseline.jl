@@ -154,4 +154,6 @@ function run_paper_reproduction_benchmark(;
 end
 
 # --- Execution ---
-run_paper_reproduction_benchmark()
+if abspath(PROGRAM_FILE) == @__FILE__
+	run_paper_reproduction_benchmark()
+end

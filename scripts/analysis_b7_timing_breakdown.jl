@@ -5,10 +5,14 @@ using RiskPlanning
 using DataFrames
 using DataFramesMeta
 using JLD2
-using GLMakie
 using CairoMakie
 using Statistics
 using Colors
+
+if !isdefined(@__MODULE__, :ScriptDisplay)
+	include(joinpath(@__DIR__, "common", "display.jl"))
+end
+using .ScriptDisplay: display_interactive
 
 function ensure_mini_b7_columns(df::DataFrame)
 	cols = Set(Symbol.(names(df)))
@@ -187,8 +191,10 @@ function build_big_grid_plot(df::DataFrame, color_map::Dict{Tuple{Symbol, String
 	return fig
 end
 
-function main(do_save=true)
-	results_path = datadir("benchmarks", "benchmark7_timing_breakdown.jld2")
+function analyze_timing_breakdown(do_save=true;
+	input_path=datadir("benchmarks", "benchmark7_timing_breakdown.jld2"), output_dir=plotsdir(),
+)
+	results_path = input_path
 	if !isfile(results_path)
 		@error "Results file not found. Please run benchmark7_timing_breakdown.jl first."
 		return
@@ -215,12 +221,14 @@ function main(do_save=true)
 	if do_save
 		CairoMakie.activate!()
 		output_name = "analysis_b7_timing_grid.pdf"
-		save(plotsdir(output_name), fig)
-		@info "Saved plots/$output_name"
+		mkpath(output_dir)
+		save(joinpath(output_dir, output_name), fig)
+		@info "Saved timing grid" path=joinpath(output_dir, output_name)
 	else
-		GLMakie.activate!()
-		display(GLMakie.Screen(), fig)
+		display_interactive(fig)
 	end
 end
-##
-main()
+
+if abspath(PROGRAM_FILE) == @__FILE__
+	analyze_timing_breakdown()
+end

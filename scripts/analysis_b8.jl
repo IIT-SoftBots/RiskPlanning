@@ -80,4 +80,6 @@ end
 
 ##
 
-analyze_lshape_radius()
+if abspath(PROGRAM_FILE) == @__FILE__
+	analyze_lshape_radius()
+end

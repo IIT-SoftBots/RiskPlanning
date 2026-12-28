@@ -108,4 +108,6 @@ function run_sensitivity_benchmark(;
 end
 
 # --- Execution ---
-run_sensitivity_benchmark()
+if abspath(PROGRAM_FILE) == @__FILE__
+	run_sensitivity_benchmark()
+end

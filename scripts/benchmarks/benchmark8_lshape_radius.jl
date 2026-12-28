@@ -104,4 +104,6 @@ function run_lshape_radius_benchmark(;
 end
 
 # --- Execution ---
-run_lshape_radius_benchmark()
+if abspath(PROGRAM_FILE) == @__FILE__
+	run_lshape_radius_benchmark()
+end

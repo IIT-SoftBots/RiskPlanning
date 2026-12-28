@@ -124,4 +124,6 @@ function analyze_sensitivity_results()
 end
 
 # --- Execution ---
-analyze_sensitivity_results()
+if abspath(PROGRAM_FILE) == @__FILE__
+	analyze_sensitivity_results()
+end
