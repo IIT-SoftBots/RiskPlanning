@@ -121,7 +121,7 @@ by every concrete subtype of `AbstractPlanner`.
 # Arguments
 - `planner`: An instance of an `AbstractPlanner` subtype (e.g., `RRTStar`).
 - `problem`: The `PlanningProblem` to be solved.
-- `finder_factory`: A function that creates a `NeighborFinder`, e.g., `make_kdtree_finder`.
+- `finder_factory`: A function that creates a `NeighborFinder`, e.g., `make_growing_kdtree_finder`.
 """
 function plan! end
 

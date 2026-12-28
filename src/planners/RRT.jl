@@ -108,12 +108,12 @@ struct RRTStarSearch{P <: RRTStar, PR <: PlanningProblem, S <: RRTStarState, E <
 end
 
 """
-    plan!(planner::RRTStar, problem, finder_factory = make_ntree_finder; instrument = false)
+    plan!(planner::RRTStar, problem, finder_factory = make_growing_kdtree_finder; instrument = false)
 
-Run RRT*. `finder_factory` creates the spatial data structure, for instance `make_kdtree_finder`. `instrument` is `true`
+Run RRT*. `finder_factory` creates the spatial data structure, for instance `make_ntree_finder`. `instrument` is `true`
 or a `TimerOutput` to time the phases, and `:kernels` to time the edge costs and collision checks too, which is slow.
 """
-function PlanningCore.plan!(planner::RRTStar, problem::PlanningProblem{N, T}, finder_factory = make_ntree_finder; instrument::Instrument = false) where {N, T}
+function PlanningCore.plan!(planner::RRTStar, problem::PlanningProblem{N, T}, finder_factory = make_growing_kdtree_finder; instrument::Instrument = false) where {N, T}
 	timers = planner_timers(instrument)
 	timer = timers.phases
 	budget = SearchBudget(planner.max_time)

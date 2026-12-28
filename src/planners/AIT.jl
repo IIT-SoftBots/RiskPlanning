@@ -92,7 +92,7 @@ end
 include("ait/reverse_state.jl")
 include("ait/reverse_search.jl")
 
-PlanningCore.plan!(planner::AITStar, problem::PlanningProblem{N, T}, finder_factory = make_ntree_finder; instrument::Instrument = false) where {N, T} =
+PlanningCore.plan!(planner::AITStar, problem::PlanningProblem{N, T}, finder_factory = make_growing_kdtree_finder; instrument::Instrument = false) where {N, T} =
 	run_batch_search(planner, problem, ReverseGuide(AITReverseState(T, planner.n_samples + 1), AITReverseBuffers(), Ref(0)), finder_factory, instrument)
 
 "Cost to the goal from a reverse search on the same graph, repaired whenever an edge is rejected."

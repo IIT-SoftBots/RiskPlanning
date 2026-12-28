@@ -45,7 +45,7 @@ planner = RRTStar(
 	sampler = FrontierSampler(goal_bias = 0.05),
 )
 
-solution = plan!(planner, problem, make_ntree_finder)
+solution = plan!(planner, problem)
 
 if is_successful(solution)
 	summarize_solution(solution, problem, planner)
@@ -123,7 +123,7 @@ julia --project=. scripts/analysis_b7_timing_breakdown.jl
 
 Commands such as the timing benchmark and its analysis can also be included in a Julia session to call their functions with explicit settings. Inclusion defines functions without running the default benchmark or rendering figures.
 
-For a small headless planning demo, run `julia --project=. scripts/test.jl`. Use `make_buffered_kdtree_finder` as the third argument to `plan!` to try the append-only buffered KD-tree. Its `rebuild_batch` keyword sets the maximum number of pending insertions.
+For a small headless planning demo, run `julia --project=. scripts/test.jl`. The planners index their nodes with a KD-tree that grows with them. To try another index, pass its factory as the third argument to `plan!`, for instance `make_ntree_finder`, `make_bucket_ntree_finder` or `make_buffered_kdtree_finder`.
 
 To see where the time of a run goes, call `plan!(planner, problem; instrument = true)` and `print_breakdown(solution)`. This times the phases and costs little. `instrument = :kernels` also times every edge cost and collision check. That slows the run down, more so with many Julia threads, so the breakdown estimates the cost of the timers and shows it on its own line. Leave `instrument` out when the planning time itself is measured.
 

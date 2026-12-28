@@ -74,7 +74,7 @@ function BITStar(;
 	)
 end
 
-PlanningCore.plan!(planner::BITStar, problem::PlanningProblem{N, T}, finder_factory = make_ntree_finder; instrument::Instrument = false) where {N, T} =
+PlanningCore.plan!(planner::BITStar, problem::PlanningProblem{N, T}, finder_factory = make_growing_kdtree_finder; instrument::Instrument = false) where {N, T} =
 	run_batch_search(planner, problem, StaticGuide{T}(), finder_factory, instrument)
 
 "Lower bounds that do not change during the search. If the neighbours are limited, the nearest ones are taken."
