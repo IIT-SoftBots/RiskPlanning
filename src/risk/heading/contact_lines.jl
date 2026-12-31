@@ -194,7 +194,7 @@ end
 	d1 = dc * delta - tangent - law.kρ
 	Wd = W * d
 	E = (dot(d, Wd) + (θ - law.m)^2 * law.precision) / 2
-	return E, dot(d1, Wd) + (θ - law.m) * law.precision, dot(d1, W * d1) + ddc * dot(delta, Wd) + law.precision, (; c, W, Wd, d1, determinant)
+	return E, dot(d1, Wd) + (θ - law.m) * law.precision, dot(d1, W * d1) + ddc * dot(delta, Wd) + law.precision, (; c, dc, W, Wd, d1, determinant)
 end
 "Likeliest heading on a contact line by Newton's method, and the width of the density around it."
 @inline function _likeliest(law, delta, tangent, θ)
@@ -208,6 +208,16 @@ end
 	end
 	E, _, E2, parts = _exponent(law, delta, tangent, θ)
 	return θ, 1 / sqrt(max(E2, law.precision)), E, parts
+end
+"""
+One Newton step from a guess of the likeliest heading: the parabola through the guess gives mode, width and peak. The
+other parts are those at the guess. Good enough where the guess is predicted from a nearby mode (see `_contact_flux`).
+"""
+@inline function _one_step(law, delta, tangent, θ)
+	E, E1, E2, parts = _exponent(law, delta, tangent, θ)
+	bend = max(E2, law.precision)
+	step = E1 / bend
+	return clamp(θ - step, -3.0, 3.0), 1 / sqrt(bend), E - E1 * step / 2, parts
 end
 
 "Mean and standard deviation of the closing speed at a contact with heading error `θ`."
@@ -235,10 +245,10 @@ end
 "Contacts whose density is below `exp(-_NEGLIGIBLE)` of its peak are left out."
 const _NEGLIGIBLE = 35.0
 
-"Integral over the heading for one contact point: rate per unit length of the side."
+"Integral over the heading for one contact point, from a predicted likeliest heading `guess`: rate per unit length of the side."
 @inline function _line_flux(side, law, x::ContactPoint, headings, guess)
 	delta, tangent = x.β - x.a, J2 * (x.β + x.a) / 2
-	θ, τ, E, parts = _likeliest(law, delta, tangent, guess)
+	θ, τ, E, parts = _one_step(law, delta, tangent, guess)
 	u0, u1 = (headings[1] - θ) / τ, (headings[2] - θ) / τ
 	E + max(u0, -u1, 0.0)^2 / 2 > _NEGLIGIBLE && return 0.0
 	# the closing speed is linearised where the density has its mass
@@ -264,6 +274,7 @@ end
 function _contact_flux(r::ContactLines{N}, law, point::F, len, range, interval) where {N, F}
 	# place of the likeliest contact and spread along the side, from the density alone
 	q, width, θ = len / 2, len, law.m # `q` may leave the side: the density then only falls along it
+	at, turn = q, 0.0
 	for _ in 1:2
 		at = clamp(q, 0.0, len)
 		x = point(at)
@@ -274,6 +285,9 @@ function _contact_flux(r::ContactLines{N}, law, point::F, len, range, interval) 
 		cross = dot(dq, parts.W * parts.d1)
 		slope = dot(dq, parts.Wd) + cross * (inside - θ) # E along q at the nearest allowed heading
 		bend = dot(dq, parts.W * dq) - (inside == θ ? cross^2 * τ^2 : 0.0)
+		# how the likeliest heading turns along the side, by implicit differentiation of E_θ = 0: -E_θq / E_θθ
+		dd1 = parts.dc * (x.dβ - x.da) - J2 * (x.dβ + x.da) / 2
+		turn = -(dot(dd1, parts.Wd) + cross) * τ^2
 		bend > 0 || break
 		q, width = at - slope / bend, 1 / sqrt(bend)
 		nearest = E + ((inside - θ) / τ)^2 / 2 # exponent at `at`, before the step along the side
@@ -283,10 +297,13 @@ function _contact_flux(r::ContactLines{N}, law, point::F, len, range, interval) 
 	x, w = _nodes(Val(N))
 	total = 0.0
 	for i in 1:N
-		p = point(q + width * (u0 + (u1 - u0) * x[i]))
+		s = q + width * (u0 + (u1 - u0) * x[i])
+		p = point(s)
 		headings = isnothing(interval) ? _common(p.headings, range) : interval
 		headings[2] > headings[1] || continue
-		total += w[i] * _line_flux(r.side, law, p, headings, θ)
+		# the mode predicted from the last search is refined by one Newton step instead of a full search
+		guess = clamp(θ + turn * (s - at), -3.0, 3.0)
+		total += w[i] * _line_flux(r.side, law, p, headings, guess)
 	end
 	return total * (u1 - u0) * width
 end
