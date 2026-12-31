@@ -1,5 +1,8 @@
 # Performance of uncertain bicycle planning
 
+Decisions and measurements of the later work on the entry-count branch (ErrorFunctions, lazy graph, Newton and tangent
+searches in `ContactLines`) are in [PERFORMANCE_DECISIONS.md](PERFORMANCE_DECISIONS.md).
+
 The highest measured payoff was in heading verification and fixed-heading evaluation. For search with `ContactLines()`, the next experiments should target the number of contact integrals evaluated and the cost of each Newton search. Moment propagation is a smaller part of the measured path cost.
 
 ## Follow-up against f34aeac
