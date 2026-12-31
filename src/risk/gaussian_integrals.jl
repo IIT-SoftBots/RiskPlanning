@@ -4,27 +4,52 @@ One-dimensional Gaussian integrals and quadrature nodes, written so that they st
 module GaussianIntegrals
 
 using LinearAlgebra
-using SpecialFunctions
 using StaticArrays
+using ErrorFunctions: ErrorFunctions
+using ForwardDiff: Dual, value, partials
 
 const SQRT2 = sqrt(2.0)
 const INV_SQRT2PI = 1 / sqrt(2π)
+const TWO_INV_SQRTPI = 2 / sqrt(π)
+
+# Pure-Julia error functions: faster than SpecialFunctions, accurate to a few ulp, usable on GPUs.
+# ErrorFunctions has no ForwardDiff rules, and path refinement differentiates through these.
+_erfc(x::Real) = ErrorFunctions.erfc(x)
+_erfcx(x::Real) = ErrorFunctions.erfcx(x)
+"`erf(y) - erf(x)`, without cancellation when both lie in the same tail."
+_erf(x::Real, y::Real) = ErrorFunctions.erf(x, y)
+function _erfc(d::Dual{T}) where {T}
+	x = value(d)
+	return Dual{T}(_erfc(x), -TWO_INV_SQRTPI * exp(-x^2) * partials(d))
+end
+function _erfcx(d::Dual{T}) where {T}
+	x = value(d)
+	f = _erfcx(x)
+	return Dual{T}(f, (2x * f - TWO_INV_SQRTPI) * partials(d))
+end
+function _erf(x::Dual{T}, y::Dual{T}) where {T}
+	a, b = value(x), value(y)
+	return Dual{T}(_erf(a, b), TWO_INV_SQRTPI * (exp(-b^2) * partials(y) - exp(-a^2) * partials(x)))
+end
+_erf(x::Dual{T}, y::Real) where {T} = _erf(x, Dual{T}(y, zero(partials(x))))
+_erf(x::Real, y::Dual{T}) where {T} = _erf(Dual{T}(x, zero(partials(y))), y)
+
 _phi(x) = INV_SQRT2PI * exp(-x^2 / 2)
-_Phi(x) = erfc(-x / SQRT2) / 2
+_Phi(x) = _erfc(-x / SQRT2) / 2
 "Gaussian mass of `[a, b]`, accurate in both tails."
-_mass(a, b) = erf(a / SQRT2, b / SQRT2) / 2
+_mass(a, b) = _erf(a / SQRT2, b / SQRT2) / 2
 
 "`exp(c)` times the Gaussian mass of `[a, b]`, without overflow far in the tails."
 function _exp_mass(c, a, b)
 	a > 0 || b < 0 || return exp(c) * _mass(a, b)
 	l, h = a > 0 ? (a, b) : (-b, -a)
-	return exp(c - l^2 / 2) * (erfcx(l / SQRT2) - exp((l - h) * (l + h) / 2) * erfcx(h / SQRT2)) / 2
+	return exp(c - l^2 / 2) * (_erfcx(l / SQRT2) - exp((l - h) * (l + h) / 2) * _erfcx(h / SQRT2)) / 2
 end
 
 "Mean positive part `E(x + Z)⁺` of a unit Gaussian, without cancellation for negative `x`."
 _psi(x) = x > -5 ? x * _Phi(x) + _phi(x) : _phi(x) * _psi_tail(-x)
 # φ(x)[1 - |x| m(|x|)] with the Mills ratio m
-_psi_tail(y) = y < _FAR ? 1 - y * sqrt(π / 2) * erfcx(y / SQRT2) : (1 - 3 / y^2) / y^2
+_psi_tail(y) = y < _FAR ? 1 - y * sqrt(π / 2) * _erfcx(y / SQRT2) : (1 - 3 / y^2) / y^2
 "Beyond this distance the difference above loses its digits and the asymptotic series is exact enough."
 const _FAR = 1e3
 
@@ -37,7 +62,7 @@ function _log_psi(x)
 		return ψ, h, h^2 - p / ψ
 	end
 	x < -_FAR && return _phi(x) * _psi_tail(-x), -x - 2 / x, one(x)
-	mills = sqrt(π / 2) * erfcx(-x / SQRT2)
+	mills = sqrt(π / 2) * _erfcx(-x / SQRT2)
 	r = 1 + x * mills
 	h = mills / r
 	return _phi(x) * r, h, h^2 - 1 / r
@@ -48,7 +73,7 @@ function _truncated_mean(a, b)
 	a > 0 || b < 0 || return (_phi(a) - _phi(b)) / _mass(a, b)
 	l, h = a > 0 ? (a, b) : (-b, -a)
 	d = exp((l - h) * (l + h) / 2)
-	m = 2 * INV_SQRT2PI * (1 - d) / (erfcx(l / SQRT2) - d * erfcx(h / SQRT2))
+	m = 2 * INV_SQRT2PI * (1 - d) / (_erfcx(l / SQRT2) - d * _erfcx(h / SQRT2))
 	return clamp(a > 0 ? m : -m, a, b)
 end
 
