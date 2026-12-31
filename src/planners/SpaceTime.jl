@@ -13,7 +13,7 @@ using ..PathObjectives
 using ..EntryCountCosts: EntryCountCost
 using ..PathRefinement
 using ..SceneProblems
-using ..SceneProblems: search_problem, sliding_region, solved, failed
+using ..SceneProblems: search_problem, sliding_region, solved, failed, TieBreaker
 using ..SolutionUtils: backtrack_path, is_successful
 using LinearAlgebra
 using NearestNeighbors
@@ -24,13 +24,17 @@ using StaticArrays
 export SpaceTimeGraph
 
 """
-	SpaceTimeGraph(; n_samples = 3000, reach = nothing, reach_schedule = constant_radius_fn, goal_fraction = 0.02, seed = nothing)
+	SpaceTimeGraph(; n_samples = 3000, reach = nothing, reach_schedule = constant_radius_fn, goal_fraction = 0.02, seed = nothing, lazy = true)
 
 Planner for a cost that depends on the time of travel. Samples `n_samples` states `(x, y, t)` in the workspace, a
 fraction of them at the centre of the goal, and connects two states if the second can be reached from the first within
 the speed limit and within `reach` seconds, the search radius (by default that of the problem). With
 `reach_schedule = OptimalRadius()` it shrinks with `n_samples`, and the plans still converge to the best one. Every state
 needs some ten possible parents (`expected_parents`); with too few the plans zigzag.
+
+With `lazy = true` an edge is priced only if it can still improve its state: parents that cannot be reached from the
+start are skipped, and the others are tried from the cheapest cost to come. The costs are those of `lazy = false`, which
+prices every edge first; only among parents that tie exactly may the choice differ.
 """
 Base.@kwdef struct SpaceTimeGraph{F <: Function} <: AbstractPlanner
 	n_samples::Int = 3000
@@ -38,6 +42,7 @@ Base.@kwdef struct SpaceTimeGraph{F <: Function} <: AbstractPlanner
 	reach_schedule::F = constant_radius_fn
 	goal_fraction::Float64 = 0.02
 	seed::Union{Nothing, Int} = nothing
+	lazy::Bool = true
 end
 
 """
@@ -52,7 +57,9 @@ function PlanningCore.plan!(planner::SpaceTimeGraph, problem::PlanningProblem{3,
 	_check_cost(objective, problem.bvp.cost)
 	start_time = time()
 	states = _sample_states(planner, problem)
-	costs, best = _sweep(_incoming_edges(states, problem, problem.bvp.constraints.vmax, _reach(planner, problem)))
+	vmax, back = problem.bvp.constraints.vmax, _reach(planner, problem)
+	costs, best = planner.lazy ? _lazy_sweep(states, _candidate_parents(states, problem, vmax, back), problem.bvp.cost) :
+		_sweep(_incoming_edges(states, problem, vmax, back))
 	tree, kept, kept_costs = _reached_tree(states, costs, best)
 	return _solution(planner, problem, objective, tree, kept, kept_costs, time() - start_time)
 end
@@ -108,21 +115,97 @@ end
 
 "For each state the edges `(parent, cost)` that lead to it within the speed limit and the reach. States are processed in parallel."
 function _incoming_edges(states::Vector{SVector{3, T}}, problem, vmax, back) where {T}
+	parents = _candidate_parents(states, problem, vmax, back)
+	return tmap(eachindex(states)) do j
+		Tuple{Int, T}[(i, problem.bvp.cost(states[i], states[j])) for i in parents[j]]
+	end
+end
+
+"For each state the earlier states that reach it within the speed limit, the reach and free space, in parallel."
+function _candidate_parents(states::Vector{SVector{3, T}}, problem, vmax, back) where {T}
 	# possible parents lie in a cone of height `back` behind a state: search the ball around it, in units of time
 	scale = SVector(1 / vmax, 1 / vmax, one(T))
 	index = KDTree([x .* scale for x in states])
 	return tmap(eachindex(states)) do j
 		x = states[j]
 		c = (x - SVector(zero(T), zero(T), back / 2)) .* scale
-		out = Tuple{Int, T}[]
+		out = Int[]
 		for i in inrange(index, c, back * sqrt(T(5)) / 2)
 			d = x - states[i]
 			0 < d[3] <= back && d[1]^2 + d[2]^2 <= (vmax * d[3])^2 || continue
 			is_free_motion(problem.checker, states[i], x) || continue
-			push!(out, (i, problem.bvp.cost(states[i], x)))
+			push!(out, i)
 		end
 		out
 	end
+end
+
+"A lower bound on the cost of the edge from `a` to `b`, that an edge can cost without computing it."
+_edge_lower_bound(cost, a, b) = zero(eltype(a))
+_edge_lower_bound(cost::EntryCountCost, a, b) = cost.λ * (b[3] - a[3])
+_edge_lower_bound(cost::TieBreaker, a, b) = _edge_lower_bound(cost.entries, a, b) + cost.effort * ((b[1] - a[1])^2 + (b[2] - a[2])^2) / (b[3] - a[3])
+
+"""
+Best cost to come and parent of every state, pricing only edges that can still improve their state. A state is priced as
+soon as all its parents are, by whichever thread is free: the graph is deep (states at the goal position follow one
+another), so layers of independent states would be thin and leave threads waiting.
+"""
+function _lazy_sweep(states::Vector{SVector{3, T}}, parents::Vector{Vector{Int}}, cost) where {T}
+	n = length(states)
+	reached = falses(n)
+	reached[1] = true
+	for j in 2:n # parents that cannot be reached from the start are never priced
+		filter!(i -> reached[i], parents[j])
+		reached[j] = !isempty(parents[j])
+	end
+	costs, best = fill(T(Inf), n), zeros(Int, n)
+	costs[1] = zero(T)
+	jobs = count(reached) - 1
+	jobs == 0 && return costs, best
+	children = [Int[] for _ in 1:n]
+	for j in 2:n, i in parents[j]
+		push!(children[i], j)
+	end
+	waiting = [Threads.Atomic{Int}(length(parents[j])) for j in 1:n]
+	ready = Channel{Int}(n)
+	release(i) = foreach(j -> Threads.atomic_sub!(waiting[j], 1) == 1 && put!(ready, j), children[i])
+	release(1)
+	done = Threads.Atomic{Int}(0)
+	workers = min(Threads.nthreads(), jobs)
+	@sync for _ in 1:workers
+		Threads.@spawn try
+			while true
+				j = take!(ready)
+				j == 0 && break
+				_best_parent!(costs, best, states, parents[j], j, cost)
+				release(j)
+				if Threads.atomic_add!(done, 1) == jobs - 1 # the last state: stop every worker
+					foreach(_ -> put!(ready, 0), 1:workers)
+				end
+			end
+		catch err
+			close(ready, err) # the other workers stop too, instead of waiting forever
+			rethrow()
+		end
+	end
+	return costs, best
+end
+
+"Try the parents of state `j` from the least bound on the total, and stop when no other can do better."
+function _best_parent!(costs::Vector{T}, best, states, parents, j, cost) where {T}
+	isempty(parents) && return nothing
+	x = states[j]
+	order = sort!([(costs[i] + _edge_lower_bound(cost, states[i], x), i) for i in parents])
+	total, parent = T(Inf), 0
+	for (bound, i) in order
+		bound >= total && break
+		c = costs[i] + cost(states[i], x)
+		if c < total
+			total, parent = c, i
+		end
+	end
+	costs[j], best[j] = total, parent
+	return nothing
 end
 
 "Cost of the best path from the first state to every state, and its last parent. Parents come first in the order of time."
