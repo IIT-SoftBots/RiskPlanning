@@ -88,16 +88,36 @@ end
 "Integral of `φ(u) ψ(a + b u)` over `[u0, u1]`."
 function _side_integral end
 
+"""
+Mean of the Gaussian of mean `μ` and precision `s²` truncated to `[u0, u1]`, minus `μ`: zero when both ends are more than
+four widths away, where the shift is below `φ(4) ≈ 1e-4` widths and only moves a tangent point.
+"""
+@inline function _truncation_shift(μ, s, u0, u1)
+	l, r = s * (u0 - μ), s * (u1 - μ)
+	return l < -4 && r > 4 ? zero(μ) : _truncated_mean(l, r) / s
+end
+
 "Integral of `φ(u)` times the tangent of `log ψ` with a quadratic term of size `curvature`, tangent near the best point."
 function _tangent_integral(a, b, u0, u1, curvature::F) where {F}
+	# any tangent point is valid; a good one is the mean ū of the tilted, truncated Gaussian, found by fixed point
 	ū = clamp(zero(a), u0, u1)
-	for _ in 1:2 # any tangent point is valid; a good one is the mean of the tilted, truncated Gaussian
-		_, h, c = _log_psi(a + b * ū)
-		s = sqrt(1 + b^2 * c)
-		μ = (b * h + b^2 * c * ū) / s^2
-		ū = clamp(μ + _truncated_mean(s * (u0 - μ), s * (u1 - μ)) / s, u0, u1)
-	end
 	ψ, h, c = _log_psi(a + b * ū)
+	s = sqrt(1 + b^2 * c)
+	μ = (b * h + b^2 * c * ū) / s^2
+	shift = _truncation_shift(μ, s, u0, u1)
+	ū = clamp(μ + shift, u0, u1)
+	ψ, h, c = _log_psi(a + b * ū)
+	# the second step mostly moves ū by a millionth of a width: predict it with the same truncation shift, and take
+	# it only if it moves ū by more than a hundredth of a width
+	s = sqrt(1 + b^2 * c)
+	μ = (b * h + b^2 * c * ū) / s^2
+	if abs(clamp(μ + shift, u0, u1) - ū) * s >= 1e-2
+		next = clamp(μ + _truncation_shift(μ, s, u0, u1), u0, u1)
+		if abs(next - ū) * s >= 1e-2
+			ū = next
+			ψ, h, c = _log_psi(a + b * ū)
+		end
+	end
 	κ = b^2 * curvature(c)
 	# φ(u) ψ exp(λ(u-ū) - κ(u-ū)²/2), with λ = b h, is a Gaussian of precision 1+κ and mean μ
 	s = sqrt(1 + κ)
