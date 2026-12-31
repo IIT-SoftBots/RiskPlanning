@@ -12,7 +12,7 @@ using StaticArrays
 
 export AbstractErrorModel, NoError, FrozenError, RedrawnError, SettledError, TrackingLoop, ConstantVelocity
 export ErrorMoments, error_moments, position_variance, velocity_variance
-export draw, transition, advance, displace, is_static, is_redrawn
+export draw, transition, advance, displace, is_static, is_redrawn, has_constant_moments
 export BicycleError, PoseMoments, initial_moments, propagate_moments, turn_rates, mean_drift
 
 """
@@ -34,6 +34,8 @@ _isotropic(x::T) where {T} = SMatrix{2, 2, T, 4}(x, zero(T), zero(T), x)
 is_static(::AbstractErrorModel) = false
 "Does a new draw replace the error at each step, given that the run was safe so far?"
 is_redrawn(::AbstractErrorModel) = false
+"Are `error_moments(model, t)` the same at every time? Then whatever depends on them alone can be computed once."
+has_constant_moments(::AbstractErrorModel) = false
 
 # --- Errors that do not move ---
 
@@ -46,6 +48,7 @@ advance(rng, ::NoError, state, step) = state
 "Position `x` moved by the error."
 displace(x, ::NoError, state) = x
 is_static(::NoError) = true
+has_constant_moments(::NoError) = true
 
 "The error is drawn once and does not change during the motion (hypothesis H3). `law` is a distribution context."
 struct FrozenError{N, T, C <: AbstractDistributionContext, L} <: AbstractErrorModel
@@ -78,6 +81,7 @@ advance(rng, ::StaticError, state, step) = state
 displace(x, ::StaticError, state) = x + state
 is_static(::StaticError) = true
 is_redrawn(::RedrawnError) = true
+has_constant_moments(::StaticError) = true
 
 """
 	SettledError(position, velocity)
@@ -90,6 +94,7 @@ struct SettledError{T} <: AbstractErrorModel
 end
 error_moments(e::SettledError, t) = ErrorMoments(e.position, zero(e.position), e.velocity)
 draw(rng, ::SettledError) = error("SettledError has no dynamics to simulate; use TrackingLoop.")
+has_constant_moments(::SettledError) = true
 
 # --- Errors with a velocity: linear dynamics, the same on both axes ---
 
@@ -107,6 +112,7 @@ TrackingLoop(; Kp, Kd, position_std) = TrackingLoop(promote(float(Kp), float(Kd)
 position_variance(r::TrackingLoop) = r.noise / (2 * r.Kp * r.Kd)
 velocity_variance(r::TrackingLoop) = r.noise / (2 * r.Kd)
 error_moments(e::TrackingLoop{T}, t) where {T} = ErrorMoments(_isotropic(position_variance(e)), _isotropic(zero(T)), _isotropic(velocity_variance(e)))
+has_constant_moments(::TrackingLoop) = true
 
 """
 	ConstantVelocity(; position_std, velocity_std = 0, noise = 0)
@@ -124,6 +130,8 @@ ConstantVelocity(; position_std, velocity_std = 0.0, noise = 0.0) = ConstantVelo
 axis_moments(o::ConstantVelocity, t) =
 	(o.position + o.velocity * t^2 + o.noise * t^3 / 3, o.velocity * t + o.noise * t^2 / 2, o.velocity + o.noise * t)
 error_moments(e::ConstantVelocity, t) = ErrorMoments(map(_isotropic, axis_moments(e, t))...)
+"An obstacle that stands still at an unknown place."
+has_constant_moments(e::ConstantVelocity) = iszero(e.velocity) && iszero(e.noise)
 
 const LinearError = Union{TrackingLoop, ConstantVelocity}
 _system(e::TrackingLoop) = (SMatrix{2, 2}(0.0, -e.Kp, 1.0, -e.Kd), e.noise)

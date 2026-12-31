@@ -38,6 +38,53 @@ Flux of the side `x0 -> x1` is `A σ ∫ φ(u) ψ(a + b u) du` over `[u0, u1]`, 
 	return A, σ, a, b, -m / q, (l - m) / q
 end
 
+# The same flux in two stages, for a planner that prices many edges: what depends on the side alone, and what depends on
+# the side and the covariance, are computed once and reused for every relative path.
+
+"An oriented side `x0 -> x0 + l τ` of a collision set, with outer normal `n`."
+struct SideGeometry{T}
+	x0::SVector{2, T}
+	τ::SVector{2, T}
+	n::SVector{2, T}
+	l::T
+end
+function SideGeometry(x0::SVector{2, T}, x1::SVector{2, T}) where {T}
+	e = x1 - x0
+	l = norm(e)
+	τ = e / l
+	return SideGeometry{T}(x0, τ, SVector(τ[2], -τ[1]), l)
+end
+
+"The parts of `_side_parameters` that depend on the covariance and the side, but not on the relative path."
+struct SideConstants{T}
+	inv_s⊥::T
+	qqPτ::SVector{2, T} # q² Σ⁻¹ τ, so that m = -qqPτ ⋅ w0
+	inv_q::T
+	σ::T
+	n_σ::SVector{2, T}
+	Ktn_σ::SVector{2, T} # Kᵀ n / σ
+	b::T
+end
+@inline function SideConstants(cov::JointCovariance, s::SideGeometry)
+	τ, n = s.τ, s.n
+	s⊥ = sqrt(dot(n, cov.ww * n))
+	Pτ = cov.ww_inv * τ
+	q = 1 / sqrt(dot(τ, Pτ))
+	σ = sqrt(max(dot(n, cov.cond * n), 1e-18))
+	inv_s⊥, inv_q, inv_σ = 1 / s⊥, 1 / q, 1 / σ
+	b = -q * dot(cov.K * τ, n) * inv_σ
+	return SideConstants(inv_s⊥, q^2 * Pτ, inv_q, σ, n * inv_σ, (cov.K' * n) * inv_σ, b)
+end
+
+"Rate of entries through one side, as `side_flux(rule, cov, g, dg, x0, x1)` with its constants computed beforehand."
+@inline function side_flux(rule::AbstractSideRule, k::SideConstants, s::SideGeometry, g, dg)
+	w0 = g + s.x0
+	m = -dot(k.qqPτ, w0)
+	A = _phi(dot(w0, s.n) * k.inv_s⊥) * k.inv_s⊥
+	a = dot(dg, k.n_σ) - dot(k.Ktn_σ, w0 + m * s.τ)
+	return A * k.σ * _side_integral(rule, a, k.b, -m * k.inv_q, (s.l - m) * k.inv_q)
+end
+
 "Integral of `φ(u) ψ(a + b u)` over `[u0, u1]`."
 function _side_integral end
 

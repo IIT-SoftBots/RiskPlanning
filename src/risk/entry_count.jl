@@ -12,7 +12,7 @@ using StaticArrays
 
 export JointCovariance, joint_covariance, Boundary
 export AbstractSideRule, OnePoint, OnePointTilted, UpperBound, LowerBound, LogQuadratic, GaussPoints, FirstOrder
-export side_flux, entry_rate
+export side_flux, entry_rate, SideGeometry, SideConstants
 
 "Covariances of position error, of velocity error given the position, and the regression matrix `K`."
 struct JointCovariance{T}
