@@ -30,6 +30,7 @@ ti = time()
 	end
 	@testset "Entry counts and simulation" begin
 		include("entry_count.jl")
+		include("edge_pricing.jl")
 		include("pose_entry_count.jl")
 		include("scene_simulation.jl")
 		include("rare_contacts.jl")
