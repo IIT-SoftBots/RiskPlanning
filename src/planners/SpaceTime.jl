@@ -16,7 +16,7 @@ using ..PathObjectives
 using ..EntryCountCosts: EntryCountCost
 using ..PathRefinement
 using ..SceneProblems
-using ..SceneProblems: TieBreaker, search_problem, sliding_region, body_fits, top_speed, solved, failed
+using ..SceneProblems: TieBreaker, search_problem, sliding_region, body_fits, touches, top_speed, solved, failed
 using ..BicycleEdges
 using ..BicycleEdges: carried_price
 using ..Scenes: nominal_position

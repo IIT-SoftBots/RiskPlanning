@@ -13,7 +13,7 @@ using ..GaussianIntegrals: gauss_nodes
 using ..PoseEntryCount
 using ..PoseEntryCount: contact_geometry, walk_path, _targets, Encounter
 using ..SceneProblems
-using ..SceneProblems: body_fits
+using ..SceneProblems: body_fits, walls, touches_wall
 using LinearAlgebra
 using StaticArrays
 
@@ -93,11 +93,12 @@ end
 	BicycleEdge(problem; uncertainty, points = 4, effort = 1e-6)
 
 Expected entries on the drive between two states, and a tiny price on the effort `v² dt` that settles ties (see `TieBreaker`).
-Infinite if there is no such drive or if the body leaves the room. `points` are the points in time per half second.
+Infinite if there is no such drive, or if the planned body leaves the room or touches an obstacle whose place is certain. `points` are the points in time per half second.
 """
-struct BicycleEdge{P <: SceneProblem, G, L, K} <: CostFunctional
+struct BicycleEdge{P <: SceneProblem, G, L, K, W} <: CostFunctional
 	problem::P
 	targets::G
+	walls::W
 	law::L # a `SettledLaw`, or `nothing` if every state carries its own
 	carried::Vector{PoseMoments{Float64}}
 	effort::Float64
@@ -108,12 +109,12 @@ function BicycleEdge(problem::SceneProblem; uncertainty, points = 4, effort = 1e
 	(; error, speeds) = problem.scene.robot
 	speeds[1] > 0 || throw(ArgumentError("a bicycle needs a lowest speed above zero: see bicycle_robot"))
 	law = uncertainty == :settled ? SettledLaw(error, problem.first_error, speeds...) : nothing
-	return BicycleEdge(problem, _targets(ContactLines(), problem.scene), law, PoseMoments{Float64}[], effort, Val(points))
+	return BicycleEdge(problem, _targets(ContactLines(), problem.scene), walls(problem.scene), law, PoseMoments{Float64}[], effort, Val(points))
 end
 "The drive of an edge, if it is allowed."
 function drive(c::BicycleEdge, a, b)
 	path = drive(c.problem.scene.robot.error.dynamics, a, b, c.problem.scene.robot.speeds...)
-	return path !== nothing && body_fits(c.problem, path) ? path : nothing
+	return path !== nothing && body_fits(c.problem, path) && !touches_wall(c.walls, path, a[4]) ? path : nothing
 end
 _effort(c::BicycleEdge, path::ArcPath) = c.effort * sum(((a, v),) -> v * a.length, zip(path.arcs, path.speeds))
 

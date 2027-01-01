@@ -155,6 +155,16 @@ stay the same in another room. Start, goal, room, horizon and objective belong t
 (`SpaceTimeSampler`), how many, and how far edges reach belong to the planner: they change how good a plan is found, and not
 which plans are allowed.
 
+## Obstacles whose place is certain
+
+An edge on which the planned body touches an obstacle with `NoError` is rejected before it is priced, for both robots. The count
+alone does not forbid it: it charges about one entry for going in and nothing for staying inside. Such a plan collides with a
+probability of tens of per cent, so nothing useful is lost. It made the search of the bicycle a fifth to a quarter faster, and
+keeps paths through obstacles from taking the places of real ways around them. Uncertain obstacles are left to the count.
+
+- **Strict** at corners: a path whose planned body only grazes one is rejected too.
+- **Code:** `Wall` in `planning/scene_problem.jl`.
+
 ## The room
 
 The workspace is the room for the whole planned body. For one heading the reference point has a box of its own, the room

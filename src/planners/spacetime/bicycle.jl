@@ -74,7 +74,7 @@ function _narrow_graph(planner, search, objective, plan, value, rng, width, samp
 	return is_successful(again) && again.cost < value ? (again.path, again.cost) : (plan, value)
 end
 function _states_around(rng, search, plan, samples, width)
-	cost, goal, horizon = search.bvp.cost, search.goal.region.c, search.workspace.hi[4]
+	cost, goal = search.bvp.cost, search.goal.region.c
 	path, arrival = _driven(cost, plan), plan[end]
 	states = copy(plan)
 	for k in 1:samples
@@ -85,7 +85,7 @@ function _states_around(rng, search, plan, samples, width)
 			t = duration(path) * rand(rng)
 			push(state_at(path, t)[1], t) + noise
 		end
-		0 < x[4] <= horizon && body_fits(cost.problem, pop(x)) && push!(states, x)
+		_is_free(search, x) && push!(states, x)
 	end
 	sort!(view(states, 2:length(states)); by = last)
 	return states
@@ -93,6 +93,12 @@ end
 
 _reach(planner::SpaceTimeGraph, problem::PlanningProblem{4}) =
 	planner.reach_schedule(problem.bvp.constraints.reach, planner.n_samples, planner.n_samples, 4)
+
+"Is the body in the room at a time before the horizon, and off the obstacles whose place is certain?"
+function _is_free(search, x)
+	cost = search.bvp.cost
+	return 0 < x[4] <= search.workspace.hi[4] && body_fits(cost.problem, pop(x)) && !any(w -> touches(w, x, x[4]), cost.walls)
+end
 
 """
 The start and random poses at random times, in order of time, for which the body is in the room. A fraction of them lies at
@@ -108,8 +114,12 @@ function _sample_states(planner::SpaceTimeGraph, problem::PlanningProblem{4, T})
 	for i in 1:planner.n_samples
 		u = W.lo + (W.hi - W.lo) .* rand(rng, SVector{4, T})
 		θ = forward + (2rand(rng, T) - 1) * T(rand(rng) < sampler.any_heading ? π : sampler.heading_spread)
-		x = i <= sampler.goal_bias * planner.n_samples ? SVector(goal[1], goal[2], θ, u[4]) : SVector(u[1], u[2], θ, u[4])
-		body_fits(scene_problem, pop(x)) && push!(states, x)
+		x = if i <= sampler.goal_bias * planner.n_samples
+			SVector(goal[1], goal[2], θ, u[4])
+		else
+			SVector(u[1], u[2], θ, u[4])
+		end
+		_is_free(problem, x) && push!(states, x)
 	end
 	sort!(view(states, 2:length(states)); by = last)
 	return states

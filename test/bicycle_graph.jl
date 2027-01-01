@@ -3,7 +3,7 @@ using Random
 using RiskPlanning
 using RiskPlanning.BicycleEdges: BicycleEdge, SettledLaw, settled_moments, drive, carried_price
 using RiskPlanning.ErrorModels: drift_matrix
-using RiskPlanning.SceneProblems: body_fits, travel_time
+using RiskPlanning.SceneProblems: body_fits, search_problem, travel_time
 using StaticArrays
 
 "The search that `plan!` sets up, to draw the same states."
@@ -91,6 +91,22 @@ ST.independent_edges(::Moody) = false
 		@test drive(edge, a, SVector(-2.0, 0.0, 0.0, 3.5)) === nothing # behind
 		@test edge(a, SVector(0.0, 4.7, 1.57, 5.0)) == Inf # the body would leave the room
 		@test edge(a, SVector(2.0, 0.5, 0.3, 3.5)) >= RiskPlanning.Dynamics.edge_lower_bound(edge, a, SVector(2.0, 0.5, 0.3, 3.5))
+	end
+
+	@testset "obstacles whose place is certain" begin
+		box = Obstacle(box_polygon(1.0, 1.0), SVector(3.0, 0.0))
+		cart = Obstacle(box_polygon(1.0, 1.0), LinearMotion(SVector(3.0, 3.0), SVector(0.0, -1.0)))
+		for body in (robot, sliding_robot())
+			turns = body === robot
+			state(x, y, t) = turns ? SVector(x, y, 0.0, t) : SVector(x, y, t)
+			cost(o) = (p = SceneProblem(Scene(body, (o,))); turns ? BicycleEdge(p; uncertainty = :settled) : search_problem(p, 3.0).bvp.cost)
+			@test cost(box)(state(0.0, 0.0, 0.0), state(4.5, 0.0, 3.5)) == Inf
+			@test isfinite(cost(box)(state(0.0, 1.2, 0.0), state(4.5, 1.2, 3.5))) # passes beside it
+			@test cost(cart)(state(1.0, 0.0, 2.0), state(4.0, 0.0, 4.5)) == Inf # it is there at that time
+			@test isfinite(cost(cart)(state(1.0, 0.0, 8.0), state(4.0, 0.0, 10.5))) # and gone later
+		end
+		blocked = SceneProblem(Scene(robot, (Obstacle(box_polygon(0.4, 9.4), SVector(5.0, 0.0)),)))
+		@test !is_successful(plan!(SpaceTimeGraph(n_samples = 2000, seed = 1, reach = 3.0), blocked)) # a wall across the room
 	end
 
 	@testset "the best path of a small graph, by trying all" begin

@@ -12,6 +12,7 @@ using ..PathObjectives
 using ..EntryCount
 using ..EntryCountCosts
 using ..PoseEntryCount
+using LinearAlgebra: dot
 using StaticArrays
 
 import ..SolutionUtils: is_successful
@@ -84,6 +85,53 @@ function body_fits(p::SceneProblem, path::ArcPath; step = 0.05)
 	end
 	return true
 end
+
+# --- Walls ---
+
+"""
+One convex part of the robot and one of an obstacle whose place is certain (`NoError`), for the test of the planned body.
+
+Why edges through such an obstacle are rejected before they are priced. The count does not forbid them: it charges about one
+entry for going in, and nothing for staying inside. But a planned body that touches the obstacle collides with a probability of
+tens of per cent, so no useful plan does it. The test is far cheaper than the count, and paths through an obstacle would take
+places from real ways around it. An uncertain obstacle is left to the count, since an overlap with its nominal place says
+less.
+"""
+struct Wall{A, B, N, M}
+	robot::A
+	shape::B
+	robot_normals::N
+	motion::M
+	radius::Float64
+	reach::Float64
+end
+function Wall(a, b, motion)
+	A, B = rounded(a), rounded(b)
+	return Wall(A.core, B.core, side_normals(A.core), motion, Float64(A.radius + B.radius), Float64(bounding_radius(A) + bounding_radius(B)))
+end
+walls(scene::Scene) = Tuple(Wall(a, b, o.motion) for o in scene.obstacles if o.error isa NoError for a in parts(scene.robot.shape) for b in parts(o.shape))
+function touches(w::Wall, pose, t)
+	z = nominal_position(w.motion, t) - SVector(pose[1], pose[2])
+	dot(z, z) <= w.reach^2 || return false
+	back = rotation(pose[3])'
+	return overlap(w.robot, ConvexPolygon(map(v -> back * v, w.shape.vertices)), back * z, w.radius; normals_A = w.robot_normals)
+end
+"Does the planned body touch a wall on a path that starts at time `t0`? Tested every `step` metres."
+function touches_wall(walls::Tuple, path::ArcPath, t0; step = 0.05)
+	isempty(walls) && return false
+	pose, t = path.start, t0
+	for (arc, v) in zip(path.arcs, path.speeds)
+		n = max(1, ceil(Int, arc.length / step))
+		for k in 0:n
+			s = arc.length * k / n
+			x = propagate(pose, arc, s)
+			any(w -> touches(w, x, t + s / v), walls) && return true
+		end
+		pose, t = propagate(pose, arc), t + arc.length / v
+	end
+	return false
+end
+
 "Region of the reference point of a robot that does not turn."
 sliding_region(p::SceneProblem) = reference_region(p.workspace, p.scene.robot.shape, 0.0)
 
@@ -138,12 +186,22 @@ Cost of an edge in the search: its expected entries, and a tiny price `effort` o
 and time take the same time, and where there is no risk they would all cost the same: the graph would zigzag for nothing.
 The effort settles such ties in favour of the straight path at constant speed. It is too small to buy any risk.
 """
-struct TieBreaker{C <: EntryCountCost} <: CostFunctional
+struct TieBreaker{C <: EntryCountCost, W <: Tuple} <: CostFunctional
 	entries::C
 	effort::Float64
+	walls::W # collision sets and motions of the obstacles whose place is certain
+end
+function TieBreaker(scene::Scene, effort)
+	walls = map(o -> (minkowski_difference(scene.robot.shape, o.shape), o.motion), filter(o -> o.error isa NoError, scene.obstacles))
+	return TieBreaker(EntryCountCost(scene), effort, walls)
+end
+"Does the nominal body touch an obstacle whose place is certain? See `Wall` for the reason to ask."
+function _blocked(c::TieBreaker, a, b)
+	from(motion, x) = nominal_position(motion, x[3]) - SVector(x[1], x[2])
+	return any(((set, motion),) -> sweep_intersecting(set, from(motion, a), from(motion, b)), c.walls)
 end
 _effort(c::TieBreaker, a, b) = c.effort * ((b[1] - a[1])^2 + (b[2] - a[2])^2) / (b[3] - a[3])
-(c::TieBreaker)(a::SVector{3}, b::SVector{3}) = c.entries(a, b) + _effort(c, a, b)
+(c::TieBreaker)(a::SVector{3}, b::SVector{3}) = _blocked(c, a, b) ? oftype(c.effort, Inf) : c.entries(a, b) + _effort(c, a, b)
 Dynamics.edge_lower_bound(c::TieBreaker, a, b) = edge_lower_bound(c.entries, a, b) + _effort(c, a, b)
 
 "The problem of a sliding robot as a search for states `(x, y, t)`, with edges of at most `reach` seconds."
@@ -153,7 +211,7 @@ function search_problem(p::SceneProblem, reach; effort = 1e-6)
 	lo, hi = region.lo, region.hi
 	return PlanningProblem(SVector(p.start[1], p.start[2], 0.0), GoalState(SVector(p.goal[1], p.goal[2], 0.0), 1e-9),
 		AxisAlignedBox(SVector(lo[1], lo[2], 0.0), SVector(hi[1], hi[2], p.horizon)), CollisionChecker(AxisAlignedBox{3, Float64}[]),
-		SpaceTimeSteering(TieBreaker(EntryCountCost(p.scene), effort), top_speed(p), reach))
+		SpaceTimeSteering(TieBreaker(p.scene, effort), top_speed(p), reach))
 end
 
 end # module SceneProblems
