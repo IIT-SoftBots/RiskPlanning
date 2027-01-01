@@ -135,7 +135,9 @@ struct TieBreaker{C <: EntryCountCost} <: CostFunctional
 	entries::C
 	effort::Float64
 end
-(c::TieBreaker)(a::SVector{3}, b::SVector{3}) = c.entries(a, b) + c.effort * ((b[1] - a[1])^2 + (b[2] - a[2])^2) / (b[3] - a[3])
+_effort(c::TieBreaker, a, b) = c.effort * ((b[1] - a[1])^2 + (b[2] - a[2])^2) / (b[3] - a[3])
+(c::TieBreaker)(a::SVector{3}, b::SVector{3}) = c.entries(a, b) + _effort(c, a, b)
+Dynamics.edge_lower_bound(c::TieBreaker, a, b) = edge_lower_bound(c.entries, a, b) + _effort(c, a, b)
 
 "The problem of a sliding robot as a search for states `(x, y, t)`, with edges of at most `reach` seconds."
 function search_problem(p::SceneProblem, reach; effort = 1e-6)

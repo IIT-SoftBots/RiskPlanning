@@ -3,7 +3,7 @@ module Dynamics
 using StaticArrays
 using LinearAlgebra
 
-export DifferentialDynamics, CostFunctional
+export DifferentialDynamics, CostFunctional, edge_lower_bound
 export SingleIntegratorDynamics, propagate
 export SteeringBVP, SteeringConstraints, BoundedControlNorm
 export BicycleDynamics, ArcSegment, steer, biarc, end_pose, path_length, truncate_path, path_curvature, steer_angle, min_turning_radius
@@ -17,6 +17,9 @@ abstract type DifferentialDynamics end
 
 "Abstract type for cost functionals `J = L(x, u)` to be minimized."
 abstract type CostFunctional end
+
+"A lower bound on the cost of the edge from `a` to `b`, cheap to compute. Costs are never negative."
+edge_lower_bound(::CostFunctional, a, b) = zero(eltype(a))
 
 "Abstract type for constraints on the steering problem."
 abstract type SteeringConstraints end

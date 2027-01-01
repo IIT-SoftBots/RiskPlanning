@@ -1,6 +1,6 @@
 using RiskPlanning
 using RiskPlanning.PathObjectives: slopes
-using RiskPlanning.SpaceTimePlanner: _incoming_edges, _sample_states
+using RiskPlanning.SpaceTimePlanner: _candidate_parents, _sample_states
 using StaticArrays
 
 @testset "Soft limit on the risk of a path" begin
@@ -29,7 +29,7 @@ using StaticArrays
 			planner = SpaceTimeGraph(; n_samples = 45, goal_fraction = 0.2, seed)
 			p = problem(entries)
 			states = _sample_states(planner, p)
-			parents = _incoming_edges(states, p, 1.5, 3.0)
+			parents = [[(i, entries(states[i], states[j])) for i in candidates] for (j, candidates) in enumerate(_candidate_parents(states, p, 1.5, 3.0))]
 			# every path backwards from the goal, one by one
 			best = Inf
 			function follow(j, N, T)

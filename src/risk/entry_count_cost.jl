@@ -107,6 +107,9 @@ function (cost::EntryCountCost)(x0::SVector{3}, xf::SVector{3})
 	return cost.λ * dt + sum(map(o -> o.severity * _edge_entries(cost, o, p, v, x0[3], dt), cost.targets))
 end
 
+"The time term alone."
+Dynamics.edge_lower_bound(cost::EntryCountCost, a, b) = cost.λ * (b[3] - a[3])
+
 "Expected entries along a path of states `(x, y, t)`, without the time term."
 entry_count(cost::EntryCountCost, path) = sum(cost(path[i], path[i + 1]) - cost.λ * (path[i + 1][3] - path[i][3]) for i in 1:(length(path) - 1))
 
