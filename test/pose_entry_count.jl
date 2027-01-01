@@ -47,7 +47,7 @@ using Statistics
 			ξ = factor * randn(rng, SVector{5, Float64})
 			x, δ = pose_compose(start, ξ[SVector(1, 2, 3)]), ξ[SVector(4, 5)]
 			for i in 1:(length(grid) - 1)
-				x, δ = MC._drive(rng, tracked, x, δ, controls[i], 1.0, step)
+				x, δ = MC._drive(rng, tracked, x, δ, controls[i], step)
 			end
 			pose_difference(nominal[end][1], x)
 		end

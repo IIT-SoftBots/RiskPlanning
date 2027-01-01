@@ -112,11 +112,11 @@ function simulate_rare(scene::Scene{<:Robot{<:Any, <:BicycleError}}, path::ArcPa
 	robot_step, steps = transition(robot.error, h), map(o -> transition(o.error, h), obstacles)
 	factor = SMatrix{5, 5}(cholesky(Symmetric(start.cov + 1e-18I)).L)
 	# the guide: pose error in exponential coordinates, minus the error of the obstacle seen from the planned pose
-	linear = Dict(κ => _linear_step(robot.error, path.speed, κ, robot_step) for κ in unique(last.(nominal)))
+	linear = Dict((v, κ) => _linear_step(robot.error, v, κ, robot_step) for (v, κ) in unique(x -> x, [(v, κ) for (_, v, κ) in nominal]))
 	n = length(grid)
 	pose_of = SMatrix{3, 5, Float64, 15}(I)
-	block = GuideBlock(factor, [linear[nominal[i][2]][1] for i in 1:(n - 1)], [linear[nominal[i][2]][2] for i in 1:(n - 1)], fill(pose_of, n))
-	seen = map(nominal) do (x, _)
+	block = GuideBlock(factor, [linear[nominal[i][2:3]][1] for i in 1:(n - 1)], [linear[nominal[i][2:3]][2] for i in 1:(n - 1)], fill(pose_of, n))
+	seen = map(nominal) do (x, _, _)
 		s, c = sincos(x[3])
 		SMatrix{3, 4, Float64, 12}(-c, s, 0, 0, 0, 0, -s, -c, 0, 0, 0, 0)
 	end
@@ -135,7 +135,7 @@ function simulate_rare(scene::Scene{<:Robot{<:Any, <:BicycleError}}, path::ArcPa
 	end
 	guide = _guide(block, blocks, grid, box, near, plain)
 	controls = _controls(robot.error, nominal)
-	return _weighted_average(tape -> _run_bicycle(tape, robot.error, obstacles, pairs, robot_step, steps, start.mean, factor, path.speed, grid, path.start, controls), guide, runs, seed)
+	return _weighted_average(tape -> _run_bicycle(tape, robot.error, obstacles, pairs, robot_step, steps, start.mean, factor, grid, path.start, controls), guide, runs, seed)
 end
 
 "The step of `_drive`, linear in the pose error, the errors of speed and steering, and the normal numbers."

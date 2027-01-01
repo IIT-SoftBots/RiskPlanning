@@ -27,16 +27,35 @@ end
 end_pose(x::SVector{3}, path) = foldl((p, a) -> propagate(p, a), path; init = x)
 
 """
+	ArcPath(start, speeds, arcs)
 	ArcPath(start, speed, arcs)
 
-Path of a bicycle: pieces of constant curvature from the pose `start`, driven at constant speed.
+Path of a bicycle: pieces of constant curvature from the pose `start`, each driven at its own constant speed, or all at the
+same one.
 """
 struct ArcPath{T}
 	start::SVector{3, T}
-	speed::T
+	speeds::Vector{T}
 	arcs::Vector{ArcSegment{T}}
+	function ArcPath(start::SVector{3, T}, speeds::AbstractVector, arcs::Vector{ArcSegment{T}}) where {T}
+		length(speeds) == length(arcs) || throw(ArgumentError("a path needs one speed for each arc"))
+		all(>(0), speeds) || throw(ArgumentError("the speeds of a path must be positive"))
+		return new{T}(start, speeds, arcs)
+	end
 end
-duration(p::ArcPath) = path_length(p.arcs) / p.speed
+ArcPath(start::SVector{3}, speed::Real, arcs) = ArcPath(start, fill(speed, length(arcs)), arcs)
+duration(p::ArcPath) = sum(((a, v),) -> a.length / v, zip(p.arcs, p.speeds); init = 0.0)
+
+"Planned pose, speed and curvature of a path at time `t`."
+function state_at(p::ArcPath, t)
+	pose = p.start
+	for (k, (arc, v)) in enumerate(zip(p.arcs, p.speeds))
+		T = arc.length / v
+		(t <= T || k == length(p.arcs)) && return propagate(pose, arc, v * t), v, arc.curvature
+		pose, t = propagate(pose, arc), t - T
+	end
+	throw(ArgumentError("the path has no arcs"))
+end
 
 """
 	TimedPath(times, points)

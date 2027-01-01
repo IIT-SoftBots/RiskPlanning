@@ -76,7 +76,7 @@ using .Dynamics
 export SteeringBVP, BoundedControlNorm, SingleIntegratorDynamics, CostFunctional
 export BicycleDynamics, ArcSegment, steer, biarc, end_pose, path_length, truncate_path, path_curvature, steer_angle, min_turning_radius
 export pose_compose, pose_difference, twist_translation, rotation, propagate
-export ArcPath, TimedPath, space_time_path, unit_speed_path, duration, BoundedSpeed
+export ArcPath, TimedPath, state_at, space_time_path, unit_speed_path, duration, BoundedSpeed
 using .CollisionChecking
 export CollisionChecker, ChanceConstraintChecker, AbstractCollisionChecker
 export is_free_state, is_free_motion, rand_free_state

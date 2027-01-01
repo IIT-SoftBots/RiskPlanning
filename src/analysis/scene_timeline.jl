@@ -63,13 +63,13 @@ function scene_timeline(scene::Scene{<:Robot{<:Any, <:BicycleError}}, path::ArcP
 	times, nominal = sample_path(path, dt)
 	laws = [start]
 	for i in 2:length(times)
-		push!(laws, propagate_moments(error, laws[end], path.speed, nominal[i - 1][2], times[i] - times[i - 1]))
+		push!(laws, propagate_moments(error, laws[end], nominal[i - 1][2], nominal[i - 1][3], times[i] - times[i - 1]))
 	end
 	rates = zeros(length(times), length(scene.obstacles))
 	for (j, o) in enumerate(scene.obstacles)
 		geometry = contact_geometry(rule, scene.robot.shape, o.shape)
-		for (i, (t, (pose, κ), law)) in enumerate(zip(times, nominal, laws))
-			rates[i, j] = pose_entry_rate(rule, Encounter(error, pose, path.speed, κ, law, o, t), geometry)
+		for (i, (t, (pose, v, κ), law)) in enumerate(zip(times, nominal, laws))
+			rates[i, j] = pose_entry_rate(rule, Encounter(error, pose, v, κ, law, o, t), geometry)
 		end
 	end
 	pose = SVector(1, 2, 3)

@@ -17,17 +17,17 @@ end
 function simulate_linear_law(scene, path, first_error; runs, h = 0.005)
 	e, o = scene.robot.error, only(scene.obstacles)
 	grid, nominal = MC.sample_path(path, h)
-	h = grid[2] - grid[1]
+	h, speed = grid[2] - grid[1], path.speeds[1]
 	shapes = only(MC._contact_pairs(scene.robot.shape, o.shape))
 	Q = Matrix(Diagonal([0, 0, 0, 2e.speed_std^2 / e.memory, 2e.steer_std^2 / e.memory]))
-	steps = Dict(κ => linear_step(Matrix(EM.drift_matrix(e, path.speed, κ)), Q, h) for κ in unique(last.(nominal)))
+	steps = Dict(κ => linear_step(Matrix(EM.drift_matrix(e, speed, κ)), Q, h) for κ in unique(last.(nominal)))
 	obstacle_step, L0 = EM.transition(o.error, h), SMatrix{5, 5}(cholesky(Symmetric(first_error.cov)).L)
-	moments = accumulate((m, i) -> i == 1 ? first_error : propagate_moments(e, m, path.speed, nominal[i - 1][2], h), eachindex(grid); init = first_error)
+	moments = accumulate((m, i) -> i == 1 ? first_error : propagate_moments(e, m, speed, nominal[i - 1][3], h), eachindex(grid); init = first_error)
 	means = [m.mean for m in moments]
 	return MC._average(runs, 7) do rng
 		η, w = L0 * randn(rng, SVector{5}), EM.draw(rng, o.error)
 		was, entries, started = false, 0, 0
-		for (i, (pose, κ)) in enumerate(nominal)
+		for (i, (pose, _, κ)) in enumerate(nominal)
 			# the error of the obstacle is added to that of the pose, in the frame of the planned pose
 			shift = rotation(pose[3])' * w[1, :]
 			x = pose_compose(pose, SVector(η[1] + means[i][1] - shift[1], η[2] + means[i][2] - shift[2], η[3] + means[i][3]))

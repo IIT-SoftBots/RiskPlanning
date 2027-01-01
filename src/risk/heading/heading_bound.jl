@@ -223,9 +223,9 @@ end
 
 "Bound on the probability that the run starts in collision with an obstacle, or with a heading error beyond the range."
 function start_bound(r::HeadingBound, scene::Scene, path::ArcPath, moments::PoseMoments; t0 = 0.0)
-	κ = isempty(path.arcs) ? 0.0 : first(path.arcs).curvature
+	_, v, κ = state_at(path, 0.0)
 	return sum(scene.obstacles) do o
-		c = Encounter(scene.robot.error, path.start, path.speed, κ, moments, o, t0)
+		c = Encounter(scene.robot.error, path.start, v, κ, moments, o, t0)
 		sum(((A, B),) -> _shape_start(r, c, A, B), _pairs(scene.robot.shape, o.shape))
 	end
 end

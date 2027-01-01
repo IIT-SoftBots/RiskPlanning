@@ -75,7 +75,7 @@ end
 function graph_edges(candidates::AbstractVector{<:Tuple{ArcPath, Real}})
 	points, costs = Point3f[], Float64[]
 	for (path, cost) in candidates
-		at(t) = (x = end_pose(path.start, truncate_path(path.arcs, t * path.speed)); Point3f(x[1], x[2], t))
+		at(t) = (x = state_at(path, t)[1]; Point3f(x[1], x[2], t))
 		line = at.(range(0, duration(path); length = 40))
 		for k in 2:length(line)
 			push!(points, line[k - 1], line[k])

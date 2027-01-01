@@ -32,7 +32,7 @@ pose_entry_rate(rule::AbstractHeadingRule, c::Encounter, robot, shape; kw...) = 
 """
 	pose_entry_count(rule, scene, path, moments; nodes = 6, step = 0.5) -> (count, moments)
 
-Expected entries along an `ArcPath`, driven at constant speed by a robot with a `BicycleError`. The moments at the end of
+Expected entries along an `ArcPath`, driven by a robot with a `BicycleError`. The moments at the end of
 the path are returned, so that the next edge can start from them.
 """
 pose_entry_count(rule::AbstractHeadingRule, scene::Scene, path::ArcPath, moments::PoseMoments; t0 = 0.0, nodes::Val = Val(6), step = 0.5) =
@@ -56,30 +56,30 @@ _targets(rule, scene) = map(o -> (o, contact_geometry(rule, scene.robot.shape, o
 
 # A function of its own, so that the size of a polygon built at runtime is known throughout the walk.
 function _count_along(rule, error, targets, path, moments, nodes, step, t0)
-	return walk_path(error, path, moments, nodes, step) do pose, κ, here, t
+	return walk_path(error, path, moments, nodes, step) do pose, v, κ, here, t
 		sum(targets) do (o, geometry)
-			o.severity * pose_entry_rate(rule, Encounter(error, pose, path.speed, κ, here, o, t0 + t), geometry)
+			o.severity * pose_entry_rate(rule, Encounter(error, pose, v, κ, here, o, t0 + t), geometry)
 		end
 	end
 end
 
-"Integral of `f(pose, curvature, moments, time)` over the time along the path, and the moments at its end."
+"Integral of `f(pose, speed, curvature, moments, time)` over the time along the path, and the moments at its end."
 function walk_path(f, error::BicycleError, path::ArcPath, moments, ::Val{K}, step) where {K}
 	x, w = gauss_nodes(Val(K))
 	t, pose, total = 0.0, path.start, 0.0
-	for arc in path.arcs
-		T = arc.length / path.speed
+	for (arc, v) in zip(path.arcs, path.speeds)
+		T = arc.length / v
 		pieces = max(1, ceil(Int, T / step))
 		dt = T / pieces
 		for _ in 1:pieces
 			last, here = 0.0, moments
 			for i in 1:K
-				here = propagate_moments(error, here, path.speed, arc.curvature, (x[i] - last) * dt)
+				here = propagate_moments(error, here, v, arc.curvature, (x[i] - last) * dt)
 				last = x[i]
-				total += w[i] * dt * f(propagate(pose, arc, path.speed * x[i] * dt), arc.curvature, here, t + x[i] * dt)
+				total += w[i] * dt * f(propagate(pose, arc, v * x[i] * dt), v, arc.curvature, here, t + x[i] * dt)
 			end
-			moments = propagate_moments(error, moments, path.speed, arc.curvature, dt)
-			pose = propagate(pose, arc, path.speed * dt)
+			moments = propagate_moments(error, moments, v, arc.curvature, dt)
+			pose = propagate(pose, arc, v * dt)
 			t += dt
 		end
 	end

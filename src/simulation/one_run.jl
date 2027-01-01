@@ -65,7 +65,7 @@ function simulate_run(scene::Scene{<:Robot{<:Any, <:BicycleError}}, path::ArcPat
 		push!(run.obstacles, at)
 		push!(run.touching, map((p, ps) -> any(q -> _overlaps(q, p - SVector(pose[1], pose[2]), pose[3]), ps), at, pairs))
 		i == length(grid) && break
-		x, δ = _drive(rng, robot.error, x, δ, controls[i], path.speed, robot_step)
+		x, δ = _drive(rng, robot.error, x, δ, controls[i], robot_step)
 		w = map((o, e, s) -> advance(rng, o.error, e, s), obstacles, w, steps)
 	end
 	return run
