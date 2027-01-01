@@ -73,3 +73,21 @@ function _arc_to(t, w)
 	arc = _arc_from(-t, -w)
 	return ArcSegment(-arc.curvature, arc.length)
 end
+
+"""
+	arc_line_arc(dynamics::BicycleDynamics, x0, xf; radii = (4, 2.5, 1.6, 1), detour = 1.5) -> Vector{ArcSegment} or nothing
+
+Two arcs with a straight piece between them. The `radii` are tried in this order, in multiples
+of the smallest turning radius, so the turns are as gentle as they can be: a Dubins path always turns at full steering, which
+makes its risk too high. Nothing if an arc would turn by more than half a circle, or if the path is longer than `detour`
+times the distance.
+"""
+function arc_line_arc(d::BicycleDynamics{T}, x0::SVector{3, T}, xf::SVector{3, T}; radii = (4.0, 2.5, 1.6, 1.0), detour = 1.5) where {T}
+	distance = hypot(xf[1] - x0[1], xf[2] - x0[2])
+	for r in radii
+		# the same vehicle with less steering: its shortest path has turns of this radius
+		arcs = steer(BicycleDynamics(d.wheelbase, T(atan(tan(d.max_steer) / r))), x0, xf)
+		path_length(arcs) <= detour * distance && all(a -> abs(a.curvature) * a.length <= T(π) + sqrt(eps(T)), arcs) && return arcs
+	end
+	return nothing
+end

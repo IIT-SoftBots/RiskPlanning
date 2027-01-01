@@ -31,16 +31,18 @@ using StaticArrays
 export SpaceTimeGraph, SpaceTimeSampler
 
 """
-	SpaceTimeSampler(; goal_bias = 0.02, heading_spread = 5π / 9, any_heading = 0.2)
+	SpaceTimeSampler(; goal_bias = 0.02, heading_spread = 5π / 9, any_heading = 0.2, straight = 0.2)
 
 How `SpaceTimeGraph` draws its states: uniform in the room and in time, a share `goal_bias` of them at the goal. For a robot
 that turns, headings are within `heading_spread` of the way to the goal; a share `any_heading` of them is any heading, so that
-no path is excluded.
+no path is excluded. A share `straight` of its states lies straight ahead of another one or straight behind it, with the same
+heading and a time that fits: two random poses are never exactly in line, so without them no edge would be a straight drive.
 """
 Base.@kwdef struct SpaceTimeSampler
 	goal_bias::Float64 = 0.02
 	heading_spread::Float64 = 5π / 9
 	any_heading::Float64 = 0.2
+	straight::Float64 = 0.2
 end
 
 """
@@ -65,8 +67,8 @@ With `ways > 1` every state keeps its best path for up to that many ways around 
 all refined, in parallel. The refinement cannot change sides, and the way that looks best in the graph is often not the best
 one in the end. This prices more edges. It is always lazy.
 
-For a bicycle the edges are biarcs, driven at the constant speed that arrives on time, and
-`uncertainty` says what the price of an edge assumes:
+For a bicycle the edges are arcs, with a straight piece between them where `straight = true` and it fits, else biarcs. They are
+driven at the constant speed that arrives on time. `turning` is a price on the curvature (see `BicycleEdge`), and `uncertainty` says what the price of an edge assumes:
 - `:settled` gives every edge the uncertainty that the feedback settles at, for its speed and curvature. Then the
   cost of an edge does not depend on the path before it, and the sweep finds the best path of the graph for these costs.
 - `:carried` propagates the real uncertainty of the best path to each state. It is also right without feedback, but it may miss
@@ -82,6 +84,8 @@ Base.@kwdef struct SpaceTimeGraph{F <: Function} <: AbstractPlanner
 	prune::Bool = true
 	ways::Int = 1
 	uncertainty::Symbol = :settled
+	turning::Float64 = 0.0
+	straight::Bool = true
 end
 
 """

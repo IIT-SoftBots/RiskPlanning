@@ -93,6 +93,26 @@ ST.independent_edges(::Moody) = false
 		@test edge(a, SVector(2.0, 0.5, 0.3, 3.5)) >= RiskPlanning.Dynamics.edge_lower_bound(edge, a, SVector(2.0, 0.5, 0.3, 3.5))
 	end
 
+	@testset "straight pieces" begin
+		bike, rng = error.dynamics, Xoshiro(3)
+		joined = 0
+		for _ in 1:3000
+			a, b = SVector(0.0, 0.0, 2π * rand(rng)), SVector(6rand(rng) - 3, 6rand(rng) - 3, 2π * rand(rng))
+			arcs = arc_line_arc(bike, a, b)
+			arcs === nothing && continue
+			joined += 1
+			miss = end_pose(a, arcs) - b
+			@test hypot(miss[1], miss[2]) < 1e-6 && abs(rem2pi(miss[3], RoundNearest)) < 1e-6
+			@test path_length(arcs) <= 1.5hypot(b[1], b[2]) + 1e-9 && all(x -> abs(x.curvature) <= 1 / min_turning_radius(bike) + 1e-9, arcs)
+		end
+		@test joined > 100
+		lane(straight) = drive(bike, SVector(0.0, 0.0, 0.0, 0.0), SVector(5.0, 1.0, 0.0, 5.0), 0.3, 1.5; straight).arcs
+		@test any(x -> iszero(x.curvature) && x.length > 0.5, lane(true)) && maximum(x -> abs(x.curvature), lane(true)) <= 1 / 2.5min_turning_radius(bike) + 1e-9
+		@test all(x -> !iszero(x.curvature), lane(false))
+		ahead = drive(bike, SVector(0.0, 0.0, 0.5, 0.0), SVector(2cos(0.5), 2sin(0.5), 0.5, 2.0), 0.3, 1.5)
+		@test path_length(ahead.arcs) ≈ 2 && all(x -> abs(x.curvature) < 1e-6, ahead.arcs)
+	end
+
 	@testset "obstacles whose place is certain" begin
 		box = Obstacle(box_polygon(1.0, 1.0), SVector(3.0, 0.0))
 		cart = Obstacle(box_polygon(1.0, 1.0), LinearMotion(SVector(3.0, 3.0), SVector(0.0, -1.0)))

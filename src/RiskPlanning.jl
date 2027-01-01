@@ -75,7 +75,7 @@ export AxisAlignedBox, Ball, SetComplement
 export ConvexPolygon, RoundedPolygon, CompoundShape, box_polygon, regular_polygon, disk, capsule, translate, outer_polygon, minkowski_difference
 using .Dynamics
 export SteeringBVP, BoundedControlNorm, SingleIntegratorDynamics, CostFunctional
-export BicycleDynamics, ArcSegment, steer, biarc, end_pose, path_length, truncate_path, path_curvature, steer_angle, min_turning_radius
+export BicycleDynamics, ArcSegment, steer, biarc, arc_line_arc, end_pose, path_length, truncate_path, path_curvature, steer_angle, min_turning_radius
 export pose_compose, pose_difference, twist_translation, rotation, propagate
 export ArcPath, TimedPath, state_at, space_time_path, unit_speed_path, duration, BoundedSpeed
 using .CollisionChecking

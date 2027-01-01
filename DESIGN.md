@@ -102,6 +102,13 @@ uncertainty.
 **Few pairs of poses connect.** Within 3 m and with any heading it is one in ten. So edges may be long (3 s), biarcs may split
 in any way (`any_split`), and headings are drawn mostly towards the goal. Ten parents per state need about 5000 states.
 
+**Straight pieces come first** (`straight = true`). A path of biarcs is never straight, because a biarc spreads its turn over its
+whole length. So an edge is first tried as arc, straight, arc with gentle turns, and is a biarc only where that does not fit.
+A share of the states also lies exactly in line with others. On ten scenes a third of the path became straight in place of 2 %,
+for the same value and time. Arcs without a straight piece would have less `∫ κ² ds`, so a price on the curvature (`turning`)
+makes paths gentler and not straighter. With dense states the curvature no longer converges to that of a gentle turn; the
+steering noise then counts at most 2 % too much, where it is 10 % with Dubins paths.
+
 **Searching again around the path** (`refine = true`) takes the place of gradients. Moving a state can make a biarc impossible,
 so the cost is not smooth. Four small graphs in a narrowing band around the plan, which contain the plan itself, are never
 worse, and do more than many more samples in the first graph.

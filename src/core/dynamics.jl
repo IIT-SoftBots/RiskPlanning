@@ -6,7 +6,7 @@ using LinearAlgebra
 export DifferentialDynamics, CostFunctional, edge_lower_bound
 export SingleIntegratorDynamics, propagate
 export SteeringBVP, SteeringConstraints, BoundedControlNorm
-export BicycleDynamics, ArcSegment, steer, biarc, end_pose, path_length, truncate_path, path_curvature, steer_angle, min_turning_radius
+export BicycleDynamics, ArcSegment, steer, biarc, arc_line_arc, end_pose, path_length, truncate_path, path_curvature, steer_angle, min_turning_radius
 export pose_compose, pose_difference, twist_translation, rotation
 export ArcPath, TimedPath, state_at, space_time_path, unit_speed_path, duration, BoundedSpeed
 

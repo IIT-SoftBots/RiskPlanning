@@ -12,7 +12,7 @@ independent_edges(::CarriedEdge) = false
 
 "The problem of a bicycle as a search for states `(x, y, θ, t)`."
 function _bicycle_search(planner::SpaceTimeGraph, problem::SceneProblem)
-	cost = BicycleEdge(problem; planner.uncertainty)
+	cost = BicycleEdge(problem; planner.uncertainty, planner.turning, planner.straight)
 	room, goal = problem.workspace, problem.goal
 	return PlanningProblem(push(problem.start, 0.0), GoalState(SVector(goal[1], goal[2], 0.0, 0.0), 1e-9),
 		AxisAlignedBox(SVector(room.lo[1], room.lo[2], -Float64(π), 0.0), SVector(room.hi[1], room.hi[2], Float64(π), problem.horizon)),
@@ -59,12 +59,12 @@ end
 "The same search with a cost of its own, for a cost that stores something during the sweep."
 _separate(search) = search
 _separate(s::PlanningProblem{4, <:Any, <:Any, <:Any, <:Any, <:SteeringBVP{<:Any, <:CarriedEdge}}) =
-	PlanningProblem(s.start, s.goal, s.workspace, s.checker, SteeringBVP(s.bvp.dynamics, BicycleEdge(s.bvp.cost.problem; uncertainty = :carried), s.bvp.constraints))
+	PlanningProblem(s.start, s.goal, s.workspace, s.checker, SteeringBVP(s.bvp.dynamics, BicycleEdge(s.bvp.cost.problem; uncertainty = :carried, s.bvp.cost.turning, s.bvp.cost.straight), s.bvp.constraints))
 
 "The best path of one graph in a band of the given `width` around a plan, or the plan itself."
 function _narrow_graph(planner, search, objective, plan, value, rng, width, samples, most)
 	cost = search.bvp.cost
-	states = _states_around(rng, search, plan, samples, width)
+	states = _states_around(planner, rng, search, plan, samples, width)
 	parents = _candidate_parents(states, search, search.bvp.constraints.vmax, _reach(planner, search); warn = false)
 	kept = Set(plan)
 	parents = [length(p) <= most ? p : [filter(i -> states[i] in kept, p); rand(rng, p, most)] for p in parents]
@@ -73,7 +73,7 @@ function _narrow_graph(planner, search, objective, plan, value, rng, width, samp
 	again = _solution(planner, search, objective, _reached_tree(states, costs, chosen)..., 0.0)
 	return is_successful(again) && again.cost < value ? (again.path, again.cost) : (plan, value)
 end
-function _states_around(rng, search, plan, samples, width)
+function _states_around(planner, rng, search, plan, samples, width)
 	cost, goal = search.bvp.cost, search.goal.region.c
 	path, arrival = _driven(cost, plan), plan[end]
 	states = copy(plan)
@@ -81,6 +81,8 @@ function _states_around(rng, search, plan, samples, width)
 		noise = width * SVector(0.5, 0.5, 0.3, 0.5) .* randn(rng, SVector{4, Float64})
 		x = if k <= samples ÷ 12 # arrivals
 			SVector(goal[1], goal[2], arrival[3] + noise[3], arrival[4] + noise[4])
+		elseif rand(rng) < planner.sampler.straight
+			_in_line(rng, rand(rng, states), cost.problem.scene.robot.speeds, 1.0 * width)
 		else
 			t = duration(path) * rand(rng)
 			push(state_at(path, t)[1], t) + noise
@@ -94,6 +96,12 @@ end
 _reach(planner::SpaceTimeGraph, problem::PlanningProblem{4}) =
 	planner.reach_schedule(problem.bvp.constraints.reach, planner.n_samples, planner.n_samples, 4)
 
+"A state straight ahead of `x` or straight behind it, as far as a random time within `reach` and a random speed allow."
+function _in_line(rng, x, speeds, reach)
+	dt = reach * (2rand(rng) - 1)
+	s = (speeds[1] + (speeds[2] - speeds[1]) * rand(rng)) * dt
+	return x + SVector(s * cos(x[3]), s * sin(x[3]), 0.0, dt)
+end
 "Is the body in the room at a time before the horizon, and off the obstacles whose place is certain?"
 function _is_free(search, x)
 	cost = search.bvp.cost
@@ -116,6 +124,8 @@ function _sample_states(planner::SpaceTimeGraph, problem::PlanningProblem{4, T})
 		θ = forward + (2rand(rng, T) - 1) * T(rand(rng) < sampler.any_heading ? π : sampler.heading_spread)
 		x = if i <= sampler.goal_bias * planner.n_samples
 			SVector(goal[1], goal[2], θ, u[4])
+		elseif rand(rng) < sampler.straight
+			_in_line(rng, rand(rng, states), scene_problem.scene.robot.speeds, problem.bvp.constraints.reach)
 		else
 			SVector(u[1], u[2], θ, u[4])
 		end
@@ -136,7 +146,7 @@ function _candidate_parents(states::Vector{SVector{4, T}}, problem, vmax, back; 
 		out = Int[]
 		for i in inrange(index, flat(x) - SVector(zero(T), zero(T), back / 2), back * sqrt(T(5)) / 2)
 			0 < x[4] - states[i][4] <= back || continue
-			drive(bicycle, states[i], x, slowest, vmax) === nothing || push!(out, i)
+			drive(bicycle, states[i], x, slowest, vmax; problem.bvp.cost.straight) === nothing || push!(out, i)
 		end
 		out
 	end
