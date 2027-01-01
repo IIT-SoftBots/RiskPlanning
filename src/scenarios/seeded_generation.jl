@@ -13,12 +13,6 @@ function _sample_box(rng::AbstractRNG, workspace::AxisAlignedBox{2,T}, size_rang
 	return AxisAlignedBox(center - half_size, center + half_size)
 end
 
-function _sample_disk(rng::AbstractRNG, workspace::AxisAlignedBox{2,T}, radius_range) where {T}
-	radius = T(rand(rng) * (radius_range[2] - radius_range[1]) + radius_range[1])
-	center = workspace.lo .+ radius .+ SVector{2,T}(rand(rng), rand(rng)) .* (workspace.hi - workspace.lo .- 2radius)
-	return Ball(center, radius)
-end
-
 function _sample_disk_with_radius(rng::AbstractRNG, workspace::AxisAlignedBox{2,T}, radius::T) where {T}
 	center = workspace.lo .+ radius .+ SVector{2,T}(rand(rng), rand(rng)) .* (workspace.hi - workspace.lo .- 2radius)
 	return Ball(center, radius)

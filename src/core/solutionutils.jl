@@ -6,8 +6,7 @@ using ..NeighborFinders
 using LinearAlgebra
 using StaticArrays
 
-export is_successful, get_path, get_path_indices, get_tree, get_states, get_costs_to_come
-export get_parent, get_children, get_edge_cost, get_cost_from_parent, calculate_path_length, evaluate_path_cost
+export is_successful, get_path, calculate_path_length, evaluate_path_cost
 export extract_solution, backtrack_path, find_best_goal_node_cost, recalculate_all_costs!
 
 """
@@ -25,73 +24,6 @@ Returns the sequence of states in the final path if the solution was successful.
 Returns a vector containing only the start state if planning failed.
 """
 get_path(sol::PlannerSolution) = sol.path
-
-"""
-    get_path_indices(sol::PlannerSolution) -> Vector{Int}
-
-Returns the sequence of vertex indices in the graph that form the final path.
-"""
-get_path_indices(sol::PlannerSolution) = sol.path_indices
-
-"""
-    get_tree(sol::PlannerSolution) -> PlanningTree
-
-Returns the entire search tree.
-"""
-get_tree(sol::PlannerSolution) = sol.tree
-
-"""
-    get_states(sol::PlannerSolution) -> Vector{SVector}
-
-Returns the vector of all states explored by the planner.
-`get_states(sol)[i]` is the state corresponding to vertex `i` in the graph.
-"""
-get_states(sol::PlannerSolution) = sol.states
-
-"""
-    get_costs_to_come(sol::PlannerSolution) -> Vector{Float}
-
-Returns the vector of costs from the start node to every other node in the graph.
-"""
-get_costs_to_come(sol::PlannerSolution) = sol.costs_to_come
-
-"""
-    get_parent(sol::PlannerSolution, v::Int) -> Int
-
-Returns the vertex index of the parent of node `v`. Errors if `v` is the root node (v=1).
-"""
-function get_parent(sol::PlannerSolution, v::Int)
-    v > 1 || error("Node 1 is the root and has no parent.")
-    return tree_get_parent(sol.tree, v)
-end
-
-"""
-    get_children(sol::PlannerSolution, v::Int) -> Vector{Int}
-
-Returns a vector of vertex indices corresponding to the children of node `v`.
-"""
-get_children(sol::PlannerSolution, v::Int) = tree_get_children(sol.tree, v)
-
-"""
-    get_edge_cost(sol::PlannerSolution, u::Int, v::Int) -> Float
-
-Calculates the cost of the edge from parent `u` to child `v`.
-Errors if `u` is not the parent of `v` in the tree.
-"""
-function get_edge_cost(sol::PlannerSolution, u::Int, v::Int)
-    tree_get_parent(sol.tree, v) == u || error("Edge ($u, $v) does not exist in the tree.")
-    return sol.costs_to_come[v] - sol.costs_to_come[u]
-end
-
-"""
-    get_cost_from_parent(sol::PlannerSolution, v::Int) -> Float
-
-A convenience function to get the cost of the edge connecting node `v` to its parent.
-"""
-function get_cost_from_parent(sol::PlannerSolution, v::Int)
-    parent_v = get_parent(sol, v)
-    return get_edge_cost(sol, parent_v, v)
-end
 
 """
     calculate_path_length(path::Vector{<:SVector}) -> Float

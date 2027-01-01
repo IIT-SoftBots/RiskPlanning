@@ -5,10 +5,10 @@ using TimerOutputs
 using Printf
 
 export flatten_timer, analyze_timing_data
-export rollup_percent, kernel_percent, add_other_bucket!
+export rollup_percent, kernel_percent
 
 export SectionCost, section_cost, timing_breakdown, print_breakdown
-export collect_nodes, exclusive_map, kernel_rollup, rollup_level, print_rollup, print_top, print_kernel, rollup_level2_minus
+export collect_nodes, exclusive_map, kernel_rollup, rollup_level
 
 "Sections directly inside a timer or section, by name."
 _sections(timer) = timer.inner_timers
@@ -276,18 +276,6 @@ function kernel_percent(per_kernel::Dict{String,Tuple{Int,Int}}, total_seconds::
 end
 
 """
-    add_other_bucket!(entries::Vector{<:NamedTuple}; label="Other")
-
-Append an "Other" bucket so percentages sum to 100.
-"""
-function add_other_bucket!(entries::Vector{<:NamedTuple}; label::String="Other")
-	percent_sum = sum(entry.Percent for entry in entries)
-	other = max(0.0, 100.0 - percent_sum)
-	push!(entries, (Label=label, TimeNS=0, Percent=other))
-	return entries
-end
-
-"""
 Return a vector of (path, name, ncalls, time_ns, alloc_bytes) for every node.
 `path` is like "Main Loop/Rewire/Graph Update".
 """
@@ -399,16 +387,6 @@ function kernel_rollup(to::TimerOutput; drop_tilde=true, cost::SectionCost=Secti
     return per_kernel, per_parent
 end
 
-function print_kernel(per_kernel::Dict{String,Tuple{Int,Int}}; top=20)
-    items = collect(per_kernel)
-    sort!(items, by = x -> x[2][1], rev=true)
-    println(rpad("Kernel (leaf name)", 30), rpad("time", 18), "alloc")
-    println("-"^65)
-    for (k,(t,a)) in Iterators.take(items, top)
-        @printf("%-30s %-18s %s\n", k, fmt_time(t), fmt_bytes(a))
-    end
-end
-
 function rollup_level(excl::Dict{String,NTuple{4,Int}}, level::Int)
     # level=1 => "Main Loop"
     # level=2 => "Main Loop/Rewire" etc., and "Main Loop" for its own time
@@ -421,20 +399,6 @@ function rollup_level(excl::Dict{String,NTuple{4,Int}}, level::Int)
     out
 end
 
-function print_rollup(roll::Dict{String,Tuple{Int,Int}}; top=20)
-    items = collect(roll)
-    sort!(items, by = x -> x[2][1], rev=true)
-    println(rpad("Group", 35), rpad("exclusive time", 18), "exclusive alloc")
-    println("-"^75)
-    for (k,(t,a)) in Iterators.take(items, top)
-        @printf("%-35s %-18s %s\n", k, fmt_time(t), fmt_bytes(a))
-    end
-end
-
-
-
-## Nice printing
-
 fmt_time(ns::Integer) = ns < 1_000 ? @sprintf("%d ns", ns) :
                         ns < 1_000_000 ? @sprintf("%.2f μs", ns/1e3) :
                         ns < 1_000_000_000 ? @sprintf("%.2f ms", ns/1e6) :
@@ -444,63 +408,5 @@ fmt_bytes(b::Integer) = b < 1024 ? @sprintf("%d B", b) :
                         b < 1024^2 ? @sprintf("%.2f KiB", b/1024) :
                         b < 1024^3 ? @sprintf("%.2f MiB", b/1024^2) :
                         @sprintf("%.2f GiB", b/1024^3)
-
-function print_top(excl::Dict{String,NTuple{4,Int}};
-                   by::Symbol = :exclusive_time, top::Int=15, drop_tilde::Bool=true)
-    # by: :exclusive_time, :exclusive_alloc, :inclusive_time, :inclusive_alloc
-    idx = by === :exclusive_time ? 1 :
-          by === :exclusive_alloc ? 2 :
-          by === :inclusive_time ? 3 : 4
-
-    items = collect(excl)
-    if drop_tilde
-        filter!(((k,_),)->!occursin("/~", k) && !startswith(basename(k), "~") && !occursin("~", split(k, "/")[end]), items)
-    end
-    sort!(items, by = x -> x[2][idx], rev=true)
-
-    println(rpad("Section", 45), rpad(string(by), 18), "alloc")
-    println("-"^80)
-    for (k,(t_ex,a_ex,t_in,a_in)) in Iterators.take(items, top)
-        t = (idx==1 ? t_ex : idx==2 ? a_ex : idx==3 ? t_in : a_in)
-        # show time + alloc together (exclusive time/alloc is usually what you want)
-        @printf("%-45s %-18s %s\n", k, fmt_time(t_ex), fmt_bytes(a_ex))
-    end
-end
-
-"""
-Make a level-2 rollup, but subtract known-overhead child paths from their parent.
-
-Example: subtract "Main Loop/Rewire/Graph Update" from the "Main Loop/Rewire" bucket.
-"""
-function rollup_level2_minus(ex::Dict{String,<:NTuple{4,Int64}};
-                             subtract_children::Vector{String}=String[])
-    # rollup at level 2: Dict("Main Loop/Rewire" => (t,a), ...)
-    lvl2 = rollup_level(ex, 2)
-
-    # Helper: add/subtract (time,alloc)
-    add2((t1,a1),(t2,a2)) = (t1+t2, a1+a2)
-    sub2((t1,a1),(t2,a2)) = (t1-t2, a1-a2)
-
-    # Build a dict of level-2 child totals we want to subtract
-    # child path like "Main Loop/Rewire/Graph Update" maps to parent "Main Loop/Rewire"
-    to_sub = Dict{String,Tuple{Int64,Int64}}()
-    for child in subtract_children
-        # child must exist in ex (exclusive_map), otherwise it's already zero/absent
-        haskey(ex, child) || continue
-        parent = join(split(child, "/")[1:2], "/")
-        # ex stores (t_ex, a_ex, t_inc, a_inc) — we want inclusive for that child subtree?
-        # BUT: your ex already has inclusive in slots 3,4. For overhead removal we want inclusive.
-        t = ex[child][3]
-        a = ex[child][4]
-        to_sub[parent] = haskey(to_sub, parent) ? add2(to_sub[parent], (t,a)) : (t,a)
-    end
-
-    # Apply subtraction
-    out = Dict{String,Tuple{Int64,Int64}}()
-    for (k, v) in lvl2
-        out[k] = haskey(to_sub, k) ? sub2(v, to_sub[k]) : v
-    end
-    return out
-end
 
 end # module TimingAnalysis

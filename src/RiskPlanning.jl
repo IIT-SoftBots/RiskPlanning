@@ -162,8 +162,7 @@ using .Simulation
 export mc_simulation_h2, mc_simulation_h3, run_monte_carlo_validation
 export mc_simulation_composite_h2, mc_simulation_composite_h3, run_composite_mc_validation
 using .SolutionUtils
-export is_successful, get_path, get_path_indices, get_tree, get_states, get_costs_to_come, evaluate_path_cost
-export get_parent, get_children, get_edge_cost, get_cost_from_parent
+export is_successful, get_path, evaluate_path_cost
 export extract_solution, backtrack_path, find_best_goal_node_cost, recalculate_all_costs!
 
 
@@ -174,12 +173,12 @@ using .TimingAnalysis
 export flatten_timer, analyze_timing_data
 
 export SectionCost, section_cost, timing_breakdown, print_breakdown
-export collect_nodes, exclusive_map, kernel_rollup, rollup_level, print_rollup, print_top, print_kernel, rollup_level2_minus
+export collect_nodes, exclusive_map, kernel_rollup, rollup_level
 
 using .EdgeCaches
 export EdgeCostCache, reset!, hascost, cost, setcost!, ensure_capacity!
 
-export rollup_percent, kernel_percent, add_other_bucket!
+export rollup_percent, kernel_percent
 
 
 export make_cc_problem
