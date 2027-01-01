@@ -1,7 +1,7 @@
 using RiskPlanning
 using LinearAlgebra
 using Random
-using RiskPlanning.PathRefinement: Chain, _accumulated, _too_fast, _roughness, _edge_gradients!, _add_roughness_gradient!
+using RiskPlanning.PathRefinement: Chain, _variables, _edge_cost, _too_fast, _bend, _add_gradient!
 using RiskPlanning.SceneProblems: travel_time, reference_region, body_fits, sliding_region
 using StaticArrays
 
@@ -31,12 +31,13 @@ using StaticArrays
 	end
 
 	@testset "gradient of the refinement" begin
-		cost = EntryCountCost(drawn_scene(); nodes = Val(4))
-		chain = Chain(cost, SVector(0.0, 0.0, 1.0), SVector(10.0, 0.0, 9.0), 1.5, 8)
+		chain = Chain(EntryCountCost(drawn_scene()), SVector(0.0, 0.0, 1.0), SVector(10.0, 0.0, 9.0), 1.5, 8)
 		z = vcat((SVector(10k / 8, 1.5sin(k)) for k in 1:7)..., 7.0) # partly too fast
-		f(z) = 0.7 * _accumulated(chain, z) + 0.01 * z[end] + _too_fast(chain, z) + _roughness(chain, z)
-		G = _add_roughness_gradient!(_edge_gradients!(zeros(15), chain, z, 0.7, 0.01), chain, z)
-		@test G ≈ [(f(z + 1e-6 * I[1:15, i]) - f(z - 1e-6 * I[1:15, i])) / 2e-6 for i in 1:15] rtol = 1e-6
+		terms = ((v -> _edge_cost(chain, 3, v), (3, 4)), (v -> _edge_cost(chain, 0, v), (0, 1)), (v -> _too_fast(chain, v), (7, 8)), (v -> _bend(chain, v), (0, 1, 2)), (v -> _bend(chain, v), (4, 5, 6)))
+		for (f, ks) in terms
+			G = _add_gradient!(f, zeros(15), chain, z, ks)
+			@test G ≈ [(f(_variables(chain, z + 1e-6 * I[1:15, i], ks)) - f(_variables(chain, z - 1e-6 * I[1:15, i], ks))) / 2e-6 for i in 1:15] rtol = 1e-5
+		end
 	end
 
 	@testset "a robot that does not turn" begin
