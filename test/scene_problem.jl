@@ -65,7 +65,7 @@ using StaticArrays
 		problem = SceneProblem(drawn_scene(; robot = bicycle_robot()); objective = WeightedTime(0.01))
 		solution = plan!(FixedRoutes(spacing = 0.8), problem)
 		@test is_successful(solution)
-		@test solution.value ≈ minimum(last, solution.graph)
+		@test solution.value ≈ minimum(last, solution.graph) rtol = 0.02 # counted again with more points in time
 		@test all(((path, _),) -> body_fits(problem, path), solution.graph)
 		@test end_pose(solution.path.start, solution.path.arcs)[SVector(1, 2)] ≈ problem.goal
 		@test redirect_stdout(() -> summarize_solution(solution, problem, FixedRoutes(); runs = 1000), devnull) === nothing
