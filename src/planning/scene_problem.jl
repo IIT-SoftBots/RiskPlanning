@@ -95,6 +95,8 @@ sliding_region(p::SceneProblem) = reference_region(p.workspace, p.scene.robot.sh
 - `entries`: expected entries of the path, counted again with many points in time.
 - `value`: value of the objective of the problem.
 - `graph`: what the planner searched: the `PlannerSolution` of a graph, or pairs `(path, cost)` of candidates.
+- `ways`: the path and the others that the planner improved, one for each way around the obstacles, as `(path, value)` with the
+  value that the planner saw, the best first.
 - `planning_time`, `refinement_time`: seconds.
 """
 struct SceneSolution{P, G}
@@ -103,6 +105,7 @@ struct SceneSolution{P, G}
 	entries::Float64
 	value::Float64
 	graph::G
+	ways::Vector{Tuple{P, Float64}}
 	planning_time::Float64
 	refinement_time::Float64
 end
@@ -121,12 +124,14 @@ careful_entries(problem::SceneProblem, path::ArcPath) = first(pose_entry_count(C
 travel_time(path::TimedPath) = path.times[end] - path.times[1]
 travel_time(path::ArcPath) = duration(path)
 
-"The solution with a path, whose risk is counted here."
-function solved(problem::SceneProblem, path, graph, planning_time, refinement_time)
+"The solution with the best of some paths, given as `(path, value)`. Its risk is counted here."
+function solved(problem::SceneProblem, paths, graph, planning_time, refinement_time)
+	ways = sort(paths; by = last)
+	path = ways[1][1]
 	entries = careful_entries(problem, path)
-	return SceneSolution(:success, path, entries, path_value(problem.objective, entries, travel_time(path)), graph, planning_time, refinement_time)
+	return SceneSolution(:success, path, entries, path_value(problem.objective, entries, travel_time(path)), graph, ways, planning_time, refinement_time)
 end
-failed(graph, planning_time) = SceneSolution(:failed, nothing, NaN, Inf, graph, planning_time, 0.0)
+failed(graph, planning_time) = SceneSolution(:failed, nothing, NaN, Inf, graph, Tuple{Nothing, Float64}[], planning_time, 0.0)
 
 """
 Cost of an edge in the search: its expected entries, and a tiny price `effort` on `∫ |v|² dt`. All paths to a state in space

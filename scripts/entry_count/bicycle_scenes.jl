@@ -1,20 +1,20 @@
 # The bicycle in the scenes of the paper: the space-time graph with a heading against a fixed set of routes, and the two
 # ways to treat its uncertainty. Every plan is counted with its real uncertainty and simulated.
-# Usage: julia -t auto --project=. scripts/entry_count/bicycle_scenes.jl <results.json> [number of scenes]
+# Usage: julia -t auto --project=. scripts/entry_count/bicycle_scenes.jl <results.json> [number of scenes] [one planner, to add to the file]
 using JSON, Printf, RiskPlanning, StaticArrays, Statistics
 using RiskPlanning.SceneProblems: travel_time
 
 graph(n; kw...) = SpaceTimeGraph(; n_samples = n, seed = 1, reach = 3.0, sampler = SpaceTimeSampler(goal_bias = 0.03), kw...)
 const PLANNERS = ("routes" => (FixedRoutes(), false), "graph 5000" => (graph(5000), false), "graph 20000" => (graph(20_000), false), "graph 5000, again" => (graph(5000), true),
-	"graph 10000, again" => (graph(10_000), true), "carried 5000, again" => (graph(5000; uncertainty = :carried), true))
+	"graph 10000, again" => (graph(10_000), true), "carried 5000, again" => (graph(5000; uncertainty = :carried), true),
+	"graph 5000, 6 ways" => (graph(5000; ways = 6), true))
 
 "The probability that a run collides: guided runs."
 simulated(problem, path; runs = 4000) = simulate_rare(problem.scene, path, problem.first_error; runs)
 
-function run_scene(k)
+function run_scene(k, row = Dict{String, Any}("scene" => k); planners = PLANNERS)
 	problem = SceneProblem(paper_scene(k; robot = bicycle_robot()); objective = SoftRiskLimit(0.01))
-	row = Dict{String, Any}("scene" => k)
-	for (name, (planner, refine)) in PLANNERS
+	for (name, (planner, refine)) in planners
 		s = Base.CoreLogging.with_logger(() -> plan!(planner, problem; refine), Base.CoreLogging.NullLogger())
 		s.status == :success || (row[name] = nothing; continue)
 		sim = simulated(problem, s.path)
@@ -39,8 +39,8 @@ end
 
 if abspath(PROGRAM_FILE) == @__FILE__
 	n = parse(Int, get(ARGS, 2, "40"))
-	run_scene(1) # compilation, so that the times are those of the planners
-	rows = [run_scene(k) for k in 1:n]
+	run_scene(1; planners = length(ARGS) < 3 ? PLANNERS : filter(p -> first(p) == ARGS[3], PLANNERS)) # compilation, so that the times are those of the planners
+	rows = length(ARGS) < 3 ? [run_scene(k) for k in 1:n] : [run_scene(k, r; planners = filter(p -> first(p) == ARGS[3], PLANNERS)) for (k, r) in enumerate(JSON.parsefile(ARGS[1])[1:n])]
 	report(rows)
 	open(io -> JSON.print(io, rows), ARGS[1], "w")
 end

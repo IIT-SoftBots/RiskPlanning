@@ -6,7 +6,7 @@ function _arguments(problem::SceneProblem, solution::SceneSolution, show_graph)
 end
 function plot_solution(problem::SceneProblem, solution::SceneSolution; show_graph = true, kw...)
 	plan, shown = _arguments(problem, solution, show_graph)
-	return plot_plan(problem.scene, plan...; shown..., kw...)
+	return plot_plan(problem.scene, plan...; shown..., others = first.(solution.ways[2:end]), kw...)
 end
 function play_solution(problem::SceneProblem, solution::SceneSolution; show_graph = false, kw...)
 	plan, shown = _arguments(problem, solution, show_graph)

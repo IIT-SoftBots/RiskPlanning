@@ -132,6 +132,7 @@ function summarize_solution(sol::SceneSolution, prob::SceneProblem, planner::Abs
 		push!(rows, "Value of the objective" => @sprintf("%.4g", sol.value))
 	end
 	push!(rows, "Search" => @sprintf("%.2f s", sol.planning_time), "Refinement" => @sprintf("%.2f s", sol.refinement_time), "Objective" => string(prob.objective))
+	length(sol.ways) > 1 && push!(rows, "Ways around the obstacles" => "values " * join((@sprintf("%.4g", v) for (_, v) in sol.ways), ", "))
 	planner isa SpaceTimeGraph && !(prob.scene.robot.error isa BicycleError) && push!(rows, "Possible parents per state" => @sprintf("about %.0f", expected_parents(planner, search_problem(prob, something(planner.reach, 2.0)))))
 	append!(rows, ["  $key" => string(value) for (key, value) in pairs(struct2ntuple(planner))])
 	println("Solution of $(nameof(typeof(planner)))")

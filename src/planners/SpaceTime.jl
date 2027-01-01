@@ -16,9 +16,10 @@ using ..PathObjectives
 using ..EntryCountCosts: EntryCountCost
 using ..PathRefinement
 using ..SceneProblems
-using ..SceneProblems: search_problem, sliding_region, body_fits, top_speed, solved, failed
+using ..SceneProblems: TieBreaker, search_problem, sliding_region, body_fits, top_speed, solved, failed
 using ..BicycleEdges
 using ..BicycleEdges: carried_price
+using ..Scenes: nominal_position
 using ..ErrorModels: BicycleError
 using ..SolutionUtils: backtrack_path, is_successful
 using LinearAlgebra
@@ -43,7 +44,8 @@ Base.@kwdef struct SpaceTimeSampler
 end
 
 """
-	SpaceTimeGraph(; n_samples = 3000, reach = nothing, reach_schedule = constant_radius_fn, sampler = SpaceTimeSampler(), seed = nothing, lazy = true, prune = true)
+	SpaceTimeGraph(; n_samples = 3000, reach = nothing, reach_schedule = constant_radius_fn, sampler = SpaceTimeSampler(), seed = nothing,
+		lazy = true, prune = true, ways = 1)
 
 Planner for a cost that depends on the time of travel. The `sampler` draws
 `n_samples` states `(x, y, t)` in the workspace, some of them at the goal, and connects two states if the second can be reached from the first within
@@ -58,6 +60,10 @@ prices every edge first; only among parents that tie exactly may the choice diff
 With `prune = true` states that cannot be part of the best plan are left out before their edges are priced. A state has a
 fixed time, so a straight drive at top speed tells how early it can reach the goal: too late for the horizon, or too late to
 beat a first plan that is found on a quarter of the states. The plan is the same; the tree has fewer branches.
+
+With `ways > 1` every state keeps its best path for up to that many ways around the obstacles, and the best of these ways are
+all refined, in parallel. The refinement cannot change sides, and the way that looks best in the graph is often not the best
+one in the end. This prices more edges. It is always lazy.
 
 For a bicycle the edges are biarcs, driven at the constant speed that arrives on time, and
 `uncertainty` says what the price of an edge assumes:
@@ -74,6 +80,7 @@ Base.@kwdef struct SpaceTimeGraph{F <: Function} <: AbstractPlanner
 	seed::Union{Nothing, Int} = nothing
 	lazy::Bool = true
 	prune::Bool = true
+	ways::Int = 1
 	uncertainty::Symbol = :settled
 end
 
@@ -88,9 +95,12 @@ changes. The `cost` of the solution is then the value of the objective, and `cos
 function PlanningCore.plan!(planner::SpaceTimeGraph, problem::PlanningProblem{N, T}, finder_factory = nothing; objective::AbstractPathObjective = EdgeCosts()) where {N, T}
 	_check_cost(objective, problem.bvp.cost)
 	start_time = time()
-	return _plan_on(planner, problem, objective, _sample_states(planner, problem), start_time)
+	return first(_plan_on(planner, problem, objective, _sample_states(planner, problem), start_time))
 end
-"The best path through the `states`, which are in order of time and begin with the start."
+"""
+The solution of the graph on the `states`, which are in order of time and begin with the start, and the paths to refine as
+`(states, value)`, the best first: one for each way around the obstacles, or only the best if `planner.ways` is 1.
+"""
 function _plan_on(planner::SpaceTimeGraph, problem::PlanningProblem{N, T}, objective, states, start_time) where {N, T}
 	vmax, back = problem.bvp.constraints.vmax, _reach(planner, problem)
 	sweep = planner.lazy ? _lazy_sweep : _eager_sweep
@@ -103,15 +113,21 @@ function _plan_on(planner::SpaceTimeGraph, problem::PlanningProblem{N, T}, objec
 	else
 		parents, pruning, first_plan = _candidate_parents(states, problem, vmax, back), nothing, nothing
 	end
-	cost = problem.bvp.cost
-	start_sweep!(cost, length(states))
-	costs, best = sweep(states, parents, cost, pruning)
-	plan = _solution(planner, problem, objective, _reached_tree(states, costs, best)..., time() - start_time)
+	if planner.ways > 1
+		plan, paths = _plan_ways(planner, problem, objective, states, parents, pruning, start_time)
+	else
+		cost = problem.bvp.cost
+		start_sweep!(cost, length(states))
+		costs, best = sweep(states, parents, cost, pruning)
+		plan = _solution(planner, problem, objective, _reached_tree(states, costs, best)..., time() - start_time)
+		paths = is_successful(plan) ? [(plan.path, plan.cost)] : typeof((plan.path, plan.cost))[]
+	end
 	# if the price of an edge depends on the path before it, a state may drop the path of the first plan for one that ends worse
 	if first_plan !== nothing && plan.cost > first_plan.value * (1 + 1e-9)
-		return _solution(planner, problem, objective, _reached_tree(first_plan.states, first_plan.costs, first_plan.best)..., time() - start_time)
+		plan = _solution(planner, problem, objective, _reached_tree(first_plan.states, first_plan.costs, first_plan.best)..., time() - start_time)
+		pushfirst!(paths, (plan.path, plan.cost))
 	end
-	return plan
+	return plan, paths
 end
 
 """
@@ -125,14 +141,14 @@ function PlanningCore.plan!(planner::SpaceTimeGraph, problem::SceneProblem; refi
 	search = search_problem(problem, something(planner.reach, 2.0))
 	parents = expected_parents(planner, search)
 	parents < 10 && @warn "Each state has only about $(round(parents; digits = 1)) possible parents, so the plan will zigzag. Use a larger reach or more samples."
-	graph = plan!(planner, search; problem.objective)
+	graph, paths = _plan_on(planner, search, problem.objective, _sample_states(planner, search), time())
 	is_successful(graph) || return failed(graph, graph.planning_time)
-	states, refinement_time = graph.path, 0.0
+	refinement_time = 0.0
 	if refine
-		refinement_time = @elapsed states, _ = refine_path(EntryCountCost(problem.scene), graph.path, top_speed(problem); problem.objective,
-			workspace = sliding_region(problem), problem.horizon)
+		cost, region = EntryCountCost(problem.scene), sliding_region(problem)
+		refinement_time = @elapsed paths = tmap(((path, _),) -> refine_path(cost, path, top_speed(problem); problem.objective, workspace = region, problem.horizon), paths)
 	end
-	return solved(problem, space_time_path(states), graph, graph.planning_time, refinement_time)
+	return solved(problem, [(space_time_path(states), value) for (states, value) in paths], graph, graph.planning_time, refinement_time)
 end
 
 function _reach(planner::SpaceTimeGraph, problem::PlanningProblem{3})
@@ -219,5 +235,6 @@ end
 include("spacetime/pruning.jl")
 include("spacetime/sweeps.jl")
 include("spacetime/bicycle.jl")
+include("spacetime/ways.jl")
 
 end # module SpaceTimePlanner

@@ -41,7 +41,7 @@ function PlanningCore.plan!(planner::FixedRoutes, problem::SceneProblem; refine:
 	end
 	values = [path_value(problem.objective, first(s), duration(r)) for (r, s) in zip(routes, scores)]
 	graph = collect(zip(routes, values))
-	return isempty(routes) ? failed(graph, seconds) : solved(problem, routes[argmin(values)], graph, seconds, 0.0)
+	return isempty(routes) ? failed(graph, seconds) : solved(problem, [(routes[argmin(values)], minimum(values))], graph, seconds, 0.0)
 end
 
 function _routes(planner::FixedRoutes, problem::SceneProblem)

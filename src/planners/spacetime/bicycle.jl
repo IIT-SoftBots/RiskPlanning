@@ -10,20 +10,21 @@ price(c::CarriedEdge, states, i, j) = first(carried_price(c, c.carried[i], state
 settle!(c::CarriedEdge, states, i, j) = (c.carried[j] = last(carried_price(c, c.carried[i], states[i], states[j])); nothing)
 independent_edges(::CarriedEdge) = false
 
-function _plan_bicycle(planner::SpaceTimeGraph, problem::SceneProblem, refine)
+"The problem of a bicycle as a search for states `(x, y, θ, t)`."
+function _bicycle_search(planner::SpaceTimeGraph, problem::SceneProblem)
 	cost = BicycleEdge(problem; planner.uncertainty)
 	room, goal = problem.workspace, problem.goal
-	search = PlanningProblem(push(problem.start, 0.0), GoalState(SVector(goal[1], goal[2], 0.0, 0.0), 1e-9),
+	return PlanningProblem(push(problem.start, 0.0), GoalState(SVector(goal[1], goal[2], 0.0, 0.0), 1e-9),
 		AxisAlignedBox(SVector(room.lo[1], room.lo[2], -Float64(π), 0.0), SVector(room.hi[1], room.hi[2], Float64(π), problem.horizon)),
 		CollisionChecker(AxisAlignedBox{4, Float64}[]),
 		SteeringBVP(problem.scene.robot.error.dynamics, cost, BoundedSpeed(top_speed(problem), something(planner.reach, 3.0))))
-	graph = plan!(planner, search; problem.objective)
+end
+function _plan_bicycle(planner::SpaceTimeGraph, problem::SceneProblem, refine)
+	search = _bicycle_search(planner, problem)
+	graph, paths = _plan_on(planner, search, problem.objective, _sample_states(planner, search), time())
 	is_successful(graph) || return failed(graph, graph.planning_time)
-	states, refinement_time = graph.path, 0.0
-	if refine
-		refinement_time = @elapsed states = _search_again(planner, search, problem.objective, graph)
-	end
-	return solved(problem, _driven(cost, states), graph, graph.planning_time, refinement_time)
+	refinement_time = refine ? @elapsed(paths = _search_again(planner, search, problem.objective, paths)) : 0.0
+	return solved(problem, [(_driven(search.bvp.cost, states), value) for (states, value) in paths], graph, graph.planning_time, refinement_time)
 end
 "The path through the states of a plan."
 function _driven(cost, states)
@@ -39,23 +40,38 @@ Why not gradients. A biarc exists only if the steering allows it, and its speed 
 break an edge. A new graph has no such trouble. The states of the plan are always among the new ones, so the result is never
 worse, and its value prunes the new graph from the start. Like the refinement of a sliding robot, it stays on its side of the
 obstacles. A state keeps `most` random parents: in a narrow band nearly all of them are alike.
+
+Several `paths` are improved side by side. They share the cores, so only the best `after_first` go on after the first round and
+one for the last: the first round is the widest and gains the most, and tells which ways are promising. Returns `(states, value)` of all, the best first.
 """
-function _search_again(planner, search, objective, graph; rounds = 4, samples = 600, most = 25)
-	rng, cost = Xoshiro(something(planner.seed, rand(UInt32)) + 1), search.bvp.cost
-	best, value = graph.path, graph.cost
+function _search_again(planner, search, objective, paths; rounds = 4, samples = 600, most = 25, first_samples = length(paths) > 1 ? 300 : samples, after_first = 2)
+	seed = something(planner.seed, Int(rand(UInt32)))
+	runs = [(; rng = Xoshiro(seed + k), search = _separate(search), plan) for (k, plan) in enumerate(paths)]
+	plans, active = collect(paths), collect(eachindex(paths))
 	for round in 1:rounds
-		states = _states_around(rng, search, best, samples, 0.6^(round - 1))
-		parents = _candidate_parents(states, search, search.bvp.constraints.vmax, _reach(planner, search); warn = false)
-		kept = Set(best)
-		parents = [length(p) <= most ? p : [filter(i -> states[i] in kept, p); rand(rng, p, most)] for p in parents]
-		start_sweep!(cost, length(states))
-		costs, chosen = _lazy_sweep(states, map(unique!, parents), cost, Pruning(states, search, objective, value))
-		again = _solution(planner, search, objective, _reached_tree(states, costs, chosen)..., 0.0)
-		if is_successful(again) && again.cost < value
-			best, value = again.path, again.cost
-		end
+		better = tmap(k -> _narrow_graph(planner, runs[k].search, objective, plans[k]..., runs[k].rng, 0.6^(round - 1), round == 1 ? first_samples : samples, most), active)
+		plans[active] = better
+		sort!(active; by = k -> plans[k][2])
+		resize!(active, min(length(active), round < rounds - 1 ? after_first : 1))
 	end
-	return best
+	return sort!(plans; by = last)
+end
+"The same search with a cost of its own, for a cost that stores something during the sweep."
+_separate(search) = search
+_separate(s::PlanningProblem{4, <:Any, <:Any, <:Any, <:Any, <:SteeringBVP{<:Any, <:CarriedEdge}}) =
+	PlanningProblem(s.start, s.goal, s.workspace, s.checker, SteeringBVP(s.bvp.dynamics, BicycleEdge(s.bvp.cost.problem; uncertainty = :carried), s.bvp.constraints))
+
+"The best path of one graph in a band of the given `width` around a plan, or the plan itself."
+function _narrow_graph(planner, search, objective, plan, value, rng, width, samples, most)
+	cost = search.bvp.cost
+	states = _states_around(rng, search, plan, samples, width)
+	parents = _candidate_parents(states, search, search.bvp.constraints.vmax, _reach(planner, search); warn = false)
+	kept = Set(plan)
+	parents = [length(p) <= most ? p : [filter(i -> states[i] in kept, p); rand(rng, p, most)] for p in parents]
+	start_sweep!(cost, length(states))
+	costs, chosen = _lazy_sweep(states, map(unique!, parents), cost, Pruning(states, search, objective, value))
+	again = _solution(planner, search, objective, _reached_tree(states, costs, chosen)..., 0.0)
+	return is_successful(again) && again.cost < value ? (again.path, again.cost) : (plan, value)
 end
 function _states_around(rng, search, plan, samples, width)
 	cost, goal, horizon = search.bvp.cost, search.goal.region.c, search.workspace.hi[4]

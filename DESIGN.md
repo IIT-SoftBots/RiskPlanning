@@ -126,8 +126,27 @@ each edge depends on five numbers only. Room and horizon are bounds of the varia
 joins two points and is a penalty. Constrained Newton methods land on the risk limit itself, but the risk is not convex and
 they ended worse than the path of the graph in 4 to 12 of 41 scenes.
 
-- **Cannot** move a path to the other side of an obstacle.
+- **Cannot** move a path to the other side of an obstacle. That is what the next section is for.
 - **Code:** `planning/path_refinement.jl`, `planning/path_objectives.jl`.
+
+## Several ways around the obstacles (`ways = 6`)
+
+The refinement ends on the sides that the graph chose, and a rough path says little about the refined one. So every state keeps
+its best path for up to `ways` ways around the obstacles, and the best ways at the goal are all refined.
+
+A way is how often a path crosses a ray below each predicted obstacle, to the right minus to the left. These numbers add up
+over the edges like costs, so the sweep stays right: the best path for a way is made of best paths for its parts. With
+`:carried` uncertainty every label brings its own, so paths on different sides do not compete.
+
+- **Sliding robot:** each refinement runs on a core of its own. On the 100 scenes refining the first way alone gave the best
+  plan in 81 of them, the first four in 99, and the first six in all.
+- **Bicycle:** the small graphs share the cores. All ways get a short first round, two go on, and one gets the last. On nine
+  scenes the way that won in the end was among the best two after the first round in all of them, but the best of the graph in
+  only four.
+- **Misses** ways that are poor at some state on the way, if more than `ways` others are better there.
+- **Costs** more prices, because a state only stops when all its labels are taken. Values cannot be used to drop a way early:
+  with a steep limit on the risk, winners looked up to 1700 s worse than the best way of the graph.
+- **Code:** `planners/spacetime/ways.jl`.
 
 ## What belongs to the robot, the problem and the planner
 

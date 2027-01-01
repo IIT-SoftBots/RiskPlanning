@@ -31,7 +31,7 @@ The player as an `.mp4` or `.gif`; see `record_plan`.
 function record_solution end
 
 """
-	plot_plan(scene, path[, start]; graph = nothing, walls = (), view = :plane, snapshots = 5, runs = 10_000) -> Figure
+	plot_plan(scene, path[, start]; graph = nothing, others = (), walls = (), view = :plane, snapshots = 5, runs = 10_000) -> Figure
 	plot_plan(scene, solution; ...) -> Figure
 
 A plan among obstacles that move, in one picture. Colour is time: the path, the bodies and the bands of the moving obstacles
@@ -40,6 +40,7 @@ position. `view = :spacetime` draws the time as a third axis, and
 `view = :uncertainty` the largest standard deviation of the position of each body over the time.
 
 - `graph`: a `PlannerSolution`, whose tree is drawn with its cost to come, or pairs `(path, cost)` of candidates.
+- `others`: paths that were not chosen, such as the other ways around the obstacles, as dashed lines in the plane.
 - `walls`: balls and boxes of a collision checker, drawn in black like the obstacles without error.
 - `room`: box that holds everything, drawn as a frame.
 - `start`: for an `ArcPath`, the `PoseMoments` of the first error.

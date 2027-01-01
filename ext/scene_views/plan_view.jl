@@ -1,13 +1,13 @@
 # A plan among moving obstacles in one picture, on the plane or in space and time.
 
 plot_plan(scene::Scenes.Scene, solution::PlannerSolution; kw...) = plot_plan(scene, space_time_path(solution.path); graph = solution, kw...)
-function plot_plan(scene::Scenes.Scene, path, start...; graph = nothing, walls = (), room = nothing, view = :plane, snapshots = 5, runs = 10_000, fontsize = 15)
+function plot_plan(scene::Scenes.Scene, path, start...; graph = nothing, others = (), walls = (), room = nothing, view = :plane, snapshots = 5, runs = 10_000, fontsize = 15)
 	views = (plane = _plane_view, spacetime = _space_time_view, uncertainty = _uncertainty_view)
 	haskey(views, view) || throw(ArgumentError("view is one of $(keys(views)), not :$view"))
 	line = scene_timeline(scene, path, start...)
 	title = "$(round(line.times[end] - line.times[1]; digits = 1)) s   |   expected entries $(_entries(line))   |   $(collisions_text(scene, path, start...; runs))"
 	return with_theme(theme_latexfonts(); fontsize) do
-		views[view](scene, line, graph, _walls(walls), room, snapshots, title)
+		views[view](scene, line, graph, others, _walls(walls), room, snapshots, title)
 	end
 end
 
@@ -19,7 +19,7 @@ function _colorbars!(fig, line, edges)
 	return nothing
 end
 
-function _plane_view(scene, line, graph, walls, room, snapshots, title)
+function _plane_view(scene, line, graph, others, walls, room, snapshots, title)
 	limits = _limits(scene, line, room)
 	width = 950
 	fig = Figure(size = (width + 130, round(Int, width * (limits[4] - limits[3]) / (limits[2] - limits[1])) + 110))
@@ -38,6 +38,7 @@ function _plane_view(scene, line, graph, walls, room, snapshots, title)
 			poly!(ax, outlines(o.shape, x); color = at(t), strokecolor = :white, strokewidth = 1)
 		end
 	end
+	foreach(path -> lines!(ax, curve(path); color = (INK, 0.55), linewidth = 1.5, linestyle = :dash), others)
 	points = [Point2f(x[1], x[2]) for x in line.nominal]
 	lines!(ax, points; color = :white, linewidth = 7)
 	lines!(ax, points; color = line.times, color..., linewidth = 4)
@@ -73,7 +74,7 @@ end
 
 # --- Uncertainty over the time ---
 
-function _uncertainty_view(scene, line, graph, walls, room, snapshots, title)
+function _uncertainty_view(scene, line, graph, others, walls, room, snapshots, title)
 	largest(Σ) = 100sqrt(max(eigmax(Symmetric(Matrix(Σ))), 0.0))
 	fig = Figure(size = (900, 420))
 	ax = Axis(fig[1, 1]; xlabel = "time [s]", ylabel = "largest std. dev.\nof the position [cm]", title, limits = (extrema(line.times), (0, nothing)),
@@ -88,7 +89,7 @@ end
 
 # --- Space and time ---
 
-function _space_time_view(scene, line, graph, walls, room, snapshots, title)
+function _space_time_view(scene, line, graph, others, walls, room, snapshots, title)
 	fig = Figure(size = (1080, 820))
 	l = _limits(scene, line, room)
 	top = line.times[end]

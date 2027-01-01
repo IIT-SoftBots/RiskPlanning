@@ -39,6 +39,7 @@ ti = time()
 		include("scene_problem.jl")
 		include("collision_bound.jl")
 		include("bicycle_graph.jl")
+		include("ways.jl")
 	end
 end
 

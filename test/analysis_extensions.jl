@@ -34,7 +34,7 @@ using CairoMakie
 	end
 	@testset "the graph of a bicycle" begin
 		driving = SceneProblem(paper_scene(2; robot = bicycle_robot()))
-		found = plan!(SpaceTimeGraph(n_samples = 4000, seed = 1, reach = 3.0, sampler = SpaceTimeSampler(goal_bias = 0.03)), driving; refine = false)
+		found = plan!(SpaceTimeGraph(n_samples = 4000, seed = 1, reach = 3.0, sampler = SpaceTimeSampler(goal_bias = 0.03), ways = 3), driving; refine = false)
 		@test all(view -> plot_solution(driving, found; view) isa Figure, (:plane, :spacetime))
 	end
 	walker = Obstacle(regular_polygon(Val(8), 0.25), LinearMotion(SVector(3.0, -2.0), SVector(0.0, 0.8)), ConstantVelocity(position_std = 0.1, noise = 0.08))

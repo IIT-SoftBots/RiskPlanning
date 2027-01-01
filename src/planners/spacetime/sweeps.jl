@@ -45,17 +45,32 @@ another), so layers of independent states would be thin and leave threads waitin
 """
 function _lazy_sweep(states::Vector{SVector{N, T}}, parents::Vector{Vector{Int}}, cost, pruning = nothing) where {N, T}
 	n = length(states)
-	reached = falses(n)
-	reached[1] = true
-	for j in 2:n # parents that cannot be reached from the start are never priced
-		_useful(pruning, states[j], zero(T)) || continue
-		reached[j] = any(i -> reached[i], parents[j])
-	end
-	parents = [reached[j] ? filter(i -> reached[i], parents[j]) : Int[] for j in 1:n]
+	parents, reached = _reached_parents(states, parents, pruning)
 	costs, best = fill(T(Inf), n), zeros(Int, n)
 	costs[1] = zero(T)
+	_in_time_order(parents, reached) do j
+		_best_parent!(costs, best, states, parents[j], j, cost)
+		_useful(pruning, states[j], costs[j]) || (costs[j] = T(Inf))
+	end
+	return costs, best
+end
+
+"The parents of each state that can be reached from the start themselves, and which states can. The others are never priced."
+function _reached_parents(states, parents, pruning)
+	n = length(states)
+	reached = falses(n)
+	reached[1] = true
+	for j in 2:n
+		_useful(pruning, states[j], zero(states[j][end])) || continue
+		reached[j] = any(i -> reached[i], parents[j])
+	end
+	return [reached[j] ? filter(i -> reached[i], parents[j]) : Int[] for j in 1:n], reached
+end
+"Run `work(j)` for every reached state after the first, in parallel, and only when it is done for all `parents[j]`."
+function _in_time_order(work, parents, reached)
+	n = length(parents)
 	jobs = count(reached) - 1
-	jobs == 0 && return costs, best
+	jobs == 0 && return nothing
 	children = [Int[] for _ in 1:n]
 	for j in 2:n, i in parents[j]
 		push!(children[i], j)
@@ -71,8 +86,7 @@ function _lazy_sweep(states::Vector{SVector{N, T}}, parents::Vector{Vector{Int}}
 			while true
 				j = take!(ready)
 				j == 0 && break
-				_best_parent!(costs, best, states, parents[j], j, cost)
-				_useful(pruning, states[j], costs[j]) || (costs[j] = T(Inf))
+				work(j)
 				release(j)
 				if Threads.atomic_add!(done, 1) == jobs - 1 # the last state: stop every worker
 					foreach(_ -> put!(ready, 0), 1:workers)
@@ -83,7 +97,7 @@ function _lazy_sweep(states::Vector{SVector{N, T}}, parents::Vector{Vector{Int}}
 			rethrow()
 		end
 	end
-	return costs, best
+	return nothing
 end
 
 "Try the parents of state `j` from the least bound on the total, and stop when no other can do better."

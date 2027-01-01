@@ -156,7 +156,7 @@ ST.independent_edges(::Moody) = false
 		cost = Moody(Float64[])
 		search = PlanningProblem(states[1], GoalState(states[end], 1e-9), AxisAlignedBox(SVector(-1.0, -2.0, 0.0), SVector(5.0, 2.0, 8.0)),
 			CollisionChecker(AxisAlignedBox{3, Float64}[]), SteeringBVP(SingleIntegratorDynamics{2}(), cost, BoundedSpeed(1.5, 2.1)))
-		with, without = (ST._plan_on(SpaceTimeGraph(; prune), search, EdgeCosts(), states, time()) for prune in (true, false))
+		with, without = (first(ST._plan_on(SpaceTimeGraph(; prune), search, EdgeCosts(), states, time())) for prune in (true, false))
 		good = norm(states[5] - states[1]) + norm(states[9] - states[5])
 		@test is_successful(with)
 		@test with.cost ≈ good && with.path == states[[1, 5, 9]]

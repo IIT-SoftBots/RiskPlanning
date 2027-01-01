@@ -94,6 +94,9 @@ function graph_edges(candidates::AbstractVector{<:Tuple{ArcPath, Real}})
 	end
 	return points, costs
 end
+"A path as a curve in the plane, for the ways around the obstacles that were not chosen."
+curve(path::TimedPath) = Point2f.(path.points)
+curve(path::ArcPath) = [Point2f(state_at(path, t)[1][1:2]...) for t in range(0, duration(path); length = 80)]
 function draw_graph!(ax, graph; alpha = 0.7)
 	points, costs = graph_edges(graph)
 	order = sortperm(costs; rev = true) # cheap edges on top
