@@ -6,6 +6,11 @@
 # For errors with linear dynamics the guide is the error itself; for a bicycle it is the linear law of its pose error, and
 # the run still follows the equations of the bicycle.
 #
+# In formulas. Let `y_i(z)` be the relative position (for a bicycle, pose) at time `t_i` that the linear guide gives for the
+# numbers `z`, `p_i` its Gaussian density, and `c` small cells near the obstacle. A cell and a time are drawn with the
+# probability `π_ic`, proportional to the mass of `p_i` in the cell, then a point in it, then `z` given that `y_i` is that
+# point, which is a linear correction of `z`. With the share `α` of plain runs the weight is
+#     w(z) = 1 / (α + (1 - α) Σ_i Σ_c π_ic 1{y_i(z) in c} / (|c| p_i(y_i(z)))).
 # The weight of a run is the density of its numbers under plain sampling, divided by the density under guided sampling.
 # It is exact, so the averages are those of plain Monte Carlo, whatever the guide: a poor guide only costs precision. A
 # share `plain` of the runs is not guided, which keeps every weight below `1 / plain`. Contacts are drawn from the
@@ -13,7 +18,11 @@
 #
 # Contacts are drawn with a margin around the obstacle, because a guide that misses some collisions fails silently: they
 # would show up in a few unguided runs only, or in none, and the standard error would look small. Without a margin, short
-# contacts between two times of the guide were missed, and one probability came out 25% too low with an error of 1%.
+# contacts between two times of the guide were missed, and one probability came out 25% too low with an error of 1%. So the
+# result must not change with a larger margin; eleven cases were also compared with plain simulation.
+#
+# What it gains. One guided run is worth about 100 plain ones at a probability of 1 %, and over 1000 at 0.03 %. For a bicycle
+# it is 5 to 15, because the linear guide is less good.
 
 "Plays back normal random numbers in the order in which they are drawn."
 struct NoiseTape <: AbstractRNG
