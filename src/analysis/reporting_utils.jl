@@ -136,11 +136,14 @@ function summarize_solution(sol::SceneSolution, prob::SceneProblem, planner::Abs
 	println("Solution of $(nameof(typeof(planner)))")
 	pretty_table([first.(rows) last.(rows)]; column_labels = ["Metric", "Value"], alignment = :l)
 end
-_bound_rows(prob, path) = Pair{String, String}[]
+function _bound_rows(prob, path::TimedPath)
+	bound = collision_bound(prob.scene, [vcat(p, t) for (p, t) in zip(path.points, path.times)])
+	return ["Bound on the collision probability" => @sprintf("%.3g %%", 100sum(bound))]
+end
 function _bound_rows(prob, path::ArcPath)
 	rule = HeadingBound()
 	bound = start_bound(rule, prob.scene, path, prob.first_error) + first(pose_entry_count(rule, prob.scene, path, prob.first_error))
-	return ["Bound over all headings" => @sprintf("%.3g %%", 100bound)]
+	return ["Bound over all headings (time by quadrature)" => @sprintf("%.3g %%", 100bound)]
 end
 struct2ntuple(x) = NamedTuple{fieldnames(typeof(x))}(ntuple(i -> getfield(x, i), fieldcount(typeof(x))))
 

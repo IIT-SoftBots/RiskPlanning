@@ -103,7 +103,7 @@ using .EntryCount
 export Boundary, entry_rate, joint_covariance
 export OnePoint, OnePointTilted, UpperBound, LowerBound, LogQuadratic, GaussPoints, FirstOrder
 using .EntryCountCosts
-export EntryCountCost, entry_count, SpaceTimeSteering
+export EntryCountCost, entry_count, collision_bound, SpaceTimeSteering
 
 # Entry count with an uncertain heading
 using .PoseEntryCount
