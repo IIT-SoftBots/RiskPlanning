@@ -19,22 +19,36 @@ order `1e-17` per obstacle and second.
 """
 const NEGLIGIBLE = 40.0
 
-"The joint covariance of robot and obstacle when it does not change in time, and what every side needs from it."
-struct FixedLaw{T, S}
-	cov::JointCovariance{T}
-	sides::S # SVector of SideConstants
-	λmin::T # smallest eigenvalue of the position precision
+"The joint covariance of robot and obstacle when it does not change in time, and what follows from it for every relative path."
+struct FixedLaw{C <: JointCovariance, S, T}
+	cov::C
+	constants::S
+	precision::T
+end
+FixedLaw(rule::AbstractSideRule, cov::JointCovariance, boundary::Boundary) = FixedLaw(cov, side_constants(rule, cov, boundary), smallest_precision(cov))
+"Smallest eigenvalue of the inverse covariance of the position."
+@inline function smallest_precision(cov::JointCovariance)
+	P = cov.ww_inv
+	h, d = (P[1, 1] + P[2, 2]) / 2, (P[1, 1] - P[2, 2]) / 2
+	return h - sqrt(d^2 + P[1, 2]^2)
 end
 
-"What the cost needs to know about one obstacle: boundary of the collision set, nominal motion, error, severity."
-struct Target{B <: Boundary, M <: LinearMotion, E <: AbstractErrorModel, T, G, F <: Union{Nothing, FixedLaw}}
-	boundary::B
+"What the cost needs to know about one obstacle."
+struct Target{B <: Boundary, M <: LinearMotion, E <: AbstractErrorModel, T, F <: Union{Nothing, FixedLaw}}
+	boundary::B # of the collision set
 	motion::M
 	error::E
 	severity::T
-	sides::G # SVector of SideGeometry
 	reach::T # largest distance from the reference point to the boundary
-	fixed::F # `nothing` when the covariance changes in time
+	fixed::F # the law if it does not change in time, else `nothing`
+end
+function Target(rule::AbstractSideRule, robot::Robot, o::Obstacle, corner_sides)
+	set = minkowski_difference(robot.shape, o.shape)
+	boundary = Boundary(set; corner_sides)
+	reach = maximum(s -> max(norm(s.x0), norm(s.x0 + s.l * s.τ)), boundary.sides)
+	constant = has_constant_moments(robot.error) && has_constant_moments(o.error)
+	fixed = constant ? FixedLaw(rule, joint_covariance(robot.error, o.error, 0.0), boundary) : nothing
+	return Target(boundary, o.motion, o.error, o.severity, reach, fixed)
 end
 
 """
@@ -54,31 +68,11 @@ struct EntryCountCost{K, E <: AbstractErrorModel, O <: Tuple, T, R <: AbstractSi
 	EntryCountCost{K}(e::E, o::O, λ::T, rule::R) where {K, E, O, T, R} = new{K, E, O, T, R}(e, o, λ, rule)
 end
 function EntryCountCost(scene::Scene, λ = 0.0; rule = UpperBound(), nodes::Val{K} = Val(4), corner_sides = 2) where {K}
-	targets = map(o -> _target(scene.robot, o, corner_sides), scene.obstacles)
+	targets = map(o -> Target(rule, scene.robot, o, corner_sides), scene.obstacles)
 	return EntryCountCost{K}(scene.robot.error, targets, λ, rule)
 end
 
-function _target(robot, o, corner_sides)
-	boundary = Boundary(minkowski_difference(robot.shape, o.shape); corner_sides)
-	sides = map(s -> SideGeometry(s[1], s[2]), boundary.sides)
-	reach = maximum(s -> max(norm(s[1]), norm(s[2])), boundary.sides)
-	fixed = has_constant_moments(robot.error) && has_constant_moments(o.error) ? _fixed_law(joint_covariance(robot.error, o.error, 0.0), sides) : nothing
-	return Target(boundary, o.motion, o.error, o.severity, sides, reach, fixed)
-end
-_fixed_law(cov, sides) = FixedLaw(cov, map(s -> SideConstants(cov, s), sides), _smallest_eigenvalue(cov.ww_inv))
-
-"Smallest eigenvalue of a symmetric 2×2 matrix."
-function _smallest_eigenvalue(P::SMatrix{2, 2})
-	h, d = (P[1, 1] + P[2, 2]) / 2, (P[1, 1] - P[2, 2]) / 2
-	return h - sqrt(d^2 + P[1, 2]^2)
-end
-
-"Is the density below `exp(-NEGLIGIBLE)` everywhere within `reach` of the relative position `g`?"
-@inline function _negligible(g, reach, λmin)
-	gap = norm(g) - reach
-	return gap > 0 && λmin * gap^2 > 2 * NEGLIGIBLE
-end
-
+"Expected entries into one obstacle on an edge that starts at `x0` at time `t0` and is driven with velocity `v`."
 @inline function _edge_entries(cost::EntryCountCost{K}, o::Target, x0, v, t0, dt) where {K}
 	x, w = _nodes(Val(K))
 	r = zero(t0)
@@ -86,30 +80,24 @@ end
 	for i in 1:K
 		t = t0 + x[i] * dt
 		g = x0 + v * (x[i] * dt) - nominal_position(o.motion, t)
-		r += w[i] * _target_rate(cost, o, o.fixed, g, dg, t)
+		r += w[i] * _rate(cost, o, o.fixed, g, dg, t)
 	end
 	return r * dt
 end
-
-@inline function _target_rate(cost::EntryCountCost, o::Target, law::FixedLaw, g, dg, t)
-	_negligible(g, o.reach, law.λmin) && return zero(eltype(g))
-	return _sides_rate(cost.rule, law.cov, law.sides, o, g, dg)
+@inline function _rate(cost, o::Target, law::FixedLaw, g, dg, t)
+	_negligible(o, g, law.precision) && return zero(eltype(g))
+	return entry_rate(cost.rule, law.cov, law.constants, o.boundary, g, dg)
 end
-@inline function _target_rate(cost::EntryCountCost, o::Target, ::Nothing, g, dg, t)
+@inline function _rate(cost, o::Target, ::Nothing, g, dg, t)
 	cov = joint_covariance(cost.robot_error, o.error, t)
-	_negligible(g, o.reach, _smallest_eigenvalue(cov.ww_inv)) && return zero(eltype(g))
-	return _sides_rate(cost.rule, cov, map(s -> SideConstants(cov, s), o.sides), o, g, dg)
+	_negligible(o, g, smallest_precision(cov)) && return zero(eltype(g))
+	return entry_rate(cost.rule, cov, o.boundary, g, dg)
 end
-
-@inline function _sides_rate(rule::AbstractSideRule, cov, constants, o::Target, g, dg)
-	r = zero(eltype(g))
-	for i in eachindex(o.sides)
-		r += side_flux(rule, constants[i], o.sides[i], g, dg)
-	end
-	return r
+"Is the density below `exp(-NEGLIGIBLE)` of its peak on the whole collision set, seen from the relative position `g`?"
+@inline function _negligible(o::Target, g, precision)
+	gap = norm(g) - o.reach
+	return gap > 0 && precision * gap^2 > 2 * NEGLIGIBLE
 end
-# Risk Density does not integrate along the sides.
-@inline _sides_rate(rule::FirstOrder, cov, constants, o::Target, g, dg) = entry_rate(rule, cov, o.boundary, g, dg)
 
 function (cost::EntryCountCost)(x0::SVector{3}, xf::SVector{3})
 	dt = xf[3] - x0[3]

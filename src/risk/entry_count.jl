@@ -12,7 +12,7 @@ using StaticArrays
 
 export JointCovariance, joint_covariance, Boundary
 export AbstractSideRule, OnePoint, OnePointTilted, UpperBound, LowerBound, LogQuadratic, GaussPoints, FirstOrder
-export side_flux, entry_rate, SideGeometry, SideConstants
+export side_flux, entry_rate, side_constants, SideGeometry, SideConstants
 
 "Covariances of position error, of velocity error given the position, and the regression matrix `K`."
 struct JointCovariance{T}
@@ -42,19 +42,20 @@ include("side_rules.jl")
 """
 	Boundary(shape; corner_sides = 2)
 
-Outer boundary of a planar collision set as a list of oriented sides `(start, end)`, the outside on the right. Rounded
+Outer boundary of a planar collision set as a list of oriented sides, the outside on the right. Rounded
 corners are cut by tangents. For a compound shape, the parts of a side that lie inside another part are left out, so that
 moving from one part to the next is not counted as an entry.
 """
 struct Boundary{M, T}
-	sides::SVector{M, NTuple{2, SVector{2, T}}}
+	sides::SVector{M, SideGeometry{T}}
 end
-Boundary(S::SimpleConvexSet; corner_sides = 2) = _boundary(outer_polygon(rounded(S); corner_sides))
-_boundary(S::ConvexPolygon{M, T}) where {M, T} = Boundary{M, T}(SVector{M}(ntuple(i -> edge(S, i), M)))
+function Boundary(S::SimpleConvexSet; corner_sides = 2)
+	polygon = outer_polygon(rounded(S); corner_sides)
+	return Boundary(map(i -> SideGeometry(edge(polygon, i)...), SVector{length(polygon.vertices)}(eachindex(polygon.vertices))))
+end
 function Boundary(S::CompoundShape; corner_sides = 2)
 	polygons = map(p -> outer_polygon(rounded(p); corner_sides), S.parts)
-	T = Float64
-	sides = NTuple{2, SVector{2, T}}[]
+	sides = SideGeometry{Float64}[]
 	for (i, P) in enumerate(polygons), k in eachindex(P.vertices)
 		pieces = [(0.0, 1.0)]
 		a, b = edge(P, k)
@@ -64,9 +65,9 @@ function Boundary(S::CompoundShape; corner_sides = 2)
 			hi - lo > 1e-9 || continue
 			pieces = [q for p in pieces for q in ((p[1], min(p[2], lo)), (max(p[1], hi), p[2])) if q[2] - q[1] > 1e-9]
 		end
-		append!(sides, [(a + p[1] * (b - a), a + p[2] * (b - a)) for p in pieces])
+		append!(sides, [SideGeometry(a + p[1] * (b - a), a + p[2] * (b - a)) for p in pieces])
 	end
-	return Boundary{length(sides), T}(SVector{length(sides)}(sides))
+	return Boundary(SVector{length(sides)}(sides))
 end
 "Part of the segment `a -> b`, as an interval in `[0, 1]`, that the polygon covers. A side that both share stays with the earlier part."
 function _covered(a, b, Q::ConvexPolygon{M}, earlier) where {M}
@@ -90,35 +91,34 @@ end
 
 # --- Rates ---
 
-"Rate of entries through the side `x0 -> x1`."
-@inline function side_flux(rule::AbstractSideRule, cov, g, dg, x0, x1)
-	A, σ, a, b, u0, u1 = _side_parameters(cov, g, dg, x0, x1)
-	return A * σ * _side_integral(rule, a, b, u0, u1)
-end
-
 """
 	entry_rate(rule, covariance, boundary, g, dg)
 
 Rate of entries into a collision set, for the relative path `g` (robot minus obstacle) with velocity `dg`.
 """
-@inline function entry_rate(rule::AbstractSideRule, cov, S::Boundary, g, dg)
+@inline entry_rate(rule::AbstractSideRule, cov, S::Boundary, g, dg) = entry_rate(rule, cov, side_constants(rule, cov, S), S, g, dg)
+entry_rate(rule::AbstractSideRule, cov, S::SimpleConvexSet, g, dg) = entry_rate(rule, cov, Boundary(S), g, dg)
+
+"What `entry_rate` can reuse for every relative path, as its third argument."
+@inline side_constants(::AbstractSideRule, cov, S::Boundary) = map(s -> SideConstants(cov, s), S.sides)
+@inline function entry_rate(rule::AbstractSideRule, cov, constants, S::Boundary, g, dg)
 	r = zero(eltype(g))
-	for (x0, x1) in S.sides
-		r += side_flux(rule, cov, g, dg, x0, x1)
+	for i in eachindex(S.sides)
+		r += side_flux(rule, constants[i], S.sides[i], g, dg)
 	end
 	return r
 end
-@inline function entry_rate(::FirstOrder, cov, S::Boundary, g, dg)
+# Risk Density does not integrate along the sides.
+side_constants(::FirstOrder, cov, S::Boundary) = nothing
+@inline function entry_rate(::FirstOrder, cov, ::Nothing, S::Boundary, g, dg)
 	r = zero(eltype(g))
 	u = dg - cov.K * g
-	for (x0, x1) in S.sides
-		e = x1 - x0
-		N = SVector(e[2], -e[1]) # normal times length
-		s = sqrt(max(dot(N, cov.cond * N), 1e-18))
-		r += s * _psi(dot(u, N) / s)
+	for s in S.sides
+		N = s.l * s.n
+		σ = sqrt(max(dot(N, cov.cond * N), 1e-18))
+		r += σ * _psi(dot(u, N) / σ)
 	end
 	return r * exp(-dot(g, cov.ww_inv * g) / 2) / (2π * cov.sqrt_det)
 end
-entry_rate(rule::AbstractSideRule, cov, S::SimpleConvexSet, g, dg) = entry_rate(rule, cov, Boundary(S), g, dg)
 
 end # module EntryCount

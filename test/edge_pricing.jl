@@ -2,7 +2,7 @@ using ForwardDiff
 using LinearAlgebra
 using Random
 using RiskPlanning
-using RiskPlanning.EntryCount: joint_covariance, entry_rate
+using RiskPlanning.EntryCount: joint_covariance, entry_rate, side_flux, JointCovariance, SideGeometry
 using RiskPlanning.GaussianIntegrals: _Phi, _mass, _exp_mass, _log_psi, _truncated_mean, _nodes
 using SpecialFunctions: SpecialFunctions
 using StaticArrays
@@ -58,6 +58,27 @@ end
 		for (f, x) in ((t -> _exp_mass(0.1, t, t + 0.7), 3.0), (t -> _exp_mass(0.1, t, t + 0.7), -9.0), (t -> _log_psi(t)[1], -8.0), (t -> _truncated_mean(t, t + 0.5), 6.0))
 			h = 1e-6
 			@test ForwardDiff.derivative(f, x) ≈ (f(x + h) - f(x - h)) / 2h rtol = 1e-5
+		end
+	end
+
+	@testset "flux through a side against the integral it stands for" begin
+		rng = Xoshiro(3)
+		for _ in 1:40
+			A = randn(rng, 4, 4)
+			Σ = SMatrix{4, 4}(0.1 * (A * A' + 0.1I))
+			p, v = SVector(1, 2), SVector(3, 4)
+			J = JointCovariance(Σ[p, p], Σ[v, p], Σ[v, v])
+			g, dg = randn(rng, SVector{2}), randn(rng, SVector{2})
+			a, b = randn(rng, SVector{2}), randn(rng, SVector{2})
+			l = norm(b - a)
+			n = SVector(b[2] - a[2], a[1] - b[1]) / l
+			flux = sum(range(0.5 / 4000, 1 - 0.5 / 4000; length = 4000)) do s # density times mean inward speed, point by point
+				w = -(g + a + s * (b - a)) # error that puts the obstacle on this point of the boundary
+				speed = dot(dg + J.K * w, n)
+				σ = sqrt(dot(n, J.cond * n))
+				exp(-dot(w, J.ww_inv * w) / 2) / (2π * sqrt(det(J.ww))) * (speed * _Phi(speed / σ) + σ * exp(-(speed / σ)^2 / 2) / sqrt(2π))
+			end * l / 4000
+			@test side_flux(GaussPoints{20}(), J, SideGeometry(a, b), g, dg) ≈ flux rtol = 1e-4
 		end
 	end
 

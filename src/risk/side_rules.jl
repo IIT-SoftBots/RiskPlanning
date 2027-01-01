@@ -17,29 +17,7 @@ struct GaussPoints{N} <: AbstractSideRule end
 "Density at the centre of the collision set: Risk Density."
 struct FirstOrder <: AbstractSideRule end
 
-"""
-	_side_parameters(cov, g, dg, x0, x1) -> (A, σ, a, b, u0, u1)
-
-Flux of the side `x0 -> x1` is `A σ ∫ φ(u) ψ(a + b u) du` over `[u0, u1]`, for the relative path `g` with velocity `dg`.
-"""
-@inline function _side_parameters(cov::JointCovariance, g, dg, x0, x1)
-	e = x1 - x0
-	l = norm(e)
-	τ = e / l
-	n = SVector(τ[2], -τ[1])
-	w0 = g + x0
-	s⊥ = sqrt(dot(n, cov.ww * n))
-	q = 1 / sqrt(dot(τ, cov.ww_inv * τ))
-	m = -q^2 * dot(τ, cov.ww_inv * w0)
-	A = _phi(dot(w0, n) / s⊥) / s⊥
-	σ = sqrt(max(dot(n, cov.cond * n), 1e-18))
-	a = dot(dg - cov.K * (w0 + m * τ), n) / σ
-	b = -q * dot(cov.K * τ, n) / σ
-	return A, σ, a, b, -m / q, (l - m) / q
-end
-
-# The same flux in two stages, for a planner that prices many edges: what depends on the side alone, and what depends on
-# the side and the covariance, are computed once and reused for every relative path.
+# --- The flux through a side ---
 
 "An oriented side `x0 -> x0 + l τ` of a collision set, with outer normal `n`."
 struct SideGeometry{T}
@@ -55,12 +33,12 @@ function SideGeometry(x0::SVector{2, T}, x1::SVector{2, T}) where {T}
 	return SideGeometry{T}(x0, τ, SVector(τ[2], -τ[1]), l)
 end
 
-"The parts of `_side_parameters` that depend on the covariance and the side, but not on the relative path."
+"What the flux through a side needs from the covariance and the side, but not from the relative path."
 struct SideConstants{T}
-	inv_s⊥::T
-	qqPτ::SVector{2, T} # q² Σ⁻¹ τ, so that m = -qqPτ ⋅ w0
-	inv_q::T
-	σ::T
+	inv_s⊥::T # one over the standard deviation of the position across the side
+	qqPτ::SVector{2, T} # q² Σ⁻¹ τ, so that the density along the side peaks at m = -qqPτ ⋅ w0
+	inv_q::T # one over its width along the side
+	σ::T # standard deviation of the closing speed given the position
 	n_σ::SVector{2, T}
 	Ktn_σ::SVector{2, T} # Kᵀ n / σ
 	b::T
@@ -76,7 +54,15 @@ end
 	return SideConstants(inv_s⊥, q^2 * Pτ, inv_q, σ, n * inv_σ, (cov.K' * n) * inv_σ, b)
 end
 
-"Rate of entries through one side, as `side_flux(rule, cov, g, dg, x0, x1)` with its constants computed beforehand."
+"""
+	side_flux(rule, covariance, side, g, dg)
+	side_flux(rule, constants, side, g, dg)
+
+Rate of entries through one side, for the relative path `g` (robot minus obstacle) with velocity `dg`. It is
+`A σ ∫ φ(u) ψ(a + b u) du`, with `u` the place along the side in units of the width of the density there, `A` the density
+across it, and `σ ψ` the mean closing speed. The `SideConstants` can be computed once and used for many relative paths.
+"""
+@inline side_flux(rule::AbstractSideRule, cov::JointCovariance, s::SideGeometry, g, dg) = side_flux(rule, SideConstants(cov, s), s, g, dg)
 @inline function side_flux(rule::AbstractSideRule, k::SideConstants, s::SideGeometry, g, dg)
 	w0 = g + s.x0
 	m = -dot(k.qqPτ, w0)
@@ -84,6 +70,8 @@ end
 	a = dot(dg, k.n_σ) - dot(k.Ktn_σ, w0 + m * s.τ)
 	return A * k.σ * _side_integral(rule, a, k.b, -m * k.inv_q, (s.l - m) * k.inv_q)
 end
+
+# --- The integral along the side ---
 
 "Integral of `φ(u) ψ(a + b u)` over `[u0, u1]`."
 function _side_integral end

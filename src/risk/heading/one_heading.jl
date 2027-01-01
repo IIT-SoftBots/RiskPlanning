@@ -133,7 +133,7 @@ function _prepared_rate(::FixedHeading, c, g::NamedTuple)
 	total = 0.0
 	for i in eachindex(hull)
 		next = i == length(hull) ? 1 : i + 1
-		total += side_flux(rule, J, -c.offset, dg, hull[i], hull[next])
+		total += side_flux(rule, J, SideGeometry(hull[i], hull[next]), -c.offset, dg)
 	end
 	return total
 end
