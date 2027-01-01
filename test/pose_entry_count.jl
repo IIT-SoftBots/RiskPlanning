@@ -81,6 +81,12 @@ using Statistics
 		@test biarc(bike, start, SVector(-2.0, 0.0, 0.0)) === nothing # behind
 		@test biarc(bike, start, SVector(0.0, 0.0, 1.0)) === nothing # turning in place
 		@test biarc(bike, start, SVector(0.5, 0.5, 0.0)) === nothing # too tight
+		# other splits connect more poses and leave the others as they are
+		split = [biarc(bike, a, b; any_split = true) for (a, b) in pairs]
+		@test all(k -> paths[k][3] === nothing || split[k] == paths[k][3], eachindex(pairs))
+		@test sum(!isnothing, split) > 1.15length(found)
+		@test maximum(norm(pose_difference(b, end_pose(a, s))) for ((a, b), s) in zip(pairs, split) if s !== nothing) < 1e-6
+		@test all(abs(x.curvature) <= 1 / min_turning_radius(bike) + 1e-9 for s in split if s !== nothing for x in s)
 		@test biarc(BicycleDynamics(0.7f0, 0.6f0), SVector(0.0f0, 0.0f0, 0.0f0), SVector(3.0f0, 1.0f0, 0.2f0)) isa Vector{ArcSegment{Float32}}
 	end
 

@@ -14,13 +14,18 @@
 # the path, which the counts do not support yet.
 
 """
-	biarc(dynamics::BicycleDynamics, x0, xf) -> Vector{ArcSegment} or nothing
+	biarc(dynamics::BicycleDynamics, x0, xf; any_split = false) -> Vector{ArcSegment} or nothing
 
 Forward path of two arcs from the pose `x0` to the pose `xf`, with the same tangent where they meet. Of the family of
 such paths it is the one whose control polygon has equal first and last sides. Returns `nothing` if it needs more
 curvature than the steering allows, or if one of the arcs turns by more than half a circle, which is a detour.
+
+With `any_split = true` the other members of the family are tried in that case, and the one with the gentlest sharpest arc is
+taken if the steering allows it. The equal sides give nearly the least `∫ κ² ds`, which drives the risk, so they come first.
+But the limit is on the sharpest arc, and a different split connects more poses: of random poses within 3 m, 10 % in place of
+7 %. A graph with few possible parents needs them.
 """
-function biarc(d::BicycleDynamics{T}, x0::SVector{3, T}, xf::SVector{3, T}) where {T}
+function biarc(d::BicycleDynamics{T}, x0::SVector{3, T}, xf::SVector{3, T}; any_split = false) where {T}
 	t0, t1 = SVector(cos(x0[3]), sin(x0[3])), SVector(cos(xf[3]), sin(xf[3]))
 	chord = SVector(xf[1] - x0[1], xf[2] - x0[2])
 	squared = dot(chord, chord)
@@ -33,12 +38,25 @@ function biarc(d::BicycleDynamics{T}, x0::SVector{3, T}, xf::SVector{3, T}) wher
 	leg = ahead > 0 ? squared / (ahead + root) : (root - ahead) / opening
 	isfinite(leg) || return nothing
 	first_chord = (chord + leg * (t0 - t1)) / 2
-	first_arc, last_arc = _arc_from(t0, first_chord), _arc_to(t1, chord - first_chord)
+	arcs = (_arc_from(t0, first_chord), _arc_to(t1, chord - first_chord))
 	limit = (1 + 8eps(T)) / min_turning_radius(d)
-	for arc in (first_arc, last_arc)
-		abs(arc.curvature) <= limit && abs(arc.curvature) * arc.length <= T(π) + sqrt(eps(T)) || return nothing
+	if !_drivable(arcs, limit) && any_split
+		arcs = argmin(_sharpest, map(k -> _split_arcs(t0, t1, chord, leg * T(2)^(k / 2)), ntuple(k -> k - 7, Val(13))))
 	end
-	return [arc for arc in (first_arc, last_arc) if arc.length > 0]
+	return _drivable(arcs, limit) ? [arc for arc in arcs if arc.length > 0] : nothing
+end
+
+_sharpest(arcs) = max(abs(arcs[1].curvature), abs(arcs[2].curvature))
+_drivable(arcs, limit) = all(arc -> abs(arc.curvature) <= limit && abs(arc.curvature) * arc.length <= oftype(limit, π) + sqrt(eps(limit)), arcs)
+"""
+The member of the family whose control polygon has the first side `leg`. The last side `l` follows from the middle side being
+as long as the two together: `|chord - leg t0 - l t1| = leg + l`. Infinitely sharp if there is no such `l`.
+"""
+function _split_arcs(t0::SVector{2, T}, t1, chord, leg) where {T}
+	last_leg = (dot(chord, chord) / 2 - leg * dot(chord, t0)) / (dot(chord, t1) + leg * (1 - dot(t0, t1)))
+	0 < last_leg < Inf || return (ArcSegment(T(Inf), zero(T)), ArcSegment(T(Inf), zero(T)))
+	first_chord = leg * t0 + leg / (leg + last_leg) * (chord - leg * t0 - last_leg * t1)
+	return _arc_from(t0, first_chord), _arc_to(t1, chord - first_chord)
 end
 
 "Arc that starts along the unit vector `t` and has the chord `w`. It turns by twice the angle from `t` to `w`."
