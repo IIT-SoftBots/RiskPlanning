@@ -112,7 +112,7 @@ plan_arguments(problem::SceneProblem, path) = problem.first_error === nothing ? 
 "Expected entries of a path, with many points in time."
 function careful_entries(problem::SceneProblem, path::TimedPath)
 	states = [SVector(p[1], p[2], t) for (p, t) in zip(path.points, path.times)]
-	return entry_count(EntryCountCost(problem.scene; nodes = Val(12)), states)
+	return entry_count(EntryCountCost(problem.scene; nodes = Val(6), step = 0.5), states)
 end
 careful_entries(problem::SceneProblem, path::ArcPath) = first(pose_entry_count(ContactLines(), problem.scene, path, problem.first_error))
 

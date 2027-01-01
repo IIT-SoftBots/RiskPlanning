@@ -13,13 +13,14 @@ function _reference_edge_cost(cost::EntryCountCost{K}, a::SVector{3}, b::SVector
 	p, v = SVector(a[1], a[2]), (SVector(b[1], b[2]) - SVector(a[1], a[2])) / dt
 	x, w = gauss_nodes(Val(K))
 	total = cost.λ * dt
+	h = dt / ceil(dt / cost.step - 1e-9)
 	for o in cost.targets
-		r = sum(1:K) do i
-			t = a[3] + x[i] * dt
-			g = p + v * (x[i] * dt) - nominal_position(o.motion, t)
+		r = sum(Iterators.product(0:h:(dt - h / 2), 1:K)) do (first, i)
+			t = a[3] + first + x[i] * h
+			g = p + v * (first + x[i] * h) - nominal_position(o.motion, t)
 			w[i] * entry_rate(cost.rule, joint_covariance(cost.robot_error, o.error, t), o.boundary, g, v - o.motion.velocity)
 		end
-		total += o.severity * r * dt
+		total += o.severity * r * h
 	end
 	return total
 end
