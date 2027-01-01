@@ -36,15 +36,20 @@ Obstacle(shape, motion::LinearMotion, error::AbstractErrorModel = NoError(); sev
 Obstacle(shape, position::SVector, error::AbstractErrorModel = NoError(); severity = 1.0) = Obstacle(shape, LinearMotion(position), error, severity)
 
 """
-	Robot(shape, error = NoError())
+	Robot(shape, error = NoError(); speeds = (0, Inf))
 
-`shape` is drawn around the reference point that the planned path moves, for instance the rear axle.
+`shape` is drawn around the reference point that the planned path moves, for instance the rear axle. `speeds` are the lowest
+and the highest speed in m/s that a planner may ask for; counts and simulations take the speed of the path as it is.
 """
 struct Robot{S, E <: AbstractErrorModel}
 	shape::S
 	error::E
+	speeds::NTuple{2, Float64}
+	function Robot(shape::S, error::E = NoError(); speeds = (0.0, Inf)) where {S, E <: AbstractErrorModel}
+		0 <= speeds[1] < speeds[2] || throw(ArgumentError("the lowest speed must not be negative, and below the highest"))
+		return new{S, E}(shape, error, Float64.(Tuple(speeds)))
+	end
 end
-Robot(shape) = Robot(shape, NoError())
 
 """
 	Scene(robot, obstacles)

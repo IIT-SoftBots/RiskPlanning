@@ -19,10 +19,10 @@ import ..SolutionUtils: is_successful
 export SceneProblem, SceneSolution
 
 """
-	SceneProblem(scene; start = (0, 0, 0), goal = (10, 0), vmax = 1.5, horizon = 14.0, objective = SoftRiskLimit(0.01),
+	SceneProblem(scene; start = (0, 0, 0), goal = (10, 0), horizon = 14.0, objective = SoftRiskLimit(0.01),
 		workspace = AxisAlignedBox(SVector(-1.1, -4.75), SVector(11.1, 4.75)), first_error)
 
-Drive the robot of the `scene` from the pose `start` to the point `goal`, at most at `vmax`, before the time `horizon`.
+Drive the robot of the `scene` from the pose `start` to the point `goal`, within its speed limits, before the time `horizon`.
 The whole planned body stays in the room `workspace`, not only its reference point. This says nothing about errors: to count
 the risk of touching a wall, add the wall to the scene as an obstacle with `NoError`.
 `objective` says what is best: `SoftRiskLimit(limit)`, the fastest path with a soft limit on its risk, or
@@ -33,15 +33,17 @@ struct SceneProblem{S <: Scene, O <: AbstractPathObjective, E}
 	start::SVector{3, Float64}
 	goal::SVector{2, Float64}
 	workspace::AxisAlignedBox{2, Float64}
-	vmax::Float64
 	horizon::Float64
 	objective::O
 	first_error::E
 end
-SceneProblem(scene::Scene; start = (0.0, 0.0, 0.0), goal = (10.0, 0.0), vmax = 1.5, horizon = 14.0, objective = SoftRiskLimit(0.01),
+SceneProblem(scene::Scene; start = (0.0, 0.0, 0.0), goal = (10.0, 0.0), horizon = 14.0, objective = SoftRiskLimit(0.01),
 	workspace = AxisAlignedBox(SVector(-1.1, -4.75), SVector(11.1, 4.75)), first_error = _first_error(scene.robot.error)) =
-	_checked(SceneProblem(scene, SVector{3, Float64}(start), SVector{2, Float64}(goal), workspace, Float64(vmax), Float64(horizon), objective, first_error))
+	_checked(SceneProblem(scene, SVector{3, Float64}(start), SVector{2, Float64}(goal), workspace, Float64(horizon), objective, first_error))
+"The highest speed that a plan may use."
+top_speed(p::SceneProblem) = p.scene.robot.speeds[2]
 function _checked(p::SceneProblem)
+	isfinite(top_speed(p)) || throw(ArgumentError("a planner needs a robot with a top speed: Robot(shape, error; speeds = (0, 1.5))"))
 	turns = p.scene.robot.error isa BicycleError
 	body_fits(p, turns ? p.start : SVector(p.start[1], p.start[2], 0.0)) || throw(ArgumentError("the robot does not fit into the workspace at the start"))
 	# the heading at the goal is free for a robot that turns: the planner checks the pose it chooses
@@ -146,7 +148,7 @@ function search_problem(p::SceneProblem, reach; effort = 1e-6)
 	lo, hi = region.lo, region.hi
 	return PlanningProblem(SVector(p.start[1], p.start[2], 0.0), GoalState(SVector(p.goal[1], p.goal[2], 0.0), 1e-9),
 		AxisAlignedBox(SVector(lo[1], lo[2], 0.0), SVector(hi[1], hi[2], p.horizon)), CollisionChecker(AxisAlignedBox{3, Float64}[]),
-		SpaceTimeSteering(TieBreaker(EntryCountCost(p.scene), effort), p.vmax, reach))
+		SpaceTimeSteering(TieBreaker(EntryCountCost(p.scene), effort), top_speed(p), reach))
 end
 
 end # module SceneProblems

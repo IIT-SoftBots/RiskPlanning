@@ -99,7 +99,7 @@ end
 	@testset "lazy graph prices fewer edges for the same plan" begin
 		robot = sliding_robot()
 		scene = pedestrian_scene(221; robot, pedestrians = 2, uncertain = 3, certain = 1)
-		problem = SceneProblem(scene; vmax = 1.5, horizon = 14.0, objective = SoftRiskLimit(0.01; steepness = 100.0))
+		problem = SceneProblem(scene; horizon = 14.0, objective = SoftRiskLimit(0.01; steepness = 100.0))
 		plans = map((true, false)) do lazy
 			plan!(SpaceTimeGraph(; seed = 4, n_samples = 2000, reach = 3.0, goal_fraction = 0.03, lazy), problem; refine = false)
 		end

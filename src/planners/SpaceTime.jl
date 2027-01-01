@@ -13,7 +13,7 @@ using ..PathObjectives
 using ..EntryCountCosts: EntryCountCost
 using ..PathRefinement
 using ..SceneProblems
-using ..SceneProblems: search_problem, sliding_region, solved, failed
+using ..SceneProblems: search_problem, sliding_region, top_speed, solved, failed
 using ..SolutionUtils: backtrack_path, is_successful
 using LinearAlgebra
 using NearestNeighbors
@@ -90,7 +90,7 @@ function PlanningCore.plan!(planner::SpaceTimeGraph, problem::SceneProblem; refi
 	is_successful(graph) || return failed(graph, graph.planning_time)
 	states, refinement_time = graph.path, 0.0
 	if refine
-		refinement_time = @elapsed states, _ = refine_path(EntryCountCost(problem.scene), graph.path, problem.vmax; problem.objective,
+		refinement_time = @elapsed states, _ = refine_path(EntryCountCost(problem.scene), graph.path, top_speed(problem); problem.objective,
 			workspace = sliding_region(problem), problem.horizon)
 	end
 	return solved(problem, space_time_path(states), graph, graph.planning_time, refinement_time)

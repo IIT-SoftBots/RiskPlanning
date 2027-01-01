@@ -10,7 +10,7 @@ using ..PlanningCore
 using ..PathObjectives
 using ..PoseEntryCount
 using ..SceneProblems
-using ..SceneProblems: body_fits, solved, failed
+using ..SceneProblems: body_fits, top_speed, solved, failed
 using StaticArrays
 
 export FixedRoutes
@@ -33,7 +33,7 @@ end
 function PlanningCore.plan!(planner::FixedRoutes, problem::SceneProblem; refine::Bool = false)
 	problem.scene.robot.error isa BicycleError || throw(ArgumentError("FixedRoutes is for a bicycle. For a robot that does not turn, use SpaceTimeGraph()."))
 	refine && throw(ArgumentError("the paths of a bicycle cannot be refined yet"))
-	planner.speed <= problem.vmax || throw(ArgumentError("the speed of the routes is above vmax"))
+	planner.speed <= top_speed(problem) || throw(ArgumentError("the routes are faster than the robot"))
 	routes, scores = nothing, nothing
 	seconds = @elapsed begin
 		routes = filter(r -> duration(r) <= problem.horizon && body_fits(problem, r), _routes(planner, problem))

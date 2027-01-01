@@ -3,11 +3,37 @@
 # Four boxes stand between (0, 0) and (10, 0), and two pedestrians cross at about the time when a direct robot is there.
 # All errors have a velocity. Boxes stand still at a place that is known more or less well.
 
-"Rectangle of 1.2 m x 0.5 m that moves in any direction and never turns, with a tracking error of 20 cm."
-sliding_robot() = Robot(box_polygon(1.2, 0.5), TrackingLoop(Kp = 4.0, Kd = 4.0, position_std = 0.2))
-"The same rectangle as a bicycle that drives forward, drawn around its rear axle, with feedback and noise on speed and steering."
-bicycle_robot() = Robot(translate(box_polygon(1.2, 0.5), SVector(0.3, 0.0)),
-	BicycleError(BicycleDynamics(0.7, 0.6); speed_std = 0.15, steer_std = 0.12, along = 0.8, lateral = 0.6, heading = 1.2))
+"""
+	sliding_robot(; body = (1.2, 0.5), top_speed = 1.5, position_std = 0.2, Kp = 4, Kd = 4)
+
+Rectangle with the given length and width that moves in any direction and never turns. Its tracking error has the standard
+deviation `position_std`; `Kp` and `Kd` are the gains of its feedback, which set how fast the error changes.
+"""
+sliding_robot(; body = (1.2, 0.5), top_speed = 1.5, position_std = 0.2, Kp = 4.0, Kd = 4.0) =
+	Robot(box_polygon(body...), TrackingLoop(; Kp, Kd, position_std); speeds = (0.0, top_speed))
+
+"""
+	bicycle_robot(; body = (1.2, 0.5), centre = 0.3, wheelbase = 0.7, max_steer = 0.6, speeds = (0.3, 1.5), delay = 0.3,
+		speed_noise = 0.15, steer_noise = 0.12, feedback = (along = 0.8, lateral = 0.6, heading = 1.2))
+
+A bicycle that drives forward. All lengths in metres, angles in radians, times in seconds.
+
+- `body`: length and width; its centre is `centre` ahead of the rear axle, which follows the path.
+- `wheelbase`, `max_steer`: they give the smallest turning radius, `wheelbase / tan(max_steer)`.
+- `speeds`: lowest and highest. A bicycle that stands still cannot correct its heading, so the lowest must be positive.
+- `delay`: how slowly speed and steering follow their commands, and how long a disturbance lasts.
+- `speed_noise`, `steer_noise`: standard deviations of both without feedback.
+- `feedback`: gains on the errors ahead, to the side and of the heading. `nothing` is dead reckoning: the error never settles,
+  and the planner needs `uncertainty = :carried`.
+"""
+function bicycle_robot(; body = (1.2, 0.5), centre = 0.3, wheelbase = 0.7, max_steer = 0.6, speeds = (0.3, 1.5), delay = 0.3,
+	speed_noise = 0.15, steer_noise = 0.12, feedback = (along = 0.8, lateral = 0.6, heading = 1.2))
+	speeds[1] > 0 || throw(ArgumentError("the lowest speed of a bicycle must be positive"))
+	wheelbase > 0 && 0 < max_steer < π / 2 && delay > 0 || throw(ArgumentError("wheelbase and delay must be positive, and max_steer between 0 and π/2"))
+	gains = something(feedback, (along = 0.0, lateral = 0.0, heading = 0.0))
+	error = BicycleError(BicycleDynamics(promote(float(wheelbase), float(max_steer))...); speed_std = speed_noise, steer_std = steer_noise, memory = delay, gains...)
+	return Robot(translate(box_polygon(body...), SVector(Float64(centre), 0.0)), error; speeds)
+end
 
 _point(p) = SVector{2, Float64}(p[1], p[2])
 "Box with half sides `half` at `p`, known within `std` metres. With `std = 0` its place is certain."

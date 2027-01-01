@@ -13,7 +13,7 @@ scene = pedestrian_scene(seed; robot, pedestrians = 2, uncertain = 3, certain = 
 # scene = drawn_scene(; robot) # the one of the paper
 # scene = paper_scene(1; robot) # 1 to 100
 
-problem = SceneProblem(scene; vmax = 1.5, horizon = 14.0, objective = SoftRiskLimit(0.01; steepness = 100.0))
+problem = SceneProblem(scene; horizon = 14.0, objective = SoftRiskLimit(0.01; steepness = 100.0))
 # objective = WeightedTime(0.01) for expected entries + 0.01 per second
 
 planner = SpaceTimeGraph(; seed,
