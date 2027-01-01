@@ -1,6 +1,6 @@
 # Data of the figures of the working note, as TikZ macros. The drawings themselves are in the folder `figs` of the note and
 # use the colours of the paper.
-# Usage: julia --project=. scripts/entry_count/figures.jl <results of scenes.jl run, *.json> <output folder>
+# Usage: julia --project=. scripts/entry_count/figures.jl <results of scenes.jl run, *.json> <results of bicycle_scenes.jl, *.json> <output folder>
 include("steering.jl")
 include("scene_planning.jl")
 
@@ -22,7 +22,7 @@ function driven(rng, scene, path, moments; dt = 0.01, skip = 20)
 	x, δ = pose_compose(nominal[1][1], SVector(ξ[1], ξ[2], ξ[3])), SVector(ξ[4], ξ[5])
 	out = [x]
 	for i in 1:(length(nominal) - 1)
-		x, δ = MC._drive(rng, e, x, δ, controls[i], path.speed, step)
+		x, δ = MC._drive(rng, e, x, δ, controls[i], step)
 		(i % skip == 0 || i == length(nominal) - 1) && push!(out, x)
 	end
 	return out
@@ -33,15 +33,15 @@ function bicycle_data(io)
 	for (k, case) in enumerate(cases())
 		scene, path, moments = problem(case)
 		o, T = scene.obstacles[1], duration(path)
-		pose(t) = end_pose(START, truncate_path(path.arcs, t * path.speed))
-		distance(t) = (x = pose(t); hypot((x[1] + 0.3cos(x[3]), x[2] + 0.3sin(x[3])) .- Tuple(nominal_position(o.motion, t))...))
-		t = argmin(distance, range(0, T; length = 701))
-		c = nominal_position(o.motion, t)
-		std = sqrt(RiskPlanning.ErrorModels.axis_moments(o.error, t)[1])
+		pose(t) = state_at(path, t)[1]
+		distance(t, o) = (x = pose(t); hypot((x[1] + 0.3cos(x[3]), x[2] + 0.3sin(x[3])) .- Tuple(nominal_position(o.motion, t))...))
+		closest = [(argmin(t -> distance(t, o), range(0, T; length = 701)), o) for o in scene.obstacles]
+		all_of(f) = join((f(t, o) for (t, o) in closest), " ")
+		std(t, o) = sqrt(RiskPlanning.ErrorModels.axis_moments(o.error, t)[1])
 		rng, n = Xoshiro(1), letter(k)
 		write(io, macro_line("bkPath$n", line(pose.(range(0, T; length = 60)))), macro_line("bkDriven$n", join([line(driven(rng, scene, path, moments)) for _ in 1:40], " ")),
-			macro_line("bkStart$n", body_at(START)), macro_line("bkClose$n", body_at(pose(t))), macro_line("bkEnd$n", body_at(pose(T))),
-			macro_line("bkPerson$n", outline(translate(PERSON, c))), macro_line("bkCentre$n", at(c)), macro_line("bkSpread$n", @sprintf("%.3f", 2std)), macro_line("bkTime$n", @sprintf("%.1f", t)),
+			macro_line("bkStart$n", body_at(START)), macro_line("bkClose$n", all_of((t, o) -> body_at(pose(t)))), macro_line("bkEnd$n", body_at(pose(T))),
+			macro_line("bkPerson$n", all_of((t, o) -> outline(translate(PERSON, nominal_position(o.motion, t))))), macro_line("bkHalo$n", all_of((t, o) -> at(nominal_position(o.motion, t)) * @sprintf(" circle (%.3f)", 2std(t, o)))),
 			macro_line("bkFrom$n", at(nominal_position(o.motion, 0.0))), macro_line("bkTo$n", at(nominal_position(o.motion, T))))
 	end
 end
@@ -70,6 +70,21 @@ function steering_data(io)
 		macro_line("stPerson", outline(translate(PERSON, nominal_position(obstacle.motion, 0.0)))), macro_line("stDubinsCount", curve(steer)), macro_line("stBiarcCount", curve(biarc)), macro_line("stExact", @sprintf("%.5f", 100entries(arcs))))
 	goal = SVector(5.0, 1.5, 0.0)
 	write(io, macro_line("stLaneDubins", points(steer(BIKE, START, goal))), macro_line("stLaneBiarc", points(biarc(BIKE, START, goal))))
+end
+
+# --- The bicycle in the scenes ---
+
+"Plans of bicycle_scenes.jl for the first scenes: the set of routes, and the graph with the body every second."
+function bicycle_scene_data(io, rows; scenes = 1:6)
+	for (k, r) in enumerate(rows[scenes])
+		n = letter(k)
+		drive(p) = ArcPath(SVector{3, Float64}(p["start"]), [a[3] for a in p["arcs"]], [ArcSegment(a[1], a[2]) for a in p["arcs"]])
+		routes, graph = drive(r["routes"]), drive(r["graph 10000, again"])
+		points(p) = line(state_at(p, t)[1] for t in range(0, duration(p); length = 90))
+		write(io, macro_line("bsScene$n", scene_drawing(paper_scene(r["scene"]), (4.0,); horizon = min(9.0, duration(graph)))), macro_line("bsRoutes$n", points(routes)), macro_line("bsGraph$n", points(graph)),
+			macro_line("bsBodies$n", join((body_at(state_at(graph, t)[1]) for t in 0:1:duration(graph)), " ")), macro_line("bsNow$n", body_at(state_at(graph, 4.0)[1])),
+			macro_line("bsRoutesRisk$n", percent(r["routes"]["N"]) * " / " * percent(r["routes"]["P"])), macro_line("bsGraphRisk$n", percent(r["graph 10000, again"]["N"]) * " / " * percent(r["graph 10000, again"]["P"])))
+	end
 end
 
 # --- Scenes ---
@@ -125,9 +140,9 @@ function scene_data(io, D)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-	results, folder = ARGS
+	results, bicycles, folder = ARGS
 	mkpath(folder)
-	for (name, f) in ("bicycle" => bicycle_data, "steering" => steering_data, "scenes" => io -> scene_data(io, JSON.parsefile(results)))
+	for (name, f) in ("bicycle" => bicycle_data, "steering" => steering_data, "scenes" => io -> scene_data(io, JSON.parsefile(results)), "bicycle_scenes" => io -> bicycle_scene_data(io, JSON.parsefile(bicycles)))
 		open(joinpath(folder, "data_$name.tex"), "w") do io
 			write(io, "% written by scripts/entry_count/figures.jl of RiskPlanning\n")
 			f(io)

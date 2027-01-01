@@ -1,4 +1,5 @@
-# Planning in the scenes of random_scenes.jl: which cost for the search, and are several ways around the obstacles needed?
+# Planning in the scenes of random_scenes.jl: which cost for the search, what does the refinement buy, and are several ways
+# around the obstacles needed?
 # Usage: julia -t auto --project=. scripts/entry_count/scenes.jl run <results.json> [paper|new] [number of scenes]
 #        julia -t auto --project=. scripts/entry_count/scenes.jl simulate <results.json>   (again, for the plans in the file)
 #        julia -t 8 --project=. scripts/entry_count/scenes.jl time <times.json>
@@ -12,12 +13,15 @@ include("scene_planning.jl")
 function plans(scene, seed)
 	costs = search_costs(scene)
 	refined(cost, path) = refined_path(cost, path)[1]
-	rd, mid, count = (refined(c, best_path(c, seed, 3000)) for c in (costs.rd, costs.mid, costs.count))
+	graph = best_path(costs.count, seed, 3000)
+	rd, mid = (refined(c, best_path(c, seed, 3000)) for c in (costs.rd, costs.mid))
+	count = refined(costs.count, graph)
 	classes = paths_by_side(scene, costs.count, seed, 2000)
 	ways, winner = refine_classes(costs.count, classes)
-	# a second, larger graph: only to know better what the best plan costs
-	reference, _ = refine_classes(costs.count, paths_by_side(scene, costs.count, seed + 1000, 4000))
-	return (; rd, rd_refined = refined(costs.count, rd), mid, mid_refined = refined(costs.count, mid), count, ways, reference), length(classes), winner
+	# two more graphs, three times larger: only to know better what the best plan costs
+	others = [refine_classes(costs.count, paths_by_side(scene, costs.count, seed + 1000k, 6000); most = 12)[1] for k in 1:2]
+	reference = argmin(p -> entry_count(costs.count, p) + λ * p[end][3], others)
+	return (; graph, rd, rd_refined = refined(costs.count, rd), mid, mid_refined = refined(costs.count, mid), count, ways, reference), length(classes), winner
 end
 
 """
@@ -26,7 +30,9 @@ The simulation uses importance sampling, whose guide knows nothing of the count.
 """
 function risk!(entry, scene, cost, path, seed; runs)
 	sim = simulate_rare(scene, space_time_path(path); runs, seed)
-	entry["N"], entry["P"], entry["P_error"], entry["E"], entry["E_error"] = entry_count(cost, path), sim.collision, sim.collision_error, sim.entries, sim.entries_error
+	entry["N"], entry["P"], entry["P_error"], entry["E"], entry["E_error"] = accurate_count(scene, path), sim.collision, sim.collision_error, sim.entries, sim.entries_error
+	bound = collision_bound(scene, path)
+	entry["bound"], entry["start_bound"] = bound.entries, bound.start
 	return entry
 end
 
@@ -36,7 +42,10 @@ the safest plans in the few scenes with a badly known box close to the start.
 """
 start_probability(scene) = simulate_rare(scene, TimedPath([0.0, 0.1], [SVector(0.0, 0.0), SVector(0.0, 0.0)]); runs = 40_000).start
 
-function run_scene(scene, seed, grid_best; runs = 5_000)
+"Expected entries with many points in time, for the answer. The costs of the search use fewer."
+accurate_count(scene, path) = entry_count(EntryCountCost(scene; nodes = Val(6), step = 0.25), path)
+
+function run_scene(scene, seed; runs = 20_000)
 	P, classes, winner = plans(scene, seed)
 	cost = search_costs(scene).count
 	row = Dict{String, Any}("scene" => seed, "classes" => classes, "winner" => winner, "start" => start_probability(scene))
@@ -45,29 +54,27 @@ function run_scene(scene, seed, grid_best; runs = 5_000)
 		entry["J"] = entry["N"] + λ * path[end][3]
 		row[string(name)] = entry
 	end
-	careful = ("rd_refined", "mid_refined", "count", "ways", "reference")
+	careful = ("graph", "rd_refined", "mid_refined", "count", "ways", "reference")
 	first_of = argmin(k -> row[k]["J"], careful)
-	row["best"] = min(row[first_of]["J"], grid_best)
-	row["best_sides"] = row[first_of]["sides"]
-	row["grid_best"] = isfinite(grid_best) ? grid_best : nothing
+	row["best"], row["best_sides"] = row[first_of]["J"], row[first_of]["sides"]
 	return row
 end
 
 function run_all(file, source, n)
-	scenes = source == "new" ? [(random_scene(k), Inf) for k in 1:n] : paper_scenes()[1:n]
+	scenes = source == "new" ? random_scene.(1:n) : first.(paper_scenes()[1:n])
 	rows = Vector{Any}(undef, n)
 	done = Threads.Atomic{Int}(0)
 	Threads.@threads :dynamic for k in 1:n
-		rows[k] = run_scene(scenes[k][1], k, scenes[k][2])
+		rows[k] = run_scene(scenes[k], k)
 		Threads.atomic_add!(done, 1) % 20 == 19 && println(done[], " scenes")
 	end
-	drawn = run_scene(drawn_scene(), 1, Inf)
+	drawn = run_scene(drawn_scene(), 1)
 	open(io -> JSON.print(io, Dict("source" => source, "scenes" => rows, "drawn" => drawn)), file, "w")
 end
 
-const METHODS = ("rd", "mid", "rd_refined", "mid_refined", "count", "ways", "reference")
+const METHODS = ("graph", "rd", "mid", "rd_refined", "mid_refined", "count", "ways", "reference")
 "Simulate the plans of a file again, without planning."
-function simulate_all(file; runs = 5_000)
+function simulate_all(file; runs = 20_000)
 	D = JSON.parsefile(file)
 	scenes = D["source"] == "new" ? [random_scene(r["scene"]) for r in D["scenes"]] : first.(paper_scenes())
 	for (scene, row) in [collect(zip(scenes, D["scenes"])); (drawn_scene(), D["drawn"])]
@@ -117,8 +124,12 @@ function report(file)
 	end
 	@printf("relative standard error of the simulated P(C): median %.1f%%, largest %.1f%%\n", 100median(r[n]["P_error"] / r[n]["P"] for r in rows for n in METHODS), 100maximum(r[n]["P_error"] / r[n]["P"] for r in rows for n in METHODS))
 	@printf("ways around the obstacles: median %d per scene; the best one after refinement was not the first in %.0f%%\n", median(r["classes"] for r in rows), 100mean(r["winner"] > 1 for r in rows))
-	grid = [r["best"] / r["grid_best"] for r in rows if r["grid_best"] !== nothing]
-	isempty(grid) || @printf("best plan here / best plan of the grid search: median %.4f, smallest %.3f; grid search beaten by over 0.5%% in %.0f%%\n", median(grid), minimum(grid), 100mean(grid .< 0.995))
+	println("\nBound without any quadrature (`collision_bound`) / the count with the probability of starting in collision, and / simulated P(C)")
+	for name in METHODS
+		loose = [(r[name]["bound"] + r[name]["start_bound"]) / (r[name]["N"] + r["start"]) for r in rows]
+		safe = [(r[name]["bound"] + r[name]["start_bound"]) / r[name]["P"] for r in rows]
+		@printf("%-14s median %.3f  largest %.3f | median %.3f  smallest %.3f  largest %.3f\n", name, median(loose), maximum(loose), median(safe), minimum(safe), maximum(safe))
+	end
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
