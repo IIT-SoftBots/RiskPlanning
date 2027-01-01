@@ -62,12 +62,10 @@ a different box for every pose.
 """
 function reference_region(room::AxisAlignedBox{2}, shape, heading)
 	back = rotation(float(heading))'
-	reaches(n) = maximum(S -> reach(S.core, back * n) + S.radius, map(rounded, _parts(shape)))
+	reaches(n) = maximum(S -> reach(S.core, back * n) + S.radius, map(rounded, parts(shape)))
 	x, y = SVector(1.0, 0.0), SVector(0.0, 1.0)
 	return AxisAlignedBox(room.lo + SVector(reaches(-x), reaches(-y)), room.hi - SVector(reaches(x), reaches(y)))
 end
-_parts(S::CompoundShape) = S.parts
-_parts(S) = (S,)
 
 "Is the whole body in the room at the pose `(x, y, θ)`? The tolerance forgives rounding."
 function body_fits(p::SceneProblem, pose; tolerance = 1e-9)

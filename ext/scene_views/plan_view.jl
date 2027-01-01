@@ -59,7 +59,7 @@ _closed(curves) = reduce(vcat, [[c; c[1:1]; [Point2f(NaN)]] for c in curves])
 "Ground that a moving body may cover, grown by two standard deviations, with the time as colour."
 function _band!(ax, o::Obstacle, times; colormap, colorrange)
 	side = normalize(SVector(-o.motion.velocity[2], o.motion.velocity[1]))
-	for part in _parts(o.shape)
+	for part in parts(o.shape)
 		S, vertices, colors = rounded(part), Point2f[], Float64[]
 		for t in times
 			x, Σ = nominal_position(o.motion, t), error_moments(o.error, t).ww

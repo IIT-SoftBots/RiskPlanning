@@ -30,7 +30,7 @@ struct ContactPoint{T}
 	headings::NTuple{2, T}
 end
 
-function _prepare(::ContactLines, robot::SimpleConvexSet, shape::SimpleConvexSet)
+function contact_geometry(::ContactLines, robot::SimpleConvexSet, shape::SimpleConvexSet)
 	A, B = _split_radius(robot, shape)
 	b = _features(B, A.radius)
 	# Counterclockwise polygon normals give a sorted list after unwrapping.
@@ -40,21 +40,17 @@ function _prepare(::ContactLines, robot::SimpleConvexSet, shape::SimpleConvexSet
 		a = _features(A.core, A.radius), b, starts)
 end
 
+"Directions of the corners of a polygon, and its sides moved out by `radius`."
 function _features(polygon::ConvexPolygon{N}, radius) where {N}
 	cones = ntuple(i -> corner_cone(polygon, i), Val(N))
-	sides = N == 1 ? () : ntuple(i -> _local_side(polygon, radius, i), Val(N))
+	sides = N == 1 ? () : ntuple(Val(N)) do i
+		p, q = edge(polygon, i)
+		len = norm(q - p)
+		n = outer_normal(q - p)
+		(; start = p + radius * n, τ = (q - p) / len, n, length = len, angle = atan(n[2], n[1]))
+	end
 	return (; cones, sides)
 end
-
-function _local_side(polygon, radius, i)
-	p, q = edge(polygon, i)
-	len = norm(q - p)
-	n = outer_normal(q - p)
-	return (; start = p + radius * n, τ = (q - p) / len, n, length = len, angle = atan(n[2], n[1]))
-end
-
-pose_entry_rate(r::ContactLines, c::Encounter, robot::SimpleConvexSet, shape::SimpleConvexSet) =
-	_prepared_rate(r, c, _prepare(r, robot, shape))
 
 # The exponential-coordinate translation contracts distances. The largest absolute
 # row sum bounds the position covariance eigenvalues. The L1 mean bounds its norm.
@@ -65,10 +61,7 @@ pose_entry_rate(r::ContactLines, c::Encounter, robot::SimpleConvexSet, shape::Si
 	return dot(c.offset, c.offset) > limit^2
 end
 
-function _prepared_rate(r::ContactLines, c, g::NamedTuple)
-	_distant(c, g.reach) && return 0.0
-	return _contact_rate(r, c, g)
-end
+pose_entry_rate(r::ContactLines, c::Encounter, g::NamedTuple) = _distant(c, g.reach) ? 0.0 : _contact_rate(r, c, g)
 
 # Either straight feature and every rounded contact at vertex i require overlap
 # of the two normal cones. Widen the sweep slightly at ties, then clip exactly.

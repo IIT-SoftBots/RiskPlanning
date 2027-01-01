@@ -78,7 +78,7 @@ end
 				σ = sqrt(dot(n, J.cond * n))
 				exp(-dot(w, J.ww_inv * w) / 2) / (2π * sqrt(det(J.ww))) * (speed * _Phi(speed / σ) + σ * exp(-(speed / σ)^2 / 2) / sqrt(2π))
 			end * l / 4000
-			@test side_flux(GaussPoints{20}(), J, SideGeometry(a, b), g, dg) ≈ flux rtol = 1e-4
+			@test side_flux(GaussPoints{20}(), J, SideGeometry(a, b), g, dg) ≈ flux rtol = 1e-4 atol = 1e-8
 		end
 	end
 

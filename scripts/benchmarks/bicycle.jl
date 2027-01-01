@@ -33,7 +33,7 @@ function benchmark_case(i)
 		propagate_moments(e, start, 1.0, 0.25, 0.5).cov[1, 1]
 	end
 	measure("walk", 100) do
-		RiskPlanning.PoseEntryCount._walk((p, k, m, t) -> m.cov[1, 1], e, path, start, Val(6), 0.5)[1]
+		RiskPlanning.PoseEntryCount.walk_path((p, k, m, t) -> m.cov[1, 1], e, path, start, Val(6), 0.5)[1]
 	end
 	for rule in (HeadingGrid(81), HeadingBound(), FixedHeading(), ContactLines{3}())
 		measure(string(typeof(rule)), 3) do

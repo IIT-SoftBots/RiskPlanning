@@ -122,7 +122,7 @@ using Statistics
 		expected = [pose_entry_count(rule, scene, p, m; t0 = 0.5) for p in paths]
 		@test all(pose_entry_counts(rule, scene, paths, m; t0 = 0.5, threaded) == expected for threaded in (false, true))
 		far = pc.Encounter(error, start, 1.0, 0.0, m, walker, 0.0)
-		g = pc._prepare(rule, body, person)
+		g = pc.contact_geometry(rule, body, person)
 		@test pc._distant(far, g.reach)
 		@test pc._contact_rate(rule, far, g) == pose_entry_rate(rule, far, body, person) == 0.0
 		# A complete revolution must preserve the same feasible contacts.
@@ -191,6 +191,9 @@ using Statistics
 		@test sim.start == 0
 		@test abs(sim.entries - full) < 4 * sqrt(full / sim.runs) + 0.08full
 		@test sim.collision <= sim.entries
+		whole, halves = box_polygon(0.6, 0.4), CompoundShape((translate(box_polygon(0.3, 0.4), SVector(-0.15, 0.0)), translate(box_polygon(0.3, 0.4), SVector(0.15, 0.0))))
+		starts(S) = start_bound(HeadingBound(), Scene(scene.robot, (Obstacle(S, SVector(1.2, 0.6), ConstantVelocity(position_std = 0.1)),)), path, first_error)
+		@test starts(whole) <= starts(halves) <= 2.01 * starts(whole)
 		@test sim.collision <= start_bound(HeadingBound(), scene, path, first_error) + count(HeadingBound(), error, 0.03)
 	end
 end

@@ -33,6 +33,9 @@ struct CompoundShape{P <: Tuple}
 end
 CompoundShape(parts::AbstractVector) = CompoundShape(Tuple(parts))
 dimension(S::CompoundShape) = dimension(first(S.parts))
+"The convex parts of a shape, as a tuple: one for a shape that is convex itself."
+parts(S::CompoundShape) = S.parts
+parts(S) = (S,)
 Base.in(x::SVector, S::CompoundShape) = any(p -> x in p, S.parts)
 
 "Rectangle of size `a` x `b` centred at the origin, rotated by `θ`."
@@ -148,7 +151,8 @@ function _convex_hull!(hull, points)
 	return hull
 end
 
-function _difference_hull!(hull, points, A, B)
+"Corners of `{a - b}` for two polygons, counterclockwise, written into `hull`; `points` is a buffer."
+function difference_hull!(hull, points, A, B)
 	empty!(points)
 	for a in A.vertices, b in B.vertices
 		push!(points, a - b)
@@ -165,7 +169,7 @@ function minkowski_difference(A::ConvexPolygon{M}, B::ConvexPolygon{N}) where {M
 	M == 1 && return ConvexPolygon(map(b -> A.vertices[1] - b, B.vertices))
 	N == 1 && return translate(A, -B.vertices[1])
 	points = sizehint!(Vector{eltype(A.vertices)}(), M * N)
-	return ConvexPolygon(_difference_hull!(empty(points), points, A, B))
+	return ConvexPolygon(difference_hull!(empty(points), points, A, B))
 end
 minkowski_difference(A::RoundedPolygon, B::RoundedPolygon) = RoundedPolygon(minkowski_difference(A.core, B.core), A.radius + B.radius)
 minkowski_difference(A::SimpleConvexSet, B::SimpleConvexSet) = minkowski_difference(rounded(A), rounded(B))

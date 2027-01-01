@@ -53,17 +53,16 @@ function RelativePose(c::Encounter)
 	return RelativePose(μ[i], inv(SMatrix{3, 3}(cholesky(Symmetric(Σ)).L)), Σ, mean_velocity, K, (cond + cond') / 2, β -> drift - ω * (J2 * β))
 end
 
-function _prepare(r::HeadingBound, robot::SimpleConvexSet, shape::SimpleConvexSet)
+function contact_geometry(r::HeadingBound, robot::SimpleConvexSet, shape::SimpleConvexSet)
 	A, B = _split_radius(robot, shape)
 	enlarged = RoundedPolygon(A.core, A.radius + _LARGEST_ERROR * r.Δθ^2 * abs(_half_cotangent(_LARGEST_HEADING)[3]) / 8)
 	polygon = outer_polygon(enlarged; corner_sides = A.radius > 0 ? 3 : 0)
-	return (; polygon, a = _features(polygon, 0.0), obstacle = B, b = _features(B, 0.0))
+	return (; robot = polygon, shape = B, a = _features(polygon, 0.0), b = _features(B, 0.0))
 end
-_prepared_rate(r::HeadingBound, c, g::NamedTuple) = _enclosed_rate(r, c, g.polygon, g.obstacle, g.a, g.b)
-pose_entry_rate(r::HeadingBound, c::Encounter, robot::SimpleConvexSet, shape::SimpleConvexSet) =
-	_prepared_rate(r, c, _prepare(r, robot, shape))
 "Entries into the body that encloses the collision set of two polygons."
-function _enclosed_rate(r::HeadingBound, c::Encounter, robot::ConvexPolygon{M}, shape::ConvexPolygon{N}, a, b) where {M, N}
+function pose_entry_rate(r::HeadingBound, c::Encounter, g::NamedTuple)
+	(; robot, shape, a, b) = g
+	M, N = length(robot.vertices), length(shape.vertices)
 	law = RelativePose(c)
 	Θ = _largest_heading(r, c)
 	total = _heading_escape(law, Θ)
@@ -218,11 +217,9 @@ function start_bound(r::HeadingBound, scene::Scene, path::ArcPath, moments::Pose
 	κ = isempty(path.arcs) ? 0.0 : first(path.arcs).curvature
 	return sum(scene.obstacles) do o
 		c = Encounter(scene.robot.error, path.start, path.speed, κ, moments, o, t0)
-		_shape_start(r, c, scene.robot.shape, o.shape)
+		sum(((A, B),) -> _shape_start(r, c, A, B), _pairs(scene.robot.shape, o.shape))
 	end
 end
-_shape_start(r, c, robot::CompoundShape, shape) = sum(p -> _shape_start(r, c, p, shape), robot.parts)
-_shape_start(r, c, robot, shape::CompoundShape) = sum(p -> _shape_start(r, c, robot, p), shape.parts)
 function _shape_start(r::HeadingBound, c::Encounter, robot, shape)
 	A, B = _split_radius(robot, shape)
 	polygon = outer_polygon(A; corner_sides = 3)
@@ -233,11 +230,11 @@ function _shape_start(r::HeadingBound, c::Encounter, robot, shape)
 	# in each range of headings the probability of being in contact is below that of being behind any one side
 	for z in range(-r.width, r.width; length = cells + 1)[1:cells]
 		θ = m + s * (z + r.width / cells)
-		G = -rotation(c.pose[3]) * twist_translation(θ)
+		G, R = -rotation(c.pose[3]) * twist_translation(θ), rotation(c.pose[3] + θ)
 		mz = c.offset + G * (c.moments.mean[i] + k[i] * (θ - m))
 		Cz = G * C[i, i] * G' + c.ww * _I2
 		behind = minimum(1:_faces(polygon, B)) do f
-			x0, _, n, _, _, _ = _face(polygon, B, c.pose[3] + θ, f)
+			x0, _, n, _, _, _ = _face(polygon, B, R, f)
 			_mass(-Inf, dot(x0 - mz, n) / sqrt(dot(n, Cz * n)))
 		end
 		total += behind * _mass(z, z + 2r.width / cells)

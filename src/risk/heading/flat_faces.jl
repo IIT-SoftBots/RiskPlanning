@@ -15,7 +15,8 @@ side, the position `T` along it and the closing speed are linearised at the most
 jointly Gaussian, and the flux has the form of a side of a polygon that does not turn. The range of headings of the pair
 enters as the probability that the heading lies in it, given the contact.
 """
-function pose_entry_rate(r::FlatFaces, c::Encounter, robot::ConvexPolygon, shape::ConvexPolygon)
+function pose_entry_rate(r::FlatFaces, c::Encounter, g::NamedTuple)
+	(; robot, shape) = g
 	m, s = _heading(c)
 	cuts = _switches(robot, shape, c.pose[3], m - 6s, m + 6s)
 	total = 0.0
@@ -38,7 +39,7 @@ function _contact_at(c::Encounter, robot, shape, f, θ)
 	i = SVector(1, 2)
 	k = P[i, 3] / P[3, 3]
 	Cρ = P[i, i] - k * k' * P[3, 3]
-	x0, τ, n, l, _, _ = _face(robot, shape, c.pose[3] + θ, f)
+	x0, τ, n, l, _, _ = _face(robot, shape, rotation(c.pose[3] + θ), f)
 	G = -rotation(c.pose[3]) * twist_translation(θ)
 	dθ = θ - mθ
 	mρ = μ[i] + k * dθ
@@ -55,7 +56,7 @@ function _tangent_plane(c::Encounter, robot, shape, f, θ, s, ρ)
 	R̄ = rotation(c.pose[3])
 	rates, ω = _turn_rates(c), _spin(c)
 	α = c.pose[3] + θ
-	x0, τ, n, l, a0, moving = _face(robot, shape, α, f)
+	x0, τ, n, l, a0, moving = _face(robot, shape, rotation(α), f)
 	G = -R̄ * twist_translation(θ)
 	arm = a0 + (moving * s) * τ
 	x = x0 + s * τ # relative position of the contact

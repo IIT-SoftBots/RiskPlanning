@@ -9,8 +9,6 @@ const OBSTACLE_COLORS = (colorant"#D9653B", colorant"#2E9E78", colorant"#8E4E9E"
 const TIME_COLORS = cgrad([colorant"#F6C9A8", colorant"#D9653B", colorant"#5E2412"])
 const COST_COLORS = cgrad([colorant"#C3D8F2", colorant"#5B86C4", colorant"#24406E"])
 
-_parts(S::CompoundShape) = S.parts
-_parts(S) = (S,)
 _directions(n = 72) = [SVector(cospi(2k / n), sinpi(2k / n)) for k in 0:(n - 1)]
 _moves(o::Obstacle) = !iszero(o.motion.velocity)
 _is_uncertain(o::Obstacle, t) = tr(error_moments(o.error, t).ww) > 0
@@ -18,7 +16,7 @@ _is_uncertain(o::Obstacle, t) = tr(error_moments(o.error, t).ww) > 0
 "Outlines of a shape at a pose `(x, y, θ)`, one per convex part."
 function outlines(shape, pose)
 	R, p = rotation(Float64(pose[3])), SVector(pose[1], pose[2])
-	return [[Point2f(p + R * v) for v in Tuple(outer_polygon(rounded(S); corner_sides = 12).vertices)] for S in _parts(shape)]
+	return [[Point2f(p + R * v) for v in Tuple(outer_polygon(rounded(S); corner_sides = 12).vertices)] for S in parts(shape)]
 end
 "A share in per cent, with two digits."
 percent(x) = (y = 100x; y >= 10 ? string(round(Int, y)) : string(round(y; sigdigits = 2))) * " %"
@@ -36,7 +34,7 @@ _grown_reach(S::RoundedPolygon, Σ, n) = reach(S.core, n) + S.radius + 2sqrt(max
 "Outline of a body grown by two standard deviations of its position, one per convex part."
 function halos(shape, pose, Σ)
 	R, p = rotation(Float64(pose[3])), SVector(pose[1], pose[2])
-	return map(collect(_parts(shape))) do part
+	return map(collect(parts(shape))) do part
 		S = rounded(part)
 		map(_directions()) do n
 			spread = sqrt(max(dot(n, Σ * n), 1e-12))

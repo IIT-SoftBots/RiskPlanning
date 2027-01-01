@@ -1,11 +1,10 @@
 # Flux for one given heading error: the collision set is a polygon.
 
 """
-Side `k` of the collision set `R(α) robot - obstacle`. Returns its start, tangent, normal, length, the arm on the robot
+Side `k` of the collision set `R robot - obstacle`, for a robot turned by the rotation `R`. Returns its start, tangent, normal, length, the arm on the robot
 at the start, and `1` if the arm moves along the side (side of the robot) or `0` (side of the obstacle).
 """
-@inline _face(robot, shape, α, k) = _rotated_face(robot, shape, rotation(α), k)
-@inline function _rotated_face(robot::ConvexPolygon{M}, shape, R, k) where {M}
+@inline function _face(robot::ConvexPolygon{M}, shape, R, k) where {M}
 	if k <= M
 		p, q = edge(robot, k)
 		a, e = R * p, R * (q - p)
@@ -56,7 +55,7 @@ end
 "Flux through side `f` for one heading error, times the density of that heading error."
 function _face_flux(c::Encounter, robot, shape, law, f, rule, turn)
 	(; mz, Cz, W, Ku, Cuu, Ko, Coo, Cuo, rates, ω, R, density, controls) = law
-	x0, τ, n, l, a0, moving = _rotated_face(robot, shape, R, f)
+	x0, τ, n, l, a0, moving = _face(robot, shape, R, f)
 	ahead = R[:, 1]
 	s⊥ = sqrt(dot(n, Cz * n))
 	q = 1 / sqrt(dot(τ, W * τ))
@@ -109,15 +108,15 @@ end
 
 "One Gaussian for the position, and the robot at its nominal heading."
 struct FixedHeading <: AbstractHeadingRule end
-function _prepare(::FixedHeading, robot::ConvexPolygon{M}, shape::ConvexPolygon{N}) where {M, N}
-	points = sizehint!(Vector{eltype(robot.vertices)}(), M * N)
-	return (; robot, shape, points, hull = sizehint!(empty(points), M + N + 1))
+function contact_geometry(::FixedHeading, robot::SimpleConvexSet, shape::SimpleConvexSet)
+	A, B = _split_radius(robot, shape)
+	polygon = outer_polygon(A; corner_sides = 3)
+	M, N = length(polygon.vertices), length(B.vertices)
+	points = sizehint!(Vector{eltype(polygon.vertices)}(), M * N)
+	return (; robot = polygon, shape = B, points, hull = sizehint!(empty(points), M + N + 1))
 end
 
-pose_entry_rate(r::FixedHeading, c::Encounter, robot::ConvexPolygon, shape::ConvexPolygon) =
-	_prepared_rate(r, c, _prepare(r, robot, shape))
-
-function _prepared_rate(::FixedHeading, c, g::NamedTuple)
+function pose_entry_rate(::FixedHeading, c::Encounter, g::NamedTuple)
 	(; robot, shape, points, hull) = g
 	P, R̄ = c.moments.cov, rotation(c.pose[3])
 	pos = R̄ * SMatrix{2, 5, Float64, 10}(1, 0, 0, 1, 0, 0, 0, 0, 0, 0)
@@ -129,7 +128,7 @@ function _prepared_rate(::FixedHeading, c, g::NamedTuple)
 	if length(robot.vertices) == 1 || length(shape.vertices) == 1
 		return entry_rate(rule, J, Boundary(minkowski_difference(turned, shape)), -c.offset, dg)
 	end
-	Geometry._difference_hull!(hull, points, turned, shape)
+	difference_hull!(hull, points, turned, shape)
 	total = 0.0
 	for i in eachindex(hull)
 		next = i == length(hull) ? 1 : i + 1

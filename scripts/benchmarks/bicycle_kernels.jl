@@ -77,7 +77,7 @@ const PEC = RiskPlanning.PoseEntryCount
 function contact_stats(scene, path, initial)
 	targets = PEC._targets(ContactLines(), scene)
 	all_pairs = candidates = feasible = skipped = encounters = 0
-	PEC._walk(scene.robot.error, path, initial, Val(6), 0.5) do pose, κ, m, t
+	PEC.walk_path(scene.robot.error, path, initial, Val(6), 0.5) do pose, κ, m, t
 		for (o, g) in targets
 			c = PEC.Encounter(scene.robot.error, pose, path.speed, κ, m, o, t)
 			encounters += 1
@@ -123,7 +123,7 @@ function compare_sweep()
 		for arc in p.arcs
 			leg = ArcPath(pose, p.speed, [arc])
 			spread = 0.0
-			_, next = PEC._walk(s.robot.error, leg, moments, Val(6), 0.5) do _, _, here, _
+			_, next = PEC.walk_path(s.robot.error, leg, moments, Val(6), 0.5) do _, _, here, _
 				P, μ = here.cov, here.mean
 				spread = max(spread, abs(μ[1]) + abs(μ[2]) + 12sqrt(max(P[1, 1], P[2, 2]) + abs(P[1, 2])))
 				return 0.0

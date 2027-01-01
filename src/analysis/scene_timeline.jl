@@ -7,7 +7,7 @@ using ..ErrorModels
 using ..Scenes
 using ..EntryCount
 using ..PoseEntryCount
-using ..PoseEntryCount: Encounter, _shape_rate
+using ..PoseEntryCount: Encounter, contact_geometry
 using ..MonteCarlo: _sample
 using LinearAlgebra
 using StaticArrays
@@ -65,8 +65,13 @@ function scene_timeline(scene::Scene{<:Robot{<:Any, <:BicycleError}}, path::ArcP
 	for i in 2:length(times)
 		push!(laws, propagate_moments(error, laws[end], path.speed, nominal[i - 1][2], times[i] - times[i - 1]))
 	end
-	rates = [_shape_rate(rule, Encounter(error, pose, path.speed, κ, law, o, t), scene.robot.shape, o.shape)
-			 for (t, (pose, κ), law) in zip(times, nominal, laws), o in scene.obstacles]
+	rates = zeros(length(times), length(scene.obstacles))
+	for (j, o) in enumerate(scene.obstacles)
+		geometry = contact_geometry(rule, scene.robot.shape, o.shape)
+		for (i, (t, (pose, κ), law)) in enumerate(zip(times, nominal, laws))
+			rates[i, j] = pose_entry_rate(rule, Encounter(error, pose, path.speed, κ, law, o, t), geometry)
+		end
+	end
 	pose = SVector(1, 2, 3)
 	return SceneTimeline(times, first.(nominal), [l.mean[pose] for l in laws], [l.cov[pose, pose] for l in laws], rates)
 end

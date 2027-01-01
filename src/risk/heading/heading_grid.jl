@@ -7,10 +7,10 @@ struct HeadingGrid{R} <: AbstractHeadingRule
 	side::R
 end
 HeadingGrid(n = 81; width = 7.0, side = GaussPoints{6}()) = HeadingGrid(n, width, side)
-function pose_entry_rate(r::HeadingGrid, c::Encounter, robot::ConvexPolygon, shape::ConvexPolygon; kw...)
+function pose_entry_rate(r::HeadingGrid, c::Encounter, g::NamedTuple; kw...)
 	m, s = _heading(c)
 	h = 2r.width / (r.n - 1)
-	return h * s * sum(heading_flux(c, robot, shape, m + s * (-r.width + h * (i - 1)); rule = r.side, kw...) for i in 1:(r.n))
+	return h * s * sum(heading_flux(c, g.robot, g.shape, m + s * (-r.width + h * (i - 1)); rule = r.side, kw...) for i in 1:(r.n))
 end
 
 "`N` Gauss-Hermite nodes around the heading at which entries are most likely, scaled by the curvature there."
@@ -25,7 +25,8 @@ const _HERMITE = (
 	(SVector(-2.8569700138728056, -1.3556261799742659, 0.0, 1.3556261799742659, 2.8569700138728056), SVector(0.011257411327720693, 0.22207592200561266, 0.5333333333333333, 0.22207592200561266, 0.011257411327720693)),
 )
 
-function pose_entry_rate(r::PeakHeading{N}, c::Encounter, robot::ConvexPolygon, shape::ConvexPolygon) where {N}
+function pose_entry_rate(r::PeakHeading{N}, c::Encounter, geometry::NamedTuple) where {N}
+	(; robot, shape) = geometry
 	m, s = _heading(c)
 	f(θ) = log(heading_flux(c, robot, shape, θ; rule = UpperBound()) + 1e-300) # smooth in θ
 	# the peak lies between the mean and the heading that contact would need: start from the best of a few headings

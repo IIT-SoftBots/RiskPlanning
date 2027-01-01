@@ -5,7 +5,7 @@ using LinearAlgebra
 
 export SimpleConvexSet, AxisAlignedBox, Ball, SetComplement
 export ConvexPolygon, RoundedPolygon, CompoundShape, box_polygon, regular_polygon, disk, capsule, translate, rounded, outer_polygon
-export edge, outer_normal, corner_cone, cross2, support, reach, bounding_radius, minkowski_difference
+export edge, outer_normal, corner_cone, cross2, support, reach, bounding_radius, minkowski_difference, difference_hull!, parts
 export intersects, sweep_intersecting, overlap, side_normals
 export dimension, area
 

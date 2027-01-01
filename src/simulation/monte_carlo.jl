@@ -197,9 +197,7 @@ function ContactPair(a, b)
 	A, B = rounded(a), rounded(b)
 	return ContactPair(A.core, B.core, side_normals(A.core), side_normals(B.core), A.radius + B.radius, bounding_radius(A) + bounding_radius(B))
 end
-_parts(S::CompoundShape) = S.parts
-_parts(S) = (S,)
-_contact_pairs(robot, shape) = Tuple(ContactPair(a, b) for a in _parts(robot) for b in _parts(shape))
+_contact_pairs(robot, shape) = Tuple(ContactPair(a, b) for a in parts(robot) for b in parts(shape))
 
 "Do robot and obstacle overlap, with the obstacle at `z` from a robot whose heading is `θ`?"
 @inline function _overlaps(p::ContactPair, z, θ)
