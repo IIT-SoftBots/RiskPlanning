@@ -13,8 +13,8 @@ using ..ErrorModels
 using ..ErrorModels: axis_moments, drift_matrix
 using ..Scenes
 using ..EntryCount
-using ..EntryCount: _side_integral, _window
-using ..GaussianIntegrals: _phi, _psi, _log_psi, _mass, _exp_mass, _truncated_mean, _nodes
+using ..EntryCount: side_integral, mass_window
+using ..GaussianIntegrals
 using LinearAlgebra
 using OhMyThreads: tmap
 using StaticArrays

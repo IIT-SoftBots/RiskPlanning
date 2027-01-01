@@ -7,7 +7,7 @@ module MonteCarlo
 using ..Geometry
 using ..Dynamics
 using ..ErrorModels
-using ..ErrorModels: LinearError, _initial_variances, drift_matrix
+using ..ErrorModels: LinearError, initial_variances, drift_matrix
 using ..Geometry: edge, outer_normal
 using ..Scenes
 using LinearAlgebra
@@ -69,7 +69,7 @@ straight line, and the whole line is tested, so short contacts are not missed. T
 """
 function simulate(scene::Scene, path::TimedPath; runs::Int = 100_000, dt = _default_step(scene), seed::Int = 1, stop::Bool = false)
 	length(path.points) < 2 && return SimulationResult(0.0, 0.0, 0.0, runs)
-	grid, nominal = _sample(path, dt)
+	grid, nominal = sample_path(path, dt)
 	robot, obstacles = scene.robot, scene.obstacles
 	sets = map(o -> minkowski_difference(robot.shape, o.shape), obstacles)
 	radii = map(bounding_radius, sets)
@@ -80,7 +80,7 @@ end
 _default_step(scene) = is_static(scene.robot.error) && all(o -> is_static(o.error), scene.obstacles) ? Inf : 0.02
 
 "Times and points of a path: its corners, and enough times in between that no step is longer than `dt`."
-function _sample(path::TimedPath{N}, dt) where {N}
+function sample_path(path::TimedPath{N}, dt) where {N}
 	grid, nominal = [float(path.times[1])], [path.points[1]]
 	for i in 2:length(path.times)
 		T = path.times[i] - path.times[i - 1]
@@ -154,7 +154,7 @@ ends of the steps.
 """
 function simulate(scene::Scene{<:Robot{<:Any, <:BicycleError}}, path::ArcPath, start::PoseMoments; runs::Int = 100_000, dt = 0.005, seed::Int = 1)
 	robot, obstacles = scene.robot, scene.obstacles
-	grid, nominal = _sample(path, dt)
+	grid, nominal = sample_path(path, dt)
 	pairs = map(o -> _contact_pairs(robot.shape, o.shape), obstacles)
 	h = grid[2] - grid[1]
 	robot_step = transition(robot.error, h)
@@ -165,7 +165,7 @@ function simulate(scene::Scene{<:Robot{<:Any, <:BicycleError}}, path::ArcPath, s
 end
 
 "Nominal pose and steering angle at equal steps in time."
-function _sample(path::ArcPath, dt)
+function sample_path(path::ArcPath, dt)
 	T = duration(path)
 	n = ceil(Int, T / dt)
 	grid = collect(range(0.0, T; length = n + 1))

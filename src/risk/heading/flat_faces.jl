@@ -103,17 +103,17 @@ function _plane_flux(rule, c::Encounter, p, θa, θb)
 	q = sqrt(vT)
 	σ = sqrt(max(vS - cTS^2 / vT, 1e-12))
 	a, b, u0, u1 = mS / σ, cTS / q / σ, -mT / q, (p.length - mT) / q
-	flux = _phi(p.mN / sqrt(vN)) / sqrt(vN) * σ * _side_integral(rule, a, b, u0, u1)
+	flux = normal_pdf(p.mN / sqrt(vN)) / sqrt(vN) * σ * side_integral(rule, a, b, u0, u1)
 	# heading given the contact: conditional on N = 0 and on the likely place along the side, weighted by the closing speed
 	rowθ = SVector(0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 	kθ = cov(rowθ, p.rowN) / vN
 	cθT, cθS = cov(rowθ, p.rowT) - kθ * kT * vN, cov(rowθ, p.rowS) - kθ * kS * vN
-	û = clamp(_truncated_mean(u0, u1), u0, u1)
-	_, slope, _ = _log_psi(a + b * û)
+	û = clamp(truncated_mean(u0, u1), u0, u1)
+	_, slope, _ = log_positive_part(a + b * û)
 	û = clamp(û + b * slope, u0, u1)
 	vθ = max(cov(rowθ, rowθ) - kθ^2 * vN - cθT^2 / vT, 1e-12)
 	m = c.moments.mean[3] - kθ * p.mN + cθT / q * û + (cθS - cθT * cTS / vT) * slope / σ
-	return flux * _mass((θa - m) / sqrt(vθ), (θb - m) / sqrt(vθ))
+	return flux * normal_mass((θa - m) / sqrt(vθ), (θb - m) / sqrt(vθ))
 end
 
 "Heading errors at which an edge of the robot is parallel to an edge of the obstacle: there the touching corner changes."

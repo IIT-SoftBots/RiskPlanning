@@ -4,7 +4,7 @@ module Mujoco
 using ..Geometry
 using ..PlanningCore
 using ..Scenarios
-using ..Scenarios: _nominal_spec_dict, _uncertain_spec_dict, _shape_inside_workspace, _spec_vector
+using ..Scenarios: nominal_spec_dict, uncertain_spec_dict, shape_inside_workspace, spec_vector
 using Distributions
 using JSON
 using LinearAlgebra

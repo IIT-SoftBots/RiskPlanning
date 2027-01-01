@@ -129,40 +129,40 @@ function load_scenario_spec(path::AbstractString; T::Type = Float64)
 	)
 end
 
-_spec_vector(values::SVector) = collect(values)
+spec_vector(values::SVector) = collect(values)
 _spec_matrix(values::SMatrix{N,N}) where {N} = [[values[i, j] for j in 1:N] for i in 1:N]
 
-function _nominal_spec_dict(obstacle::NominalDiskSpec)
+function nominal_spec_dict(obstacle::NominalDiskSpec)
 	return Dict(
 		"shape" => "disk",
-		"center" => _spec_vector(obstacle.center),
+		"center" => spec_vector(obstacle.center),
 		"radius" => obstacle.radius,
 	)
 end
 
-function _nominal_spec_dict(obstacle::NominalBoxSpec)
+function nominal_spec_dict(obstacle::NominalBoxSpec)
 	return Dict(
 		"shape" => "box",
-		"lo" => _spec_vector(obstacle.lo),
-		"hi" => _spec_vector(obstacle.hi),
+		"lo" => spec_vector(obstacle.lo),
+		"hi" => spec_vector(obstacle.hi),
 	)
 end
 
-function _uncertain_spec_dict(obstacle::UncertainDiskSpec)
+function uncertain_spec_dict(obstacle::UncertainDiskSpec)
 	return Dict(
 		"shape" => "disk",
-		"mean" => _spec_vector(obstacle.mean),
+		"mean" => spec_vector(obstacle.mean),
 		"radius" => obstacle.radius,
 		"covariance" => _spec_matrix(obstacle.covariance),
 		"severity" => obstacle.severity,
 	)
 end
 
-function _uncertain_spec_dict(obstacle::UncertainBoxSpec)
+function uncertain_spec_dict(obstacle::UncertainBoxSpec)
 	result = Dict{String,Any}(
 		"shape" => "box",
-		"mean" => _spec_vector(obstacle.mean),
-		"size" => _spec_vector(obstacle.size),
+		"mean" => spec_vector(obstacle.mean),
+		"size" => spec_vector(obstacle.size),
 		"covariance" => _spec_matrix(obstacle.covariance),
 		"severity" => obstacle.severity,
 	)
@@ -179,24 +179,24 @@ configuration-space geometry is deliberately not serialized.
 function scenario_spec_dict(spec::ScenarioSpec)
 	result = Dict{String,Any}(
 		"name" => spec.name,
-		"start" => _spec_vector(spec.start),
+		"start" => spec_vector(spec.start),
 		"tracking_margin" => spec.tracking_margin,
 		"workspace" => Dict(
-			"lo" => _spec_vector(spec.workspace.lo),
-			"hi" => _spec_vector(spec.workspace.hi),
+			"lo" => spec_vector(spec.workspace.lo),
+			"hi" => spec_vector(spec.workspace.hi),
 			"physical_walls" => spec.physical_walls,
 		),
 		"goal" => Dict(
-			"center" => _spec_vector(spec.goal.region.c),
+			"center" => spec_vector(spec.goal.region.c),
 			"radius" => spec.goal.region.r,
 		),
 		"robot" => Dict(
 			"radius" => spec.robot_radius,
-			"center_offset" => _spec_vector(spec.robot_center_offset),
+			"center_offset" => spec_vector(spec.robot_center_offset),
 		),
 		"uncertainty" => Dict("dist_type" => String(spec.dist_type)),
-		"deterministic_obstacles" => [_nominal_spec_dict(obstacle) for obstacle in spec.deterministic_obstacles],
-		"uncertain_obstacles" => [_uncertain_spec_dict(obstacle) for obstacle in spec.uncertain_obstacles],
+		"deterministic_obstacles" => [nominal_spec_dict(obstacle) for obstacle in spec.deterministic_obstacles],
+		"uncertain_obstacles" => [uncertain_spec_dict(obstacle) for obstacle in spec.uncertain_obstacles],
 	)
 	isnothing(spec.generation_seed) || (result["generation"] = Dict("seed" => spec.generation_seed))
 	return result

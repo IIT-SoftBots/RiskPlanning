@@ -6,7 +6,7 @@ using ..Dynamics
 using ..ErrorModels
 using ..Scenes
 using ..EntryCount
-using ..GaussianIntegrals: _nodes
+using ..GaussianIntegrals
 using LinearAlgebra
 using StaticArrays
 
@@ -74,7 +74,7 @@ end
 
 "Expected entries into one obstacle on an edge that starts at `x0` at time `t0` and is driven with velocity `v`."
 @inline function _edge_entries(cost::EntryCountCost{K}, o::Target, x0, v, t0, dt) where {K}
-	x, w = _nodes(Val(K))
+	x, w = gauss_nodes(Val(K))
 	r = zero(t0)
 	dg = v - o.motion.velocity
 	for i in 1:K

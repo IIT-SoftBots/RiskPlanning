@@ -25,7 +25,7 @@ function simulate_run(scene::Scene, path::TimedPath{2}; dt = 0.02, seed::Int = 1
 	robot, obstacles = scene.robot, scene.obstacles
 	any(o -> is_redrawn(o.error), obstacles) && throw(ArgumentError("a RedrawnError jumps at every step and has no motion to show"))
 	rng = Xoshiro(seed)
-	grid, nominal = _sample(path, dt)
+	grid, nominal = sample_path(path, dt)
 	sets = map(o -> minkowski_difference(robot.shape, o.shape), obstacles)
 	radii = map(bounding_radius, sets)
 	robot_steps, steps = _transitions(robot.error, grid), map(o -> _transitions(o.error, grid), obstacles)
@@ -49,7 +49,7 @@ end
 function simulate_run(scene::Scene{<:Robot{<:Any, <:BicycleError}}, path::ArcPath, start::PoseMoments; dt = 0.02, seed::Int = 1)
 	robot, obstacles = scene.robot, scene.obstacles
 	rng = Xoshiro(seed)
-	grid, nominal = _sample(path, dt)
+	grid, nominal = sample_path(path, dt)
 	pairs = map(o -> _contact_pairs(robot.shape, o.shape), obstacles)
 	h = grid[2] - grid[1]
 	robot_step, steps = transition(robot.error, h), map(o -> transition(o.error, h), obstacles)

@@ -39,7 +39,7 @@ using Statistics
 		tracked = BicycleError(bike; speed_std = 0.15, steer_std = 0.12, along = 0.8, lateral = 0.6, heading = 1.2)
 		first_error = initial_moments(tracked; position_std = 0.05, heading_std = 0.03)
 		MC, κ, h = RiskPlanning.MonteCarlo, 0.489, 0.01
-		grid, nominal = MC._sample(ArcPath(start, 1.0, [ArcSegment(κ, 4.0)]), h)
+		grid, nominal = MC.sample_path(ArcPath(start, 1.0, [ArcSegment(κ, 4.0)]), h)
 		controls = MC._controls(tracked, nominal)
 		step, factor = RiskPlanning.ErrorModels.transition(tracked, h), cholesky(Symmetric(first_error.cov)).L
 		rng = Xoshiro(3)

@@ -136,13 +136,13 @@ has_constant_moments(e::ConstantVelocity) = iszero(e.velocity) && iszero(e.noise
 const LinearError = Union{TrackingLoop, ConstantVelocity}
 _system(e::TrackingLoop) = (SMatrix{2, 2}(0.0, -e.Kp, 1.0, -e.Kd), e.noise)
 _system(e::ConstantVelocity) = (SMatrix{2, 2}(0.0, 0.0, 1.0, 0.0), e.noise)
-_initial_variances(e::TrackingLoop) = (position_variance(e), velocity_variance(e))
-_initial_variances(e::ConstantVelocity) = (e.position, e.velocity)
+initial_variances(e::TrackingLoop) = (position_variance(e), velocity_variance(e))
+initial_variances(e::ConstantVelocity) = (e.position, e.velocity)
 
 # The state is a matrix: rows are position and velocity, columns the two axes.
 _normal(rng) = randn(rng, SMatrix{2, 2, Float64, 4})
 function draw(rng, e::LinearError)
-	p, v = _initial_variances(e)
+	p, v = initial_variances(e)
 	return Diagonal(SVector(sqrt(p), sqrt(v))) * _normal(rng)
 end
 "Transition matrix and factor of the noise over a step `h`, by Van Loan's matrix exponential: exact for any step."

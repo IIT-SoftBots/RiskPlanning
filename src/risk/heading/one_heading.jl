@@ -60,7 +60,7 @@ function _face_flux(c::Encounter, robot, shape, law, f, rule, turn)
 	s⊥ = sqrt(dot(n, Cz * n))
 	q = 1 / sqrt(dot(τ, W * τ))
 	s0 = -q^2 * dot(τ, W * (x0 - mz))
-	A = _phi(dot(x0 - mz, n) / s⊥) / s⊥
+	A = normal_pdf(dot(x0 - mz, n) / s⊥) / s⊥
 	A *= density
 	A < 1e-30 && return 0.0
 	# closing speed at arc length s: mean and variance are quadratic in s
@@ -78,15 +78,15 @@ end
 
 "`∫ φ(u) E(closing speed)⁺ du` along a side, `u = (s - s0) / q`."
 function _quadratic_side(::GaussPoints{N}, closing, s0, q, l) where {N}
-	u0, u1 = _window(-s0 / q, (l - s0) / q, 0.0, Val(N))
+	u0, u1 = mass_window(-s0 / q, (l - s0) / q, 0.0, Val(N))
 	lo, hi = s0 + q * u0, s0 + q * u1
-	x, w = _nodes(Val(N))
+	x, w = gauss_nodes(Val(N))
 	t = 0.0
 	for i in 1:N
 		s = lo + (hi - lo) * x[i]
 		m, v = closing(s)
 		σ = sqrt(v)
-		t += w[i] * _phi((s - s0) / q) * σ * _psi(m / σ)
+		t += w[i] * normal_pdf((s - s0) / q) * σ * mean_positive_part(m / σ)
 	end
 	return t * (hi - lo) / q
 end
@@ -102,7 +102,7 @@ function _quadratic_side(rule::UpperBound, closing, s0, q, l)
 		slope = b + 2bend * x
 		start = m0 - bend * x^2
 	end
-	return σ * _side_integral(rule, (start + slope * s0 / l) / σ, slope * q / l / σ, -s0 / q, (l - s0) / q)
+	return σ * side_integral(rule, (start + slope * s0 / l) / σ, slope * q / l / σ, -s0 / q, (l - s0) / q)
 end
 
 

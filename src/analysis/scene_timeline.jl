@@ -8,7 +8,7 @@ using ..Scenes
 using ..EntryCount
 using ..PoseEntryCount
 using ..PoseEntryCount: Encounter, contact_geometry
-using ..MonteCarlo: _sample
+using ..MonteCarlo: sample_path
 using LinearAlgebra
 using StaticArrays
 
@@ -38,7 +38,7 @@ Predicted law of the robot and rates of entry along a plan, for plots. For the c
 `pose_entry_count`, which place their points in time better.
 """
 function scene_timeline(scene::Scene, path::TimedPath{2}; dt = 0.02, rule = UpperBound())
-	times, points = _sample(path, dt)
+	times, points = sample_path(path, dt)
 	n = length(times)
 	boundaries = map(o -> Boundary(minkowski_difference(scene.robot.shape, o.shape)), scene.obstacles)
 	rates = zeros(n, length(scene.obstacles))
@@ -60,7 +60,7 @@ end
 
 function scene_timeline(scene::Scene{<:Robot{<:Any, <:BicycleError}}, path::ArcPath, start::PoseMoments; dt = 0.02, rule = ContactLines())
 	error = scene.robot.error
-	times, nominal = _sample(path, dt)
+	times, nominal = sample_path(path, dt)
 	laws = [start]
 	for i in 2:length(times)
 		push!(laws, propagate_moments(error, laws[end], path.speed, nominal[i - 1][2], times[i] - times[i - 1]))

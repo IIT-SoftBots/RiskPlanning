@@ -65,7 +65,7 @@ end
 
 "Integral of `f(pose, curvature, moments, time)` over the time along the path, and the moments at its end."
 function walk_path(f, error::BicycleError, path::ArcPath, moments, ::Val{K}, step) where {K}
-	x, w = _nodes(Val(K))
+	x, w = gauss_nodes(Val(K))
 	t, pose, total = 0.0, path.start, 0.0
 	for arc in path.arcs
 		T = arc.length / path.speed

@@ -66,15 +66,15 @@ across it, and `σ ψ` the mean closing speed. The `SideConstants` can be comput
 @inline function side_flux(rule::AbstractSideRule, k::SideConstants, s::SideGeometry, g, dg)
 	w0 = g + s.x0
 	m = -dot(k.qqPτ, w0)
-	A = _phi(dot(w0, s.n) * k.inv_s⊥) * k.inv_s⊥
+	A = normal_pdf(dot(w0, s.n) * k.inv_s⊥) * k.inv_s⊥
 	a = dot(dg, k.n_σ) - dot(k.Ktn_σ, w0 + m * s.τ)
-	return A * k.σ * _side_integral(rule, a, k.b, -m * k.inv_q, (s.l - m) * k.inv_q)
+	return A * k.σ * side_integral(rule, a, k.b, -m * k.inv_q, (s.l - m) * k.inv_q)
 end
 
 # --- The integral along the side ---
 
 "Integral of `φ(u) ψ(a + b u)` over `[u0, u1]`."
-function _side_integral end
+function side_integral end
 
 """
 Mean of the Gaussian of mean `μ` and precision `s²` truncated to `[u0, u1]`, minus `μ`: zero when both ends are more than
@@ -82,19 +82,19 @@ four widths away, where the shift is below `φ(4) ≈ 1e-4` widths and only move
 """
 @inline function _truncation_shift(μ, s, u0, u1)
 	l, r = s * (u0 - μ), s * (u1 - μ)
-	return l < -4 && r > 4 ? zero(μ) : _truncated_mean(l, r) / s
+	return l < -4 && r > 4 ? zero(μ) : truncated_mean(l, r) / s
 end
 
 "Integral of `φ(u)` times the tangent of `log ψ` with a quadratic term of size `curvature`, tangent near the best point."
 function _tangent_integral(a, b, u0, u1, curvature::F) where {F}
 	# any tangent point is valid; a good one is the mean ū of the tilted, truncated Gaussian, found by fixed point
 	ū = clamp(zero(a), u0, u1)
-	ψ, h, c = _log_psi(a + b * ū)
+	ψ, h, c = log_positive_part(a + b * ū)
 	s = sqrt(1 + b^2 * c)
 	μ = (b * h + b^2 * c * ū) / s^2
 	shift = _truncation_shift(μ, s, u0, u1)
 	ū = clamp(μ + shift, u0, u1)
-	ψ, h, c = _log_psi(a + b * ū)
+	ψ, h, c = log_positive_part(a + b * ū)
 	# the second step mostly moves ū by a millionth of a width: predict it with the same truncation shift, and take
 	# it only if it moves ū by more than a hundredth of a width
 	s = sqrt(1 + b^2 * c)
@@ -103,55 +103,55 @@ function _tangent_integral(a, b, u0, u1, curvature::F) where {F}
 		next = clamp(μ + _truncation_shift(μ, s, u0, u1), u0, u1)
 		if abs(next - ū) * s >= 1e-2
 			ū = next
-			ψ, h, c = _log_psi(a + b * ū)
+			ψ, h, c = log_positive_part(a + b * ū)
 		end
 	end
 	κ = b^2 * curvature(c)
 	# φ(u) ψ exp(λ(u-ū) - κ(u-ū)²/2), with λ = b h, is a Gaussian of precision 1+κ and mean μ
 	s = sqrt(1 + κ)
 	δ = (b * h - ū) / s^2
-	return ψ / s * _exp_mass(-ū^2 / 2 + s^2 * δ^2 / 2, s * (u0 - ū - δ), s * (u1 - ū - δ))
+	return ψ / s * scaled_normal_mass(-ū^2 / 2 + s^2 * δ^2 / 2, s * (u0 - ū - δ), s * (u1 - ū - δ))
 end
-function _side_integral(::UpperBound, a, b, u0, u1)
-	abs(b) < 1e-10 && return _mass(u0, u1) * _psi(a)
+function side_integral(::UpperBound, a, b, u0, u1)
+	abs(b) < 1e-10 && return normal_mass(u0, u1) * mean_positive_part(a)
 	x0, x1 = a + b * u0, a + b * u1
-	κ = max(0.0, _log_psi(max(x0, x1))[3])
+	κ = max(0.0, log_positive_part(max(x0, x1))[3])
 	tangent = _tangent_integral(a, b, u0, u1, _ -> κ)
 	# ψ is convex: the chord is an upper bound too, and keeps very long sides under control
-	θ = (_truncated_mean(u0, u1) - u0) / (u1 - u0)
-	chord = _mass(u0, u1) * ((1 - θ) * _psi(x0) + θ * _psi(x1))
+	θ = (truncated_mean(u0, u1) - u0) / (u1 - u0)
+	chord = normal_mass(u0, u1) * ((1 - θ) * mean_positive_part(x0) + θ * mean_positive_part(x1))
 	return isnan(tangent) ? chord : min(tangent, chord)
 end
-function _side_integral(::LowerBound, a, b, u0, u1)
-	abs(b) < 1e-10 && return _mass(u0, u1) * _psi(a)
-	κ = min(1.0, _log_psi(min(a + b * u0, a + b * u1))[3])
+function side_integral(::LowerBound, a, b, u0, u1)
+	abs(b) < 1e-10 && return normal_mass(u0, u1) * mean_positive_part(a)
+	κ = min(1.0, log_positive_part(min(a + b * u0, a + b * u1))[3])
 	tangent = _tangent_integral(a, b, u0, u1, _ -> κ)
-	jensen = _mass(u0, u1) * _psi(a + b * _truncated_mean(u0, u1))
+	jensen = normal_mass(u0, u1) * mean_positive_part(a + b * truncated_mean(u0, u1))
 	return isnan(tangent) ? jensen : max(tangent, jensen)
 end
-_side_integral(::LogQuadratic, a, b, u0, u1) = abs(b) < 1e-10 ? _mass(u0, u1) * _psi(a) : _tangent_integral(a, b, u0, u1, identity)
+side_integral(::LogQuadratic, a, b, u0, u1) = abs(b) < 1e-10 ? normal_mass(u0, u1) * mean_positive_part(a) : _tangent_integral(a, b, u0, u1, identity)
 
-function _side_integral(::OnePoint, a, b, u0, u1)
+function side_integral(::OnePoint, a, b, u0, u1)
 	u = (u0 + u1) / 2
-	return (u1 - u0) * _phi(u) * _psi(a + b * u)
+	return (u1 - u0) * normal_pdf(u) * mean_positive_part(a + b * u)
 end
-function _side_integral(::OnePointTilted, a, b, u0, u1)
+function side_integral(::OnePointTilted, a, b, u0, u1)
 	u = (u0 + u1) / 2
-	ψ, h, _ = _log_psi(a + b * u)
+	ψ, h, _ = log_positive_part(a + b * u)
 	k = (b * h - u) * (u1 - u0) / 2
-	return (u1 - u0) * _phi(u) * ψ * (abs(k) < 1e-6 ? one(k) : sinh(k) / k)
+	return (u1 - u0) * normal_pdf(u) * ψ * (abs(k) < 1e-6 ? one(k) : sinh(k) / k)
 end
 
 """
 Part of `[u0, u1]` that carries the mass of a unit Gaussian centred at `c`. If the centre lies outside, the density falls
 quickly from the nearest end, and the window is short. Few points get a narrow window, many points a wide one.
 """
-@inline function _window(u0, u1, c, ::Val{N}) where {N}
+@inline function mass_window(u0, u1, c, ::Val{N}) where {N}
 	r = sqrt((clamp(c, u0, u1) - c)^2 + min(3 + (N - 2) / 2, 9.0)^2)
 	return max(u0, c - r), min(u1, c + r)
 end
-function _side_integral(::GaussPoints{N}, a, b, u0, u1) where {N}
-	l, r = _window(u0, u1, b * _log_psi(a + b * clamp(zero(a), u0, u1))[2], Val(N))
-	x, w = _nodes(Val(N))
-	return (r - l) * sum(ntuple(i -> w[i] * _phi(l + (r - l) * x[i]) * _psi(a + b * (l + (r - l) * x[i])), Val(N)))
+function side_integral(::GaussPoints{N}, a, b, u0, u1) where {N}
+	l, r = mass_window(u0, u1, b * log_positive_part(a + b * clamp(zero(a), u0, u1))[2], Val(N))
+	x, w = gauss_nodes(Val(N))
+	return (r - l) * sum(ntuple(i -> w[i] * normal_pdf(l + (r - l) * x[i]) * mean_positive_part(a + b * (l + (r - l) * x[i])), Val(N)))
 end

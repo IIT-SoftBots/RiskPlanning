@@ -20,7 +20,7 @@ function vector_psi(x)
 	values = Tuple(x)
 	result = ntuple(Val(4)) do i
 		z = values[i]
-		z > -5 ? z * GI._Phi(z) + density[i] : density[i] * GI._psi_tail(-z)
+		z > -5 ? z * GI.normal_cdf(z) + density[i] : density[i] * GI._psi_tail(-z)
 	end
 	return Vec(result...)
 end
@@ -66,8 +66,8 @@ function compare_paths()
 	end
 end
 
-compare_math("Gaussian", RiskPlanning.GaussianIntegrals._phi, vector_phi, collect(range(-37, 37; length = 4096)))
-compare_math("positive part", GI._psi, vector_psi, collect(range(-37, 37; length = 4096)))
+compare_math("Gaussian", RiskPlanning.GaussianIntegrals.normal_pdf, vector_phi, collect(range(-37, 37; length = 4096)))
+compare_math("positive part", GI.mean_positive_part, vector_psi, collect(range(-37, 37; length = 4096)))
 compare_math("half cotangent", scalar_half, vector_half, collect(range(-3, 3; length = 4096)))
 compare_paths()
 

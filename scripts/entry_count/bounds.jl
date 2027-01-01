@@ -4,9 +4,9 @@ using DrWatson
 @quickactivate "RiskPlanning"
 using LinearAlgebra, Printf, Random, RiskPlanning, StaticArrays, Statistics
 using RiskPlanning.EntryCount: JointCovariance
-using RiskPlanning.GaussianIntegrals: _log_psi
+using RiskPlanning.GaussianIntegrals: log_positive_part
 # curvature of log psi is monotone?
-xs = -40:0.001:40; c = [_log_psi(x)[3] for x in xs]
+xs = -40:0.001:40; c = [log_positive_part(x)[3] for x in xs]
 println("curvature of -log psi: range ", extrema(c), "  largest increase ", maximum(diff(c)))
 rules = ("one point" => OnePoint(), "one point sinh" => OnePointTilted(), "upper" => UpperBound(), "lower" => LowerBound(), "log-quadratic" => LogQuadratic(), "3 Gauss" => GaussPoints{3}(), "6 Gauss" => GaussPoints{6}())
 function sample(rng, stretch, size)

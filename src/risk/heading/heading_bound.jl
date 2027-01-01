@@ -89,7 +89,7 @@ function _heading_escape(law::RelativePose, Θ)
 	k = dot(law.velocity, SVector(0, 0, 1)), dot(law.K * law.cov[:, 3], SVector(0, 0, 1)) / s2
 	full = law.cond + law.K * law.cov * law.K'
 	σ = sqrt(max(full[3, 3] - k[2]^2 * s2, 1e-18))
-	out(sign) = _phi((sign * Θ - m) / sqrt(s2)) / sqrt(s2) * σ * _psi(sign * (k[1] + k[2] * (sign * Θ - m)) / σ)
+	out(sign) = normal_pdf((sign * Θ - m) / sqrt(s2)) / sqrt(s2) * σ * mean_positive_part(sign * (k[1] + k[2] * (sign * Θ - m)) / σ)
 	return out(1) + out(-1)
 end
 
@@ -181,7 +181,7 @@ function _triangle_flux(law, P, Q, S, out)
 	e = SVector(dot(yP, yP), dot(yQ, yQ), dot(yS, yS)) / 2
 	w = exp.(minimum(e) .- e) .+ 0.05
 	x̂ = w / sum(w)
-	ψ, h, _ = _log_psi(dot(x̂, m))
+	ψ, h, _ = log_positive_part(dot(x̂, m))
 	# exp(h (speed - speed(x̂))) is linear in the exponent: it moves the mean of the Gaussian along `z`
 	E1, E2 = yQ - yP, yS - yP
 	G = SMatrix{2, 2}(dot(E1, E1), dot(E1, E2), dot(E1, E2), dot(E2, E2))
@@ -192,14 +192,14 @@ function _triangle_flux(law, P, Q, S, out)
 	flux = usable ? ψ * _triangle_mass(shift, yP - z, yQ - z, yS - z) : Inf
 	# on a coarse triangle the tangent may be poor; the largest closing speed, at a corner, is a bound too
 	if !usable || h * (maximum(m) - minimum(m)) > 0.5
-		flux = min(flux, _psi(maximum(m)) * _triangle_mass(0.0, yP, yQ, yS))
+		flux = min(flux, mean_positive_part(maximum(m)) * _triangle_mass(0.0, yP, yQ, yS))
 	end
 	return σ * area2 * det(law.whiten) * flux
 end
 
 "`exp(c)` times the average of a unit Gaussian density over a triangle, halved: exact along one side, four Gauss points across."
 function _triangle_mass(c, P, Q, S)
-	x, w = _nodes(Val(4))
+	x, w = gauss_nodes(Val(4))
 	e = S - Q
 	l = norm(e)
 	total = 0.0
@@ -207,7 +207,7 @@ function _triangle_mass(c, P, Q, S)
 		a = P + x[i] * (Q - P)
 		τ = dot(a, e) / l
 		d2 = max(dot(a, a) - τ^2, 0.0)
-		total += w[i] * _exp_mass(c - d2 / 2, τ, τ + x[i] * l)
+		total += w[i] * scaled_normal_mass(c - d2 / 2, τ, τ + x[i] * l)
 	end
 	return total / l / (2π)
 end
@@ -226,7 +226,7 @@ function _shape_start(r::HeadingBound, c::Encounter, robot, shape)
 	m, s = _heading(c)
 	k, C = _given_heading(c)
 	i = SVector(1, 2)
-	cells, total = 48, 2 * _mass(r.width, Inf)
+	cells, total = 48, 2 * normal_mass(r.width, Inf)
 	# in each range of headings the probability of being in contact is below that of being behind any one side
 	for z in range(-r.width, r.width; length = cells + 1)[1:cells]
 		θ = m + s * (z + r.width / cells)
@@ -235,9 +235,9 @@ function _shape_start(r::HeadingBound, c::Encounter, robot, shape)
 		Cz = G * C[i, i] * G' + c.ww * _I2
 		behind = minimum(1:_faces(polygon, B)) do f
 			x0, _, n, _, _, _ = _face(polygon, B, R, f)
-			_mass(-Inf, dot(x0 - mz, n) / sqrt(dot(n, Cz * n)))
+			normal_mass(-Inf, dot(x0 - mz, n) / sqrt(dot(n, Cz * n)))
 		end
-		total += behind * _mass(z, z + 2r.width / cells)
+		total += behind * normal_mass(z, z + 2r.width / cells)
 	end
 	return total
 end

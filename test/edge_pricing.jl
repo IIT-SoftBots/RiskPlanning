@@ -3,7 +3,7 @@ using LinearAlgebra
 using Random
 using RiskPlanning
 using RiskPlanning.EntryCount: joint_covariance, entry_rate, side_flux, JointCovariance, SideGeometry
-using RiskPlanning.GaussianIntegrals: _Phi, _mass, _exp_mass, _log_psi, _truncated_mean, _nodes
+using RiskPlanning.GaussianIntegrals: normal_cdf, normal_mass, scaled_normal_mass, log_positive_part, truncated_mean, gauss_nodes
 using SpecialFunctions: SpecialFunctions
 using StaticArrays
 
@@ -11,7 +11,7 @@ using StaticArrays
 function _reference_edge_cost(cost::EntryCountCost{K}, a::SVector{3}, b::SVector{3}) where {K}
 	dt = b[3] - a[3]
 	p, v = SVector(a[1], a[2]), (SVector(b[1], b[2]) - SVector(a[1], a[2])) / dt
-	x, w = _nodes(Val(K))
+	x, w = gauss_nodes(Val(K))
 	total = cost.λ * dt
 	for o in cost.targets
 		r = sum(1:K) do i
@@ -46,16 +46,16 @@ end
 @testset "Edge pricing" begin
 	@testset "error functions and their derivatives" begin
 		for x in (-40.0, -7.0, -1.3, 0.0, 0.4, 2.0, 7.5, 40.0)
-			@test _Phi(x) ≈ SpecialFunctions.erfc(-x / sqrt(2)) / 2 rtol = 1e-13
-			@test _mass(x, x + 1) ≈ SpecialFunctions.erf(x / sqrt(2), (x + 1) / sqrt(2)) / 2 rtol = 1e-12
+			@test normal_cdf(x) ≈ SpecialFunctions.erfc(-x / sqrt(2)) / 2 rtol = 1e-13
+			@test normal_mass(x, x + 1) ≈ SpecialFunctions.erf(x / sqrt(2), (x + 1) / sqrt(2)) / 2 rtol = 1e-12
 			# derivatives of the wrappers against those of SpecialFunctions, which ForwardDiff knows
-			@test ForwardDiff.derivative(_Phi, x) ≈ ForwardDiff.derivative(t -> SpecialFunctions.erfc(-t / sqrt(2)) / 2, x) rtol = 1e-12
-			@test ForwardDiff.derivative(t -> _mass(t, t + 1), x) ≈
+			@test ForwardDiff.derivative(normal_cdf, x) ≈ ForwardDiff.derivative(t -> SpecialFunctions.erfc(-t / sqrt(2)) / 2, x) rtol = 1e-12
+			@test ForwardDiff.derivative(t -> normal_mass(t, t + 1), x) ≈
 				ForwardDiff.derivative(t -> SpecialFunctions.erf(t / sqrt(2), (t + 1) / sqrt(2)) / 2, x) rtol = 1e-10 atol = 1e-300
-			@test ForwardDiff.derivative(t -> _mass(t, 0.3), x) ≈ ForwardDiff.derivative(t -> SpecialFunctions.erf(t / sqrt(2), 0.3 / sqrt(2)) / 2, x) rtol = 1e-10 atol = 1e-300
+			@test ForwardDiff.derivative(t -> normal_mass(t, 0.3), x) ≈ ForwardDiff.derivative(t -> SpecialFunctions.erf(t / sqrt(2), 0.3 / sqrt(2)) / 2, x) rtol = 1e-10 atol = 1e-300
 		end
 		# erfcx branches: far tails, where a central difference of the value is still accurate
-		for (f, x) in ((t -> _exp_mass(0.1, t, t + 0.7), 3.0), (t -> _exp_mass(0.1, t, t + 0.7), -9.0), (t -> _log_psi(t)[1], -8.0), (t -> _truncated_mean(t, t + 0.5), 6.0))
+		for (f, x) in ((t -> scaled_normal_mass(0.1, t, t + 0.7), 3.0), (t -> scaled_normal_mass(0.1, t, t + 0.7), -9.0), (t -> log_positive_part(t)[1], -8.0), (t -> truncated_mean(t, t + 0.5), 6.0))
 			h = 1e-6
 			@test ForwardDiff.derivative(f, x) ≈ (f(x + h) - f(x - h)) / 2h rtol = 1e-5
 		end
@@ -76,7 +76,7 @@ end
 				w = -(g + a + s * (b - a)) # error that puts the obstacle on this point of the boundary
 				speed = dot(dg + J.K * w, n)
 				σ = sqrt(dot(n, J.cond * n))
-				exp(-dot(w, J.ww_inv * w) / 2) / (2π * sqrt(det(J.ww))) * (speed * _Phi(speed / σ) + σ * exp(-(speed / σ)^2 / 2) / sqrt(2π))
+				exp(-dot(w, J.ww_inv * w) / 2) / (2π * sqrt(det(J.ww))) * (speed * normal_cdf(speed / σ) + σ * exp(-(speed / σ)^2 / 2) / sqrt(2π))
 			end * l / 4000
 			@test side_flux(GaussPoints{20}(), J, SideGeometry(a, b), g, dg) ≈ flux rtol = 1e-4 atol = 1e-8
 		end

@@ -82,7 +82,7 @@ Same as `simulate`, with far fewer runs when collisions are rare. Errors must ha
 function simulate_rare(scene::Scene, path::TimedPath; runs::Int = 10_000, dt = _default_step(scene), seed::Int = 1, plain = 0.1, margin = 0.1)
 	robot, obstacles = scene.robot, scene.obstacles
 	all(o -> o.error isa LinearError, (robot, obstacles...)) || throw(ArgumentError("simulate_rare needs errors with linear dynamics"))
-	grid, nominal = _sample(path, dt)
+	grid, nominal = sample_path(path, dt)
 	sets = map(o -> minkowski_difference(robot.shape, o.shape), obstacles)
 	robot_steps, steps = _transitions(robot.error, grid), map(o -> _transitions(o.error, grid), obstacles)
 	see = SMatrix{2, 4, Float64, 8}(1, 0, 0, 0, 0, 1, 0, 0) # both positions of `(p1, v1, p2, v2)`
@@ -100,13 +100,13 @@ _near(S::ConvexPolygon, x, distance) = all(i -> ((a, b) = edge(S, i); dot(x - a,
 
 function _linear_block(e::LinearError, steps, H)
 	both(A) = kron(SMatrix{2, 2, Float64, 4}(1, 0, 0, 1), A) # the two axes
-	p, v = _initial_variances(e)
+	p, v = initial_variances(e)
 	return GuideBlock(both(SMatrix{2, 2, Float64, 4}(sqrt(p), 0, 0, sqrt(v))), [both(F) for (F, _) in steps], [both(L) for (_, L) in steps], H)
 end
 
 function simulate_rare(scene::Scene{<:Robot{<:Any, <:BicycleError}}, path::ArcPath, start::PoseMoments; runs::Int = 10_000, dt = 0.005, seed::Int = 1, plain = 0.1, margin = 0.1)
 	robot, obstacles = scene.robot, scene.obstacles
-	grid, nominal = _sample(path, dt)
+	grid, nominal = sample_path(path, dt)
 	pairs = map(o -> _contact_pairs(robot.shape, o.shape), obstacles)
 	h = grid[2] - grid[1]
 	robot_step, steps = transition(robot.error, h), map(o -> transition(o.error, h), obstacles)

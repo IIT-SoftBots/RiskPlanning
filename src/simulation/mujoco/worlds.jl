@@ -55,7 +55,7 @@ function PlacementRules(spec::ScenarioSpec{N,T}, mode::Symbol) where {N,T}
 	return PlacementRules{N,T}(certain, [start, goal], spec.workspace)
 end
 _is_allowed(rules::PlacementRules, shape) =
-	(rules.room === nothing || _shape_inside_workspace(shape, rules.room)) &&
+	(rules.room === nothing || shape_inside_workspace(shape, rules.room)) &&
 	!any(ball -> intersects(shape, ball), rules.kept_free) && !any(other -> intersects(shape, other), rules.certain)
 
 "Centers of all uncertain obstacles, drawn together until the whole world is possible, or `nothing`."

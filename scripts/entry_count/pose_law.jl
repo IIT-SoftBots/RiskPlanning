@@ -16,7 +16,7 @@ end
 "Simulated entries if the pose error follows the law of the count exactly: linear, around the mean that the count uses."
 function simulate_linear_law(scene, path, first_error; runs, h = 0.005)
 	e, o = scene.robot.error, only(scene.obstacles)
-	grid, nominal = MC._sample(path, h)
+	grid, nominal = MC.sample_path(path, h)
 	h = grid[2] - grid[1]
 	shapes = only(MC._contact_pairs(scene.robot.shape, o.shape))
 	Q = Matrix(Diagonal([0, 0, 0, 2e.speed_std^2 / e.memory, 2e.steer_std^2 / e.memory]))

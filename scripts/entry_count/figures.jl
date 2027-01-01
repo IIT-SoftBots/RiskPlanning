@@ -15,7 +15,7 @@ letter(k) = string('A' + k - 1)
 "Rear axle of a simulated bicycle every `skip` steps."
 function driven(rng, scene, path, moments; dt = 0.01, skip = 20)
 	MC, e = RiskPlanning.MonteCarlo, scene.robot.error
-	grid, nominal = MC._sample(path, dt)
+	grid, nominal = MC.sample_path(path, dt)
 	controls = MC._controls(e, nominal)
 	step = RiskPlanning.ErrorModels.transition(e, grid[2])
 	ξ = cholesky(Symmetric(moments.cov)).L * randn(rng, SVector{5})

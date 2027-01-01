@@ -1,6 +1,6 @@
-_shape_inside_workspace(shape::Ball, workspace::AxisAlignedBox) =
+shape_inside_workspace(shape::Ball, workspace::AxisAlignedBox) =
 	all(workspace.lo .<= shape.c .- shape.r) && all(shape.c .+ shape.r .<= workspace.hi)
-_shape_inside_workspace(shape::AxisAlignedBox, workspace::AxisAlignedBox) =
+shape_inside_workspace(shape::AxisAlignedBox, workspace::AxisAlignedBox) =
 	all(workspace.lo .<= shape.lo) && all(shape.hi .<= workspace.hi)
 
 function _sample_box(rng::AbstractRNG, workspace::AxisAlignedBox{2,T}, size_range) where {T}
@@ -112,15 +112,15 @@ function generate_seeded_scenario_spec(
 	tracking_margin_t = T(tracking_margin)
 	goal_radius_t = T(goal_radius)
 	clearance = robot_radius_t + tracking_margin_t
-	_shape_inside_workspace(Ball(start, clearance), workspace) || error("Workspace is too small for the generated start.")
-	_shape_inside_workspace(Ball(goal_center, clearance + goal_radius_t), workspace) || error("Workspace is too small for the generated goal.")
+	shape_inside_workspace(Ball(start, clearance), workspace) || error("Workspace is too small for the generated start.")
+	shape_inside_workspace(Ball(goal_center, clearance + goal_radius_t), workspace) || error("Workspace is too small for the generated goal.")
 
 	deterministic_obstacles = NominalObstacleSpec{2,T}[]
 	for _ in 1:n_deterministic
 		placed = false
 		for _ in 1:max_attempts
 			candidate = _sample_box(rng, workspace, deterministic_size_range)
-			_shape_inside_workspace(candidate, workspace) || continue
+			shape_inside_workspace(candidate, workspace) || continue
 			_rejects_reference_pose(candidate, start, clearance) && continue
 			_rejects_reference_pose(candidate, goal_center, clearance + goal_radius_t) && continue
 			any(existing -> intersects(candidate, AxisAlignedBox(existing.lo, existing.hi)), deterministic_obstacles) && continue
@@ -141,7 +141,7 @@ function generate_seeded_scenario_spec(
 		valid_candidate_count = 0
 		for _ in 1:max_attempts
 			candidate = _sample_disk_with_radius(rng, workspace, radius)
-			_shape_inside_workspace(candidate, workspace) || continue
+			shape_inside_workspace(candidate, workspace) || continue
 			_rejects_reference_pose(candidate, start, robot_radius_t) && continue
 			_rejects_reference_pose(candidate, goal_center, clearance + goal_radius_t) && continue
 			any(obstacle -> intersects(candidate, AxisAlignedBox(obstacle.lo, obstacle.hi)), deterministic_obstacles) && continue

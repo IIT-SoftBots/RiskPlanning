@@ -251,7 +251,7 @@ const _NEGLIGIBLE = 35.0
 	(m0, s0), (m1, s1) = _closing(law, x, delta, tangent, θ + τ * z0), _closing(law, x, delta, tangent, θ + τ * z1)
 	y0, y1 = m0 / s0, m1 / s1
 	b = (y1 - y0) / (z1 - z0)
-	integral = _side_integral(side, y0 - b * z0, b, u0, u1)
+	integral = side_integral(side, y0 - b * z0, b, u0, u1)
 	density = (parts.c^2 + θ^2 / 4) * exp(-E) * sqrt(parts.determinant) / (2π * sqrt(law.v))
 	return density * τ * (s0 + s1) / 2 * integral
 end
@@ -286,8 +286,8 @@ function _contact_flux(r::ContactLines{N}, law, point::F, len, range, interval) 
 		nearest = E + ((inside - θ) / τ)^2 / 2 # exponent at `at`, before the step along the side
 		nearest - slope^2 / 2bend > _NEGLIGIBLE + 10 && return 0.0
 	end
-	u0, u1 = _window(-q / width, (len - q) / width, 0.0, Val(N))
-	x, w = _nodes(Val(N))
+	u0, u1 = mass_window(-q / width, (len - q) / width, 0.0, Val(N))
+	x, w = gauss_nodes(Val(N))
 	total = 0.0
 	for i in 1:N
 		s = q + width * (u0 + (u1 - u0) * x[i])

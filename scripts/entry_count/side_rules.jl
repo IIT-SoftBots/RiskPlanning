@@ -7,7 +7,7 @@ const EC = RiskPlanning.EntryCount
 struct Pieces{N, R} <: EC.AbstractSideRule
 	rule::R
 end
-EC._side_integral(p::Pieces{N}, a, b, u0, u1) where {N} = sum(EC._side_integral(p.rule, a, b, u0 + (u1 - u0) * (k - 1) / N, u0 + (u1 - u0) * k / N) for k in 1:N)
+EC.side_integral(p::Pieces{N}, a, b, u0, u1) where {N} = sum(EC.side_integral(p.rule, a, b, u0 + (u1 - u0) * (k - 1) / N, u0 + (u1 - u0) * k / N) for k in 1:N)
 pieces(N, rule) = Pieces{N, typeof(rule)}(rule)
 
 const SIDE_RULES = ("Risk Density" => FirstOrder(), "one point" => OnePoint(), "sinh, whole side" => OnePointTilted(), "sinh, 3 pieces" => pieces(3, OnePointTilted()), "sinh, 5 pieces" => pieces(5, OnePointTilted()),

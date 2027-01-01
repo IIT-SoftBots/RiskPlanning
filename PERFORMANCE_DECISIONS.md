@@ -38,8 +38,8 @@ End to end, from the start of this work to now:
 
 SpecialFunctions computes `erf`, `erfc` and `erfcx` of a `Float64` by calling openlibm and openspecfun: no inlining, no
 SIMD and no GPU. ErrorFunctions.jl is pure Julia and accurate to a few ulp in both tails. The erf family was 54% of the
-graph build (openlibm `erfc` alone 31.5%). Speedups of the private integrals: `_mass` 2.7×, `_Phi` 1.6×, `_psi` 1.5×,
-`_exp_mass` 1.5×, `_log_psi` 1.2×, `_truncated_mean` 1.1×. It also works inside GPU kernels, should the cost move
+graph build (openlibm `erfc` alone 31.5%). Speedups of the private integrals: `normal_mass` 2.7×, `normal_cdf` 1.6×, `mean_positive_part` 1.5×,
+`scaled_normal_mass` 1.5×, `log_positive_part` 1.2×, `truncated_mean` 1.1×. It also works inside GPU kernels, should the cost move
 there.
 
 ErrorFunctions has rules for ChainRules only, and path refinement differentiates through these integrals with
@@ -103,9 +103,9 @@ less time than their share, because the search is not most of the cost (see the 
 
 ### Tangent point of the side integral
 
-After the Newton changes, `_side_integral` (`_tangent_integral` for `LogQuadratic`) was 49% of the bicycle time: per
-contact point it searched a tangent point of `log ψ` by two fixed-point steps, each with `_log_psi` and
-`_truncated_mean`, then `_exp_mass`. Any tangent point gives a valid formula, so the search need not be exact. The
+After the Newton changes, `side_integral` (`_tangent_integral` for `LogQuadratic`) was 49% of the bicycle time: per
+contact point it searched a tangent point of `log ψ` by two fixed-point steps, each with `log_positive_part` and
+`truncated_mean`, then `scaled_normal_mass`. Any tangent point gives a valid formula, so the search need not be exact. The
 second step moves the point by a median of 9e-6 widths (90% below 3e-3, 99% below 0.08). Variants:
 
 | Variant | Time | Worst relative change |
@@ -162,7 +162,7 @@ Profile of 73 routes after the changes above (share of samples):
 
 | Part | Share |
 |---|---:|
-| `_side_integral` (closing-speed integral over the heading) | 38% |
+| `side_integral` (closing-speed integral over the heading) | 38% |
 | Newton searches of the two points that place the window along a side | 16.5% |
 | `_closing`, closing speed at two headings per contact point | 15% |
 | one Newton step at each Gauss point | 11% |

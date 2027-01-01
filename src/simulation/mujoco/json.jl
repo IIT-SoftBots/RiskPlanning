@@ -1,12 +1,12 @@
 # The bundle as JSON for the Python runner.
 
-_uncertain_obstacle_dict(obstacle::UncertainDiskSpec) = _uncertain_spec_dict(obstacle)
+_uncertain_obstacle_dict(obstacle::UncertainDiskSpec) = uncertain_spec_dict(obstacle)
 # the runner expects the key also if the radius is not given
-_uncertain_obstacle_dict(obstacle::UncertainBoxSpec) = merge(Dict{String,Any}("bound_radius" => nothing), _uncertain_spec_dict(obstacle))
+_uncertain_obstacle_dict(obstacle::UncertainBoxSpec) = merge(Dict{String,Any}("bound_radius" => nothing), uncertain_spec_dict(obstacle))
 
 _h3_realization_dict(realization::H3Realization) = Dict(
 	"index" => realization.index,
-	"uncertain_centers" => [_spec_vector(center) for center in realization.uncertain_centers],
+	"uncertain_centers" => [spec_vector(center) for center in realization.uncertain_centers],
 )
 
 """
@@ -22,28 +22,28 @@ function mujoco_experiment_bundle_dict(bundle::MujocoExperimentBundle)
 		"name" => bundle.name,
 		"dimension" => length(bundle.start),
 		"workspace" => Dict(
-			"lo" => _spec_vector(bundle.workspace.lo),
-			"hi" => _spec_vector(bundle.workspace.hi),
+			"lo" => spec_vector(bundle.workspace.lo),
+			"hi" => spec_vector(bundle.workspace.hi),
 			"physical_walls" => bundle.physical_walls,
 		),
 		"robot" => Dict(
 			"radius" => bundle.robot_radius,
-			"center_offset" => _spec_vector(bundle.robot_center_offset),
+			"center_offset" => spec_vector(bundle.robot_center_offset),
 		),
-		"start" => _spec_vector(bundle.start),
+		"start" => spec_vector(bundle.start),
 		"goal" => Dict(
-			"center" => _spec_vector(bundle.goal_center),
+			"center" => spec_vector(bundle.goal_center),
 			"radius" => bundle.goal_radius,
 		),
 		"deterministic_obstacles" => [
-			_nominal_spec_dict(obstacle) for obstacle in bundle.deterministic_obstacles
+			nominal_spec_dict(obstacle) for obstacle in bundle.deterministic_obstacles
 		],
 		"uncertain_obstacles" => [
 			_uncertain_obstacle_dict(obstacle) for obstacle in bundle.uncertain_obstacles
 		],
 		"uncertainty_dist_type" => String(bundle.uncertainty_dist_type),
 		"robot_centerline_frame" => "physical_robot_center",
-		"robot_centerline" => [_spec_vector(state) for state in bundle.robot_centerline],
+		"robot_centerline" => [spec_vector(state) for state in bundle.robot_centerline],
 		"rollout" => Dict(
 			"count" => bundle.rollout_count,
 			"physics_timestep" => bundle.physics_timestep,

@@ -6,7 +6,7 @@ module EntryCount
 
 using ..Geometry
 using ..ErrorModels
-using ..GaussianIntegrals: SQRT2, _phi, _Phi, _psi, _log_psi, _mass, _exp_mass, _truncated_mean, _nodes, gauss_legendre
+using ..GaussianIntegrals
 using LinearAlgebra
 using StaticArrays
 
@@ -116,7 +116,7 @@ side_constants(::FirstOrder, cov, S::Boundary) = nothing
 	for s in S.sides
 		N = s.l * s.n
 		σ = sqrt(max(dot(N, cov.cond * N), 1e-18))
-		r += σ * _psi(dot(u, N) / σ)
+		r += σ * mean_positive_part(dot(u, N) / σ)
 	end
 	return r * exp(-dot(g, cov.ww_inv * g) / 2) / (2π * cov.sqrt_det)
 end
