@@ -177,6 +177,24 @@ using Statistics
 		@test 0.95rates[1] < rates[3] < 1.2rates[1]
 	end
 
+	@testset "an obstacle far behind a robot with a large heading error" begin # the exponent is no bowl there
+		drifting = BicycleError(bike; speed_std = 0.1, steer_std = 0.06)
+		moments = propagate_moments(drifting, initial_moments(drifting; position_std = 0.05, heading_std = 0.03), 1.0, 0.0, 8.0)
+		for x in -6.0:0.25:-3.0, y in -1.0:0.25:1.0
+			c = RiskPlanning.PoseEntryCount.Encounter(drifting, SVector(0.0, 0.0, 0.65), 1.0, 0.2, moments, Obstacle(person, SVector(x, y), ConstantVelocity(position_std = 0.1)), 8.0)
+			@test pose_entry_rate(ContactLines(), c, body, person) <= 1e-3 + 2pose_entry_rate(HeadingGrid(161), c, body, person)
+		end
+	end
+
+	@testset "the mass of a triangle" begin
+		mass, rng = RiskPlanning.PoseEntryCount._triangle_mass, Xoshiro(4)
+		for size in (0.5, 1.5, 3.5), _ in 1:500
+			P = 5rand(rng) * normalize(randn(rng, SVector{3}))
+			Q, S = (P + size * rand(rng) * normalize(randn(rng, SVector{3})) for _ in 1:2)
+			@test mass(0.0, P, Q, S) ≈ mass(0.0, P, Q, S, Val(40)) rtol = 1e-7
+		end
+	end
+
 	@testset "a round obstacle" begin
 		round, corners = still(SVector(4.3, 1.2); shape = disk(0.25)), still(SVector(4.3, 1.2); shape = outer_polygon(disk(0.25); corner_sides = 6))
 		@test count(ContactLines{5}(), error, 0.03, round) ≈ count(HeadingGrid(81), error, 0.03, corners) rtol = 0.015

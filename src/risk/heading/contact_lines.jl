@@ -3,8 +3,12 @@
 # Why this is the rule of the search. In Cayley coordinates of the relative pose, the poses at which a given point of the
 # robot touches a given point of the obstacle form a straight line, so the density along it is Gaussian in the heading and
 # that integral has a closed form. In the exponential coordinates used here the line bends at third order only. The side is
-# short and bounded, so a few points along it do. It agrees with the full integral within 0.5 % and is 15 to 20 times faster
-# than `HeadingBound`, which is a bound and is kept for the path that was chosen.
+# short and bounded, so a few points along it do. On 71 random routes it was within 2.5 % of the full integral and 20 times
+# faster than `HeadingBound`, which is a bound and is kept for the path that was chosen.
+#
+# How many points. Five are the default and enough for the search. Where a whole side passes close to a well-known obstacle
+# they can be too few: on a slalom with feedback 5 points were 11 % too high, 7 and more within 1 %. The path that was
+# chosen is counted with 9.
 
 """
 	ContactLines{N = 5}(side = LogQuadratic())
@@ -211,12 +215,16 @@ end
 """
 One Newton step from a guess of the likeliest heading: the parabola through the guess gives mode, width and peak. The
 other parts are those at the guess. Good enough where the guess is predicted from a nearby mode (see `_contact_flux`).
+
+Far from the obstacle the exponent is no bowl: with an uncertain heading it has a hill at the planned heading and two valleys,
+where the robot would have turned around. There, or if the step is longer than the width of the density, the parabola means
+nothing (its bottom was once at -60, for a rate of `1e27` in place of `1e-60`), and the full search is used.
 """
 @inline function _one_step(law, delta, tangent, θ)
 	E, E1, E2, parts = _exponent(law, delta, tangent, θ)
 	bend = max(E2, law.precision)
 	step = E1 / bend
-	return clamp(θ - step, -3.0, 3.0), 1 / sqrt(bend), E - E1 * step / 2, parts
+	return E2 <= 0 || step^2 * bend > 1 ? _likeliest(law, delta, tangent, θ) : (clamp(θ - step, -3.0, 3.0), 1 / sqrt(bend), E - E1 * step / 2, parts)
 end
 
 "Mean and standard deviation of the closing speed at a contact with heading error `θ`."
