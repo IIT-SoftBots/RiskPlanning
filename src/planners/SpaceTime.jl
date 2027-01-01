@@ -24,7 +24,7 @@ using StaticArrays
 export SpaceTimeGraph
 
 """
-	SpaceTimeGraph(; n_samples = 3000, reach = nothing, reach_schedule = constant_radius_fn, goal_fraction = 0.02, seed = nothing, lazy = true)
+	SpaceTimeGraph(; n_samples = 3000, reach = nothing, reach_schedule = constant_radius_fn, goal_fraction = 0.02, seed = nothing, lazy = true, prune = true)
 
 Planner for a cost that depends on the time of travel. Samples `n_samples` states `(x, y, t)` in the workspace, a
 fraction of them at the centre of the goal, and connects two states if the second can be reached from the first within
@@ -35,6 +35,10 @@ needs some ten possible parents (`expected_parents`); with too few the plans zig
 With `lazy = true` an edge is priced only if it can still improve its state: parents that cannot be reached from the
 start are skipped, and the others are tried from the cheapest cost to come. The costs are those of `lazy = false`, which
 prices every edge first; only among parents that tie exactly may the choice differ.
+
+With `prune = true` states that cannot be part of the best plan are left out before their edges are priced. A state has a
+fixed time, so a straight drive at `vmax` tells how early it can reach the goal: too late for the horizon, or too late to
+beat a first plan that is found on a quarter of the states. The plan is the same; the tree has fewer branches.
 """
 Base.@kwdef struct SpaceTimeGraph{F <: Function} <: AbstractPlanner
 	n_samples::Int = 3000
@@ -43,6 +47,7 @@ Base.@kwdef struct SpaceTimeGraph{F <: Function} <: AbstractPlanner
 	goal_fraction::Float64 = 0.02
 	seed::Union{Nothing, Int} = nothing
 	lazy::Bool = true
+	prune::Bool = true
 end
 
 """
@@ -59,7 +64,15 @@ function PlanningCore.plan!(planner::SpaceTimeGraph, problem::PlanningProblem{3,
 	states = _sample_states(planner, problem)
 	vmax, back = problem.bvp.constraints.vmax, _reach(planner, problem)
 	sweep = planner.lazy ? _lazy_sweep : _eager_sweep
-	costs, best = sweep(states, _candidate_parents(states, problem, vmax, back), problem.bvp.cost)
+	if planner.prune
+		in_time = Pruning(states, problem, objective, T(Inf))
+		states = [x for x in states if _useful(in_time, x, zero(T))]
+		parents = _candidate_parents(states, problem, vmax, back)
+		pruning = Pruning(states, problem, objective, _first_value(sweep, states, parents, problem, in_time))
+	else
+		parents, pruning = _candidate_parents(states, problem, vmax, back), nothing
+	end
+	costs, best = sweep(states, parents, problem.bvp.cost, pruning)
 	tree, kept, kept_costs = _reached_tree(states, costs, best)
 	return _solution(planner, problem, objective, tree, kept, kept_costs, time() - start_time)
 end
@@ -147,10 +160,11 @@ function _reached_tree(states, costs::Vector{T}, best) where {T}
 	return tree, kept, kept_costs
 end
 
+_at_goal(problem, x) = (goal = problem.goal.region; hypot(x[1] - goal.c[1], x[2] - goal.c[2]) <= goal.r)
+
 "Best path of the tree to the goal position, at any time."
 function _solution(planner::SpaceTimeGraph, problem::PlanningProblem{3, T}, objective, tree, states, costs, elapsed) where {T}
-	goal = problem.goal.region
-	at_goal = [k for k in eachindex(states) if hypot(states[k][1] - goal.c[1], states[k][2] - goal.c[2]) <= goal.r]
+	at_goal = [k for k in eachindex(states) if _at_goal(problem, states[k])]
 	history = Tuple{Int, T, T}[]
 	if isempty(at_goal)
 		return PlannerSolution(:failed, SVector{3, T}[], T(Inf), T(Inf), tree, states, Int[], costs, elapsed, nothing, "SpaceTimeGraph", nothing, history)
@@ -163,6 +177,7 @@ function _solution(planner::SpaceTimeGraph, problem::PlanningProblem{3, T}, obje
 	return PlannerSolution(:success, path, value(k), len, tree, states, indices, costs, elapsed, nothing, "SpaceTimeGraph", nothing, history)
 end
 
+include("spacetime/pruning.jl")
 include("spacetime/sweeps.jl")
 
 end # module SpaceTimePlanner

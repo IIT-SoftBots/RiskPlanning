@@ -39,8 +39,10 @@ using StaticArrays
 			for j in eachindex(states)
 				states[j][1] == 5.0 && states[j][2] == 0.0 && follow(j, 0.0, states[j][3])
 			end
-			solution = plan!(planner, p; objective)
-			@test solution.cost ≈ best rtol = 1e-12
+			for lazy in (true, false), prune in (true, false)
+				solution = plan!(SpaceTimeGraph(; n_samples = 45, goal_fraction = 0.2, seed, lazy, prune), p; objective)
+				@test solution.cost ≈ best rtol = 1e-12
+			end
 		end
 	end
 
@@ -57,7 +59,7 @@ using StaticArrays
 	@testset "without a limit it is the fastest path" begin
 		p = problem(entries)
 		solution = plan!(SpaceTimeGraph(n_samples = 1500, seed = 3), p; objective = SoftRiskLimit(Inf))
-		arrivals = [x[3] for x in solution.states if x[1] == 5.0 && x[2] == 0.0]
+		arrivals = [x[3] for x in plan!(SpaceTimeGraph(n_samples = 1500, seed = 3, prune = false), p).states if x[1] == 5.0 && x[2] == 0.0]
 		@test solution.cost ≈ solution.path[end][3] ≈ minimum(arrivals)
 		path, value = refine_path(entries, solution.path, 1.5; objective = SoftRiskLimit(Inf))
 		@test value ≈ 5 / 1.5 rtol = 0.01 # a straight line at full speed

@@ -106,5 +106,11 @@ end
 		@test plans[1].graph.costs_to_come == plans[2].graph.costs_to_come
 		@test plans[1].graph.path == plans[2].graph.path
 		@test plans[1].value == plans[2].value
+		for seed in 1:6, objective in (problem.objective, WeightedTime(0.01), SoftRiskLimit(Inf)), lazy in (true, false)
+			hard = SceneProblem(pedestrian_scene(seed; certain = 1); objective)
+			full, pruned = (plan!(SpaceTimeGraph(; seed, n_samples = 1200, reach = 2.5, goal_fraction = 0.03, lazy, prune), hard; refine = false).graph for prune in (false, true))
+			@test pruned.path == full.path && pruned.cost == full.cost
+			@test length(pruned.states) < length(full.states)
+		end
 	end
 end
