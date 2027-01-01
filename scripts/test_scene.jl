@@ -20,7 +20,7 @@ planner = SpaceTimeGraph(; seed,
 	n_samples = 10000,
 	reach = 3.0, # search radius in seconds
 	reach_schedule = OptimalRadius(1000),
-	goal_fraction = 0.03,
+	sampler = SpaceTimeSampler(goal_bias = 0.03),
 )
 # planner = FixedRoutes() # for the bicycle, until the graph has a heading
 

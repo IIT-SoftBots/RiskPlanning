@@ -101,7 +101,7 @@ end
 		scene = pedestrian_scene(221; robot, pedestrians = 2, uncertain = 3, certain = 1)
 		problem = SceneProblem(scene; horizon = 14.0, objective = SoftRiskLimit(0.01; steepness = 100.0))
 		plans = map((true, false)) do lazy
-			plan!(SpaceTimeGraph(; seed = 4, n_samples = 2000, reach = 3.0, goal_fraction = 0.03, lazy), problem; refine = false)
+			plan!(SpaceTimeGraph(; seed = 4, n_samples = 2000, reach = 3.0, sampler = SpaceTimeSampler(goal_bias = 0.03), lazy), problem; refine = false)
 		end
 		@test all(is_successful, plans)
 		@test plans[1].graph.costs_to_come == plans[2].graph.costs_to_come
@@ -109,7 +109,7 @@ end
 		@test plans[1].value == plans[2].value
 		for seed in 1:6, objective in (problem.objective, WeightedTime(0.01), SoftRiskLimit(Inf)), lazy in (true, false)
 			hard = SceneProblem(pedestrian_scene(seed; certain = 1); objective)
-			full, pruned = (plan!(SpaceTimeGraph(; seed, n_samples = 1200, reach = 2.5, goal_fraction = 0.03, lazy, prune), hard; refine = false).graph for prune in (false, true))
+			full, pruned = (plan!(SpaceTimeGraph(; seed, n_samples = 1200, reach = 2.5, sampler = SpaceTimeSampler(goal_bias = 0.03), lazy, prune), hard; refine = false).graph for prune in (false, true))
 			@test pruned.path == full.path && pruned.cost == full.cost
 			@test length(pruned.states) < length(full.states)
 		end

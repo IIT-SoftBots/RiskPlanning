@@ -21,13 +21,26 @@ using OhMyThreads
 using Random
 using StaticArrays
 
-export SpaceTimeGraph
+export SpaceTimeGraph, SpaceTimeSampler
 
 """
-	SpaceTimeGraph(; n_samples = 3000, reach = nothing, reach_schedule = constant_radius_fn, goal_fraction = 0.02, seed = nothing, lazy = true, prune = true)
+	SpaceTimeSampler(; goal_bias = 0.02, heading_spread = 5π / 9, any_heading = 0.2)
 
-Planner for a cost that depends on the time of travel. Samples `n_samples` states `(x, y, t)` in the workspace, a
-fraction of them at the centre of the goal, and connects two states if the second can be reached from the first within
+How `SpaceTimeGraph` draws its states: uniform in the room and in time, a share `goal_bias` of them at the goal. For a robot
+that turns, headings are within `heading_spread` of the way to the goal; a share `any_heading` of them is any heading, so that
+no path is excluded.
+"""
+Base.@kwdef struct SpaceTimeSampler
+	goal_bias::Float64 = 0.02
+	heading_spread::Float64 = 5π / 9
+	any_heading::Float64 = 0.2
+end
+
+"""
+	SpaceTimeGraph(; n_samples = 3000, reach = nothing, reach_schedule = constant_radius_fn, sampler = SpaceTimeSampler(), seed = nothing, lazy = true, prune = true)
+
+Planner for a cost that depends on the time of travel. The `sampler` draws
+`n_samples` states `(x, y, t)` in the workspace, some of them at the goal, and connects two states if the second can be reached from the first within
 the speed limit and within `reach` seconds, the search radius (by default that of the problem). With
 `reach_schedule = OptimalRadius()` it shrinks with `n_samples`, and the plans still converge to the best one. Every state
 needs some ten possible parents (`expected_parents`); with too few the plans zigzag.
@@ -44,7 +57,7 @@ Base.@kwdef struct SpaceTimeGraph{F <: Function} <: AbstractPlanner
 	n_samples::Int = 3000
 	reach::Union{Nothing, Float64} = nothing
 	reach_schedule::F = constant_radius_fn
-	goal_fraction::Float64 = 0.02
+	sampler::SpaceTimeSampler = SpaceTimeSampler()
 	seed::Union{Nothing, Int} = nothing
 	lazy::Bool = true
 	prune::Bool = true
@@ -119,7 +132,7 @@ function _sample_states(planner::SpaceTimeGraph, problem::PlanningProblem{3, T})
 	sizehint!(states, planner.n_samples + 1)
 	for i in 1:planner.n_samples
 		u = W.lo + (W.hi - W.lo) .* rand(rng, SVector{3, T})
-		x = i <= planner.goal_fraction * planner.n_samples ? SVector(goal[1], goal[2], u[3]) : u
+		x = i <= planner.sampler.goal_bias * planner.n_samples ? SVector(goal[1], goal[2], u[3]) : u
 		is_free_state(problem.checker, x) && push!(states, x)
 	end
 	sort!(view(states, 2:length(states)); by = x -> x[3])

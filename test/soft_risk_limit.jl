@@ -26,7 +26,7 @@ using StaticArrays
 
 	@testset "the best of all paths in the graph" begin
 		for seed in 1:12, objective in (SoftRiskLimit(0.05; steepness = 3.0), SoftRiskLimit(0.01; steepness = 50.0))
-			planner = SpaceTimeGraph(; n_samples = 45, goal_fraction = 0.2, seed)
+			planner = SpaceTimeGraph(; n_samples = 45, sampler = SpaceTimeSampler(goal_bias = 0.2), seed)
 			p = problem(entries)
 			states = _sample_states(planner, p)
 			parents = [[(i, entries(states[i], states[j])) for i in candidates] for (j, candidates) in enumerate(_candidate_parents(states, p, 1.5, 3.0))]
@@ -40,7 +40,7 @@ using StaticArrays
 				states[j][1] == 5.0 && states[j][2] == 0.0 && follow(j, 0.0, states[j][3])
 			end
 			for lazy in (true, false), prune in (true, false)
-				solution = plan!(SpaceTimeGraph(; n_samples = 45, goal_fraction = 0.2, seed, lazy, prune), p; objective)
+				solution = plan!(SpaceTimeGraph(; n_samples = 45, sampler = SpaceTimeSampler(goal_bias = 0.2), seed, lazy, prune), p; objective)
 				@test solution.cost ≈ best rtol = 1e-12
 			end
 		end

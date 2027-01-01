@@ -42,7 +42,7 @@ using StaticArrays
 
 	@testset "a robot that does not turn" begin
 		problem = SceneProblem(drawn_scene(); objective = SoftRiskLimit(0.02))
-		planner = SpaceTimeGraph(n_samples = 3000, seed = 1, reach = 2.0, goal_fraction = 0.03)
+		planner = SpaceTimeGraph(n_samples = 3000, seed = 1, reach = 2.0, sampler = SpaceTimeSampler(goal_bias = 0.03))
 		rough, solution = plan!(planner, problem; refine = false), plan!(planner, problem)
 		@test is_successful(solution)
 		@test solution.value <= rough.value
@@ -51,7 +51,7 @@ using StaticArrays
 		@test solution.entries < 0.022
 		for seed in 8:13 # some of these used to leave the workspace or arrive after the horizon
 			hard = SceneProblem(pedestrian_scene(seed; uncertain = 3, certain = 1, extra_boxes = [((8.6, -1.9), (0.5, 0.5))]))
-			plan = plan!(SpaceTimeGraph(; n_samples = 3000, seed, reach = 2.0, goal_fraction = 0.03), hard)
+			plan = plan!(SpaceTimeGraph(; n_samples = 3000, seed, reach = 2.0, sampler = SpaceTimeSampler(goal_bias = 0.03)), hard)
 			is_successful(plan) || continue
 			@test all(x -> body_fits(hard, SVector(x[1], x[2], 0.0)), plan.path.points)
 			@test plan.path.times[end] <= hard.horizon + 1e-9

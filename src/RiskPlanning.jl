@@ -121,7 +121,7 @@ export constant_radius_fn, shrinking_radius_fn, linear_decay_fn, exponential_dec
 export OptimalRadius, NearOptimalRadius
 export bit_constant_radius_fn, bit_rgg_radius_fn, ait_constant_radius_fn, ait_rgg_radius_fn
 using .SpaceTimePlanner
-export SpaceTimeGraph
+export SpaceTimeGraph, SpaceTimeSampler
 using .FixedRoutesPlanner
 export FixedRoutes
 using .PathObjectives

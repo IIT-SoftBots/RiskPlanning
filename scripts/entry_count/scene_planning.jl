@@ -41,7 +41,7 @@ search_costs(scene) = (
 planning_problem(cost; vmax = VMAX, reach = REACH, horizon = HORIZON) = PlanningProblem(SVector(0.0, 0.0, 0.0), GoalState(SVector(GOAL..., 0.0), 1e-9), AxisAlignedBox(SVector(REGION.lo..., 0.0), SVector(REGION.hi..., horizon)),
 	CollisionChecker(AxisAlignedBox{3, Float64}[]), SteeringBVP(SingleIntegratorDynamics{2}(), cost, BoundedSpeed(vmax, reach)))
 "Best path on one random graph."
-best_path(cost, seed, n) = plan!(SpaceTimeGraph(n_samples = n, seed = seed, goal_fraction = 0.03), planning_problem(cost)).path
+best_path(cost, seed, n) = plan!(SpaceTimeGraph(n_samples = n, seed = seed, sampler = SpaceTimeSampler(goal_bias = 0.03)), planning_problem(cost)).path
 
 "Does the step from `a` to `b` cross the ray that leaves the obstacle downwards? `1` to the right, `-1` to the left."
 function crossing(o, a, b)

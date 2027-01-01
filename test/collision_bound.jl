@@ -30,7 +30,7 @@ using StaticArrays
 	@testset "above the count and close to it" begin
 		for k in (1, 2, 5, 9)
 			scene = paper_scene(k)
-			plan = plan!(SpaceTimeGraph(n_samples = 2000, seed = k, reach = 2.0, goal_fraction = 0.03), SceneProblem(scene); refine = false)
+			plan = plan!(SpaceTimeGraph(n_samples = 2000, seed = k, reach = 2.0, sampler = SpaceTimeSampler(goal_bias = 0.03)), SceneProblem(scene); refine = false)
 			path = states(plan)
 			N = accurate(scene, path)
 			values = [collision_bound(scene, path; step).entries / N for step in (1 / 4, 1 / 8, 1 / 16, 1 / 32)]
