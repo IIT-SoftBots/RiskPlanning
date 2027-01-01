@@ -1,6 +1,9 @@
 """
 Planning in space-time on a random graph. Every edge goes forward in time, so the graph has no cycles and one sweep
 over the vertices in order of time gives the best path in the graph: no priority queue and no rewiring.
+
+States are `(x, y, t)` for a robot that slides and `(x, y, θ, t)` for a bicycle. The time is always the last number, and the
+sweeps and the pruning do not care about the others.
 """
 module SpaceTimePlanner
 
@@ -13,7 +16,10 @@ using ..PathObjectives
 using ..EntryCountCosts: EntryCountCost
 using ..PathRefinement
 using ..SceneProblems
-using ..SceneProblems: search_problem, sliding_region, top_speed, solved, failed
+using ..SceneProblems: search_problem, sliding_region, body_fits, top_speed, solved, failed
+using ..BicycleEdges
+using ..BicycleEdges: carried_price
+using ..ErrorModels: BicycleError
 using ..SolutionUtils: backtrack_path, is_successful
 using LinearAlgebra
 using NearestNeighbors
@@ -50,8 +56,15 @@ start are skipped, and the others are tried from the cheapest cost to come. The 
 prices every edge first; only among parents that tie exactly may the choice differ.
 
 With `prune = true` states that cannot be part of the best plan are left out before their edges are priced. A state has a
-fixed time, so a straight drive at `vmax` tells how early it can reach the goal: too late for the horizon, or too late to
+fixed time, so a straight drive at top speed tells how early it can reach the goal: too late for the horizon, or too late to
 beat a first plan that is found on a quarter of the states. The plan is the same; the tree has fewer branches.
+
+For a bicycle the edges are biarcs, driven at the constant speed that arrives on time, and
+`uncertainty` says what the price of an edge assumes:
+- `:settled` gives every edge the uncertainty that the feedback settles at, for its speed and curvature. Then the
+  cost of an edge does not depend on the path before it, and the sweep finds the best path of the graph for these costs.
+- `:carried` propagates the real uncertainty of the best path to each state. It is also right without feedback, but it may miss
+  the best path, because a path that arrives with more risk and less uncertainty is dropped.
 """
 Base.@kwdef struct SpaceTimeGraph{F <: Function} <: AbstractPlanner
 	n_samples::Int = 3000
@@ -61,6 +74,7 @@ Base.@kwdef struct SpaceTimeGraph{F <: Function} <: AbstractPlanner
 	seed::Union{Nothing, Int} = nothing
 	lazy::Bool = true
 	prune::Bool = true
+	uncertainty::Symbol = :settled
 end
 
 """
@@ -71,31 +85,43 @@ enough and gives the best path in the graph: all paths to a state arrive at the 
 the best of them for every objective that does not fall with the risk. Only the choice among the arrivals at the goal
 changes. The `cost` of the solution is then the value of the objective, and `costs_to_come` are expected entries.
 """
-function PlanningCore.plan!(planner::SpaceTimeGraph, problem::PlanningProblem{3, T}, finder_factory = nothing; objective::AbstractPathObjective = EdgeCosts()) where {T}
+function PlanningCore.plan!(planner::SpaceTimeGraph, problem::PlanningProblem{N, T}, finder_factory = nothing; objective::AbstractPathObjective = EdgeCosts()) where {N, T}
 	_check_cost(objective, problem.bvp.cost)
 	start_time = time()
-	states = _sample_states(planner, problem)
+	return _plan_on(planner, problem, objective, _sample_states(planner, problem), start_time)
+end
+"The best path through the `states`, which are in order of time and begin with the start."
+function _plan_on(planner::SpaceTimeGraph, problem::PlanningProblem{N, T}, objective, states, start_time) where {N, T}
 	vmax, back = problem.bvp.constraints.vmax, _reach(planner, problem)
 	sweep = planner.lazy ? _lazy_sweep : _eager_sweep
 	if planner.prune
 		in_time = Pruning(states, problem, objective, T(Inf))
 		states = [x for x in states if _useful(in_time, x, zero(T))]
 		parents = _candidate_parents(states, problem, vmax, back)
-		pruning = Pruning(states, problem, objective, _first_value(sweep, states, parents, problem, in_time))
+		first_plan = _first_plan(sweep, states, parents, problem, in_time)
+		pruning = Pruning(states, problem, objective, first_plan.value)
 	else
-		parents, pruning = _candidate_parents(states, problem, vmax, back), nothing
+		parents, pruning, first_plan = _candidate_parents(states, problem, vmax, back), nothing, nothing
 	end
-	costs, best = sweep(states, parents, problem.bvp.cost, pruning)
-	tree, kept, kept_costs = _reached_tree(states, costs, best)
-	return _solution(planner, problem, objective, tree, kept, kept_costs, time() - start_time)
+	cost = problem.bvp.cost
+	start_sweep!(cost, length(states))
+	costs, best = sweep(states, parents, cost, pruning)
+	plan = _solution(planner, problem, objective, _reached_tree(states, costs, best)..., time() - start_time)
+	# if the price of an edge depends on the path before it, a state may drop the path of the first plan for one that ends worse
+	if first_plan !== nothing && plan.cost > first_plan.value * (1 + 1e-9)
+		return _solution(planner, problem, objective, _reached_tree(first_plan.states, first_plan.costs, first_plan.best)..., time() - start_time)
+	end
+	return plan
 end
 
 """
 	plan!(planner::SpaceTimeGraph, problem::SceneProblem; refine = true) -> SceneSolution
 
-Search the graph for the objective of the problem and improve the path with L-BFGS unless `refine = false`.
+Search the graph for the objective of the problem and improve the path, unless `refine = false`: with L-BFGS for a robot that
+slides, with more graphs in a narrowing band around the path for a bicycle.
 """
 function PlanningCore.plan!(planner::SpaceTimeGraph, problem::SceneProblem; refine::Bool = true)
+	problem.scene.robot.error isa BicycleError && return _plan_bicycle(planner, problem, refine)
 	search = search_problem(problem, something(planner.reach, 2.0))
 	parents = expected_parents(planner, search)
 	parents < 10 && @warn "Each state has only about $(round(parents; digits = 1)) possible parents, so the plan will zigzag. Use a larger reach or more samples."
@@ -135,7 +161,7 @@ function _sample_states(planner::SpaceTimeGraph, problem::PlanningProblem{3, T})
 		x = i <= planner.sampler.goal_bias * planner.n_samples ? SVector(goal[1], goal[2], u[3]) : u
 		is_free_state(problem.checker, x) && push!(states, x)
 	end
-	sort!(view(states, 2:length(states)); by = x -> x[3])
+	sort!(view(states, 2:length(states)); by = last)
 	return states
 end
 
@@ -176,21 +202,22 @@ end
 _at_goal(problem, x) = (goal = problem.goal.region; hypot(x[1] - goal.c[1], x[2] - goal.c[2]) <= goal.r)
 
 "Best path of the tree to the goal position, at any time."
-function _solution(planner::SpaceTimeGraph, problem::PlanningProblem{3, T}, objective, tree, states, costs, elapsed) where {T}
+function _solution(planner::SpaceTimeGraph, problem::PlanningProblem{N, T}, objective, tree, states, costs, elapsed) where {N, T}
 	at_goal = [k for k in eachindex(states) if _at_goal(problem, states[k])]
 	history = Tuple{Int, T, T}[]
 	if isempty(at_goal)
-		return PlannerSolution(:failed, SVector{3, T}[], T(Inf), T(Inf), tree, states, Int[], costs, elapsed, nothing, "SpaceTimeGraph", nothing, history)
+		return PlannerSolution(:failed, SVector{N, T}[], T(Inf), T(Inf), tree, states, Int[], costs, elapsed, nothing, "SpaceTimeGraph", nothing, history)
 	end
-	value(k) = path_value(objective, costs[k], states[k][3] - problem.start[3])
+	value(k) = path_value(objective, costs[k], states[k][end] - problem.start[end])
 	k = argmin(value, at_goal)
 	path, indices = backtrack_path(tree, states, k)
-	len = sum(hypot(b[1] - a[1], b[2] - a[2]) for (a, b) in zip(path, path[2:end]))
+	len = sum(hypot(b[1] - a[1], b[2] - a[2]) for (a, b) in zip(path, path[2:end]); init = zero(T))
 	push!(history, (planner.n_samples, elapsed, value(k)))
 	return PlannerSolution(:success, path, value(k), len, tree, states, indices, costs, elapsed, nothing, "SpaceTimeGraph", nothing, history)
 end
 
 include("spacetime/pruning.jl")
 include("spacetime/sweeps.jl")
+include("spacetime/bicycle.jl")
 
 end # module SpaceTimePlanner

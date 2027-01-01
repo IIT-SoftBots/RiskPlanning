@@ -38,6 +38,7 @@ ti = time()
 		include("soft_risk_limit.jl")
 		include("scene_problem.jl")
 		include("collision_bound.jl")
+		include("bicycle_graph.jl")
 	end
 end
 

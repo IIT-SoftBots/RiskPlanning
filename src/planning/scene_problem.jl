@@ -143,7 +143,7 @@ Dynamics.edge_lower_bound(c::TieBreaker, a, b) = edge_lower_bound(c.entries, a, 
 
 "The problem of a sliding robot as a search for states `(x, y, t)`, with edges of at most `reach` seconds."
 function search_problem(p::SceneProblem, reach; effort = 1e-6)
-	p.scene.robot.error isa BicycleError && throw(ArgumentError("SpaceTimeGraph has no heading yet. For a bicycle, use FixedRoutes()."))
+	p.scene.robot.error isa BicycleError && throw(ArgumentError("this search is for a robot that slides; the one of a bicycle is set up by plan!(::SpaceTimeGraph, problem)"))
 	region = sliding_region(p)
 	lo, hi = region.lo, region.hi
 	return PlanningProblem(SVector(p.start[1], p.start[2], 0.0), GoalState(SVector(p.goal[1], p.goal[2], 0.0), 1e-9),

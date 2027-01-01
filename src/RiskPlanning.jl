@@ -30,6 +30,7 @@ include("planning/path_objectives.jl")
 include("planning/path_refinement.jl")
 include("planning/radius_schedules.jl")
 include("planning/scene_problem.jl")
+include("planning/bicycle_edges.jl")
 
 
 # --- 3. Planner Implementations: The core search algorithm ---

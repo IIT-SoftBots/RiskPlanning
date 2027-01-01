@@ -16,27 +16,32 @@ struct Pruning{P, O, T}
 	latest::T
 end
 Pruning(states::AbstractVector, problem, objective, value) =
-	Pruning(problem, objective, value, maximum(x -> _at_goal(problem, x) ? x[3] : oftype(x[3], -Inf), states))
+	Pruning(problem, objective, value, maximum(x -> _at_goal(problem, x) ? x[end] : oftype(x[end], -Inf), states))
 
 "Can a state `x` that is reached at cost `cost_to_come` be part of a plan as good as the one already found?"
 function _useful(p::Pruning, x, cost_to_come)
 	start, goal = p.problem.start, p.problem.goal.region
-	arrival = x[3] + max(hypot(x[1] - goal.c[1], x[2] - goal.c[2]) - goal.r, 0) / p.problem.bvp.constraints.vmax
+	arrival = x[end] + max(hypot(x[1] - goal.c[1], x[2] - goal.c[2]) - goal.r, 0) / p.problem.bvp.constraints.vmax
 	slack = 1e-9 * (1 + arrival) # rounding must not drop a state of the best plan
 	arrival <= p.latest + slack || return false
-	return path_value(p.objective, cost_to_come, arrival - start[3] - slack) <= p.value * (1 + 1e-9)
+	return path_value(p.objective, cost_to_come, arrival - start[end] - slack) <= p.value * (1 + 1e-9)
 end
 _useful(::Nothing, x, cost_to_come) = true
 
 """
-Value of the best plan on every `share`-th state. A subset of the states has about `1 / share²` of the edges, so this costs
+The best plan on every `share`-th state: the states, their costs and parents, and its value. A subset of the states has about `1 / share²` of the edges, so this costs
 little, and its path is a path of the whole graph, so its value is safe to compare with. A poor first plan only prunes less.
+
+With fixed prices the whole graph finds this plan or a better one. With `:carried` uncertainty it may not, so `plan!` falls
+back on this one.
 """
-function _first_value(sweep, states, parents, problem, pruning; share = 4)
+function _first_plan(sweep, states, parents, problem, pruning; share = 4)
 	chosen = 1:share:length(states)
 	some = [[(i - 1) ÷ share + 1 for i in parents[j] if (i - 1) % share == 0] for j in chosen]
-	costs, _ = sweep(states[chosen], some, problem.bvp.cost, pruning)
-	return minimum(zip(chosen, costs)) do (j, c)
-		isfinite(c) && _at_goal(problem, states[j]) ? path_value(pruning.objective, c, states[j][3] - problem.start[3]) : oftype(c, Inf)
+	start_sweep!(problem.bvp.cost, length(chosen))
+	costs, best = sweep(states[chosen], some, problem.bvp.cost, pruning)
+	value = minimum(zip(chosen, costs)) do (j, c)
+		isfinite(c) && _at_goal(problem, states[j]) ? path_value(pruning.objective, c, states[j][end] - problem.start[end]) : oftype(c, Inf)
 	end
+	return (; states = states[chosen], costs, best, value)
 end

@@ -69,6 +69,7 @@ using StaticArrays
 		@test all(((path, _),) -> body_fits(problem, path), solution.graph)
 		@test end_pose(solution.path.start, solution.path.arcs)[SVector(1, 2)] ≈ problem.goal
 		@test redirect_stdout(() -> summarize_solution(solution, problem, FixedRoutes(); runs = 1000), devnull) === nothing
-		@test_throws ArgumentError plan!(SpaceTimeGraph(), problem)
+		graph = SpaceTimeGraph(n_samples = 4000, seed = 1, reach = 3.0, sampler = SpaceTimeSampler(goal_bias = 0.03))
+		@test redirect_stdout(() -> summarize_solution(plan!(graph, problem; refine = false), problem, graph; runs = 1000), devnull) === nothing
 	end
 end

@@ -13,6 +13,7 @@ using ..SceneProblems: plan_arguments, travel_time, search_problem
 using ..SpaceTimePlanner: expected_parents, SpaceTimeGraph
 using ..MonteCarlo: simulate
 using ..PoseEntryCount
+using ..ErrorModels: BicycleError
 using JLD2
 
 
@@ -131,7 +132,7 @@ function summarize_solution(sol::SceneSolution, prob::SceneProblem, planner::Abs
 		push!(rows, "Value of the objective" => @sprintf("%.4g", sol.value))
 	end
 	push!(rows, "Search" => @sprintf("%.2f s", sol.planning_time), "Refinement" => @sprintf("%.2f s", sol.refinement_time), "Objective" => string(prob.objective))
-	planner isa SpaceTimeGraph && push!(rows, "Possible parents per state" => @sprintf("about %.0f", expected_parents(planner, search_problem(prob, something(planner.reach, 2.0)))))
+	planner isa SpaceTimeGraph && !(prob.scene.robot.error isa BicycleError) && push!(rows, "Possible parents per state" => @sprintf("about %.0f", expected_parents(planner, search_problem(prob, something(planner.reach, 2.0)))))
 	append!(rows, ["  $key" => string(value) for (key, value) in pairs(struct2ntuple(planner))])
 	println("Solution of $(nameof(typeof(planner)))")
 	pretty_table([first.(rows) last.(rows)]; column_labels = ["Metric", "Value"], alignment = :l)

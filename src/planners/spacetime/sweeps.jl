@@ -10,10 +10,19 @@
 # in how many edges they price. `parents` holds the candidate parents of each state, all of them earlier.
 # `pruning` leaves out states that cannot be part of the best plan: their cost is infinite. It is `nothing` to keep all.
 
+# A cost whose edges depend on the path before them (`:carried` uncertainty of a bicycle) keeps what it needs for each state:
+# `start_sweep!` clears it, `price` may read what the parent left, and `settle!` stores it once the best parent is known.
+start_sweep!(cost, n) = nothing
+price(cost, states, i, j) = cost(states[i], states[j])
+settle!(cost, states, i, j) = nothing
+"Can the edges be priced in any order?"
+independent_edges(cost) = true
+
 "Price every edge first, in parallel, then sweep."
-function _eager_sweep(states::Vector{SVector{3, T}}, parents::Vector{Vector{Int}}, cost, pruning = nothing) where {T}
+function _eager_sweep(states::Vector{SVector{N, T}}, parents::Vector{Vector{Int}}, cost, pruning = nothing) where {N, T}
+	independent_edges(cost) || throw(ArgumentError("these edges depend on the path before them: use lazy = true"))
 	useful = [_useful(pruning, x, zero(T)) for x in states]
-	prices = tmap(j -> useful[j] ? T[cost(states[i], states[j]) for i in parents[j]] : T[], eachindex(states))
+	prices = tmap(j -> useful[j] ? T[price(cost, states, i, j) for i in parents[j]] : T[], eachindex(states))
 	costs, best = fill(T(Inf), length(states)), zeros(Int, length(states))
 	costs[1] = zero(T)
 	for j in 2:length(states)
@@ -34,7 +43,7 @@ far no later parent can win: the result is that of pricing every edge. A state i
 soon as all its parents are, by whichever thread is free: the graph is deep (states at the goal position follow one
 another), so layers of independent states would be thin and leave threads waiting.
 """
-function _lazy_sweep(states::Vector{SVector{3, T}}, parents::Vector{Vector{Int}}, cost, pruning = nothing) where {T}
+function _lazy_sweep(states::Vector{SVector{N, T}}, parents::Vector{Vector{Int}}, cost, pruning = nothing) where {N, T}
 	n = length(states)
 	reached = falses(n)
 	reached[1] = true
@@ -85,11 +94,12 @@ function _best_parent!(costs::Vector{T}, best, states, parents, j, cost) where {
 	total, parent = T(Inf), 0
 	for (bound, i) in order
 		bound >= total && break
-		c = costs[i] + cost(states[i], x)
+		c = costs[i] + price(cost, states, i, j)
 		if c < total
 			total, parent = c, i
 		end
 	end
 	costs[j], best[j] = total, parent
+	parent > 0 && settle!(cost, states, parent, j)
 	return nothing
 end

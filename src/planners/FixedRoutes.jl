@@ -1,5 +1,5 @@
 """
-Not a planner yet: the best of a fixed set of routes for a bicycle, until the space-time graph has a heading.
+Not a search: the best of a fixed set of routes for a bicycle. A baseline for `SpaceTimeGraph`, which plans for one too.
 """
 module FixedRoutesPlanner
 

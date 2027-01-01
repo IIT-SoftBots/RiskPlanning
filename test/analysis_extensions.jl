@@ -32,6 +32,11 @@ using CairoMakie
 		save(file, fig)
 		@test filesize(file) > 0
 	end
+	@testset "the graph of a bicycle" begin
+		driving = SceneProblem(paper_scene(2; robot = bicycle_robot()))
+		found = plan!(SpaceTimeGraph(n_samples = 4000, seed = 1, reach = 3.0, sampler = SpaceTimeSampler(goal_bias = 0.03)), driving; refine = false)
+		@test all(view -> plot_solution(driving, found; view) isa Figure, (:plane, :spacetime))
+	end
 	walker = Obstacle(regular_polygon(Val(8), 0.25), LinearMotion(SVector(3.0, -2.0), SVector(0.0, 0.8)), ConstantVelocity(position_std = 0.1, noise = 0.08))
 	box = Obstacle(box_polygon(0.8, 0.8), SVector(2.0, 1.1), NoError())
 	bicycle = BicycleError(BicycleDynamics(0.7, 0.6); speed_std = 0.15, steer_std = 0.12, along = 0.8, lateral = 0.6, heading = 1.2)

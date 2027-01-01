@@ -67,10 +67,20 @@ path its whole cost.
 function graph_edges(solution::PlannerSolution)
 	points, costs = Point3f[], Float64[]
 	for (u, v) in tree_edges(solution.tree)
-		push!(points, solution.states[u], solution.states[v])
-		push!(costs, solution.costs_to_come[v])
+		for (a, b) in _pieces(solution.states[u], solution.states[v])
+			push!(points, a, b)
+			push!(costs, solution.costs_to_come[v])
+		end
 	end
 	return points, costs
+end
+_pieces(a::SVector{3}, b::SVector{3}) = ((Point3f(a), Point3f(b)),)
+"An edge of a bicycle is bent: a curve with the headings of its two ends (a cubic, close enough to the biarc for a picture)."
+function _pieces(a::SVector{4}, b::SVector{4})
+	p, q, reach = SVector(a[1], a[2]), SVector(b[1], b[2]), hypot(b[1] - a[1], b[2] - a[2]) / 3
+	c, d = p + reach * SVector(cos(a[3]), sin(a[3])), q - reach * SVector(cos(b[3]), sin(b[3]))
+	at(s) = (x = (1 - s)^3 * p + 3s * (1 - s)^2 * c + 3s^2 * (1 - s) * d + s^3 * q; Point3f(x[1], x[2], a[4] + s * (b[4] - a[4])))
+	return (((at((k - 1) / 6), at(k / 6)) for k in 1:6)...,)
 end
 function graph_edges(candidates::AbstractVector{<:Tuple{ArcPath, Real}})
 	points, costs = Point3f[], Float64[]
