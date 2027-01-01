@@ -1,7 +1,7 @@
 # Performance decisions on the entry-count branch
 
 What was tried to speed up entry-count planning, what was kept and why, and what was rejected with its numbers. It
-complements [PERFORMANCE.md](PERFORMANCE.md), which records the earlier work on the bicycle evaluator.
+complements [DESIGN.md](DESIGN.md), which explains why the algorithms work the way they do, and [PERFORMANCE.md](PERFORMANCE.md), which records the earlier work on the bicycle evaluator.
 
 ## Setup
 

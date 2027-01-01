@@ -122,6 +122,9 @@ Follow Julia community conventions and mirror existing patterns in the codebase.
 
 - Use docstrings (`""" ... """`) for public types and functions.
 - Keep docstrings concise and focused on behavior and arguments.
+- Say why an algorithm may do what it does, not only what it does: why a shortcut
+  cannot change the result, why it pays, and when it stops being valid. Put the
+  reason next to the code, or in `DESIGN.md` if it spans several files.
 - Avoid large blocks of commented-out code; remove or explain with context if
   required.
 

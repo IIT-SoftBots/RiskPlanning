@@ -1,4 +1,10 @@
 # The integrals in the other order: first the heading, for a fixed contact point, then the contact point.
+#
+# Why this is the rule of the search. In Cayley coordinates of the relative pose, the poses at which a given point of the
+# robot touches a given point of the obstacle form a straight line, so the density along it is Gaussian in the heading and
+# that integral has a closed form. In the exponential coordinates used here the line bends at third order only. The side is
+# short and bounded, so a few points along it do. It agrees with the full integral within 0.5 % and is 15 to 20 times faster
+# than `HeadingBound`, which is a bound and is kept for the path that was chosen.
 
 """
 	ContactLines{N = 5}(side = LogQuadratic())
